@@ -677,7 +677,7 @@ dependencies = [
 
 [[package]]
 name = "dither"
-version = "0.18.1"
+version = "0.18.2"
 dependencies = [
  "anyhow",
  "askama",
