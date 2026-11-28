@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.18.2
+
+### Changed
+
+- **Controls in a row share one height.** koan-kit-web 0.11.2 gives fields, selects and buttons one height at each size, so the accounts form's field, select and button, and an album's toolbar, line up rather than each taking its height from its own type and padding.
+
 ## 0.18.1
 
 ### Changed
