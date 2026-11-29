@@ -3,7 +3,7 @@
 dither is one binary that runs as a web process (`serve`) and as workers
 (`worker`). The README describes what it does; CLAUDE.md the rules that hold
 the design together. This document describes how the web layer is put
-together. It follows slsk-mcp's (radiosilence/slsk-mcp, `ARCHITECTURE.md`),
+together. It follows séanced's (radiosilence/seanced, `ARCHITECTURE.md`),
 the model for radiosilence's server-rendered apps.
 
 ## The web layer
