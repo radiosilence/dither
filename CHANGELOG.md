@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.18.3
+
+### Fixed
+
+- **The top bar lines up with the navigation beneath it.** koan-kit-web 0.11.4 pads it 16px at every width.
+
+### Internal
+
+- **séanced's name.** The documentation names séanced, slsk-mcp's new name, and links its repository at radiosilence/seanced.
+
 ## 0.18.2
 
 ### Changed
