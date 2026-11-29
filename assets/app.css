@@ -1655,23 +1655,14 @@
     border-bottom-width: 1px;
     border-color: var(--rule);
     background-color: var(--bg);
-    padding-inline: 22px;
+    padding-inline: calc(var(--spacing) * 4);
     padding-block: calc(var(--spacing) * 3);
     font-size: var(--text-meta);
     line-height: var(--tw-leading, var(--text-meta--line-height));
+    padding-top: max(12px, env(safe-area-inset-top));
     display: flex;
     position: sticky;
     top: 0;
-  }
-
-  @media (min-width: 40rem) {
-    .topbar {
-      padding-inline: calc(var(--spacing) * 8);
-    }
-  }
-
-  .topbar {
-    padding-top: max(12px, env(safe-area-inset-top));
   }
 
   .wordmark {
