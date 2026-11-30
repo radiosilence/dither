@@ -45,6 +45,7 @@ url = "2.5.9"
 webp = { version = "0.3.1", default-features = false }
 libc = "0.2.191"
 comrak = { version = "1.2.0", default-features = false }
+mimalloc = "0.1.52"
 
 # The ffmpeg sandbox (`sandbox.rs`), which only Linux has.
 [target.'cfg(target_os = "linux")'.dependencies]
