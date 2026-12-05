@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.18.5
+
+### Security
+
+- **TLS prefers post-quantum key exchange.** rustls moves to 0.23.48, which always offers the hybrid X25519MLKEM768 group first, so a TLS session with a server that supports it cannot be decrypted later by a quantum computer.
+
+### Internal
+
+- **Cargo dependencies updated.** `cargo update` moves 27 crate(s) to their newest releases: `android_system_properties`, `anyhow`, `async-compression`, `brotli`, `brotli-decompressor`, `cc`, `compression-codecs`, `comrak`, `crc32fast`, `datastar`, `fearless_simd`, `find-msvc-tools`, `h2`, `http`, `hyper`, `image-webp`, `ipnet`, `litrs`, `pin-project-lite`, `rustc-hash`, `rustls`, `sha2`, `zlib-rs`, `zstd`, `zstd-safe`, `zstd-sys`, `zune-core`.
+
 ## 0.18.4
 
 ### Changed
