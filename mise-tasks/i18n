@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+#MISE description="Rewrite the message catalogues from the templates, keeping translations"
+#
+# Rewrite the message catalogues from the templates, keeping translations. A test fails while they are stale.
+set -euo pipefail
+UPDATE_CATALOGUES=1 cargo test --quiet the_catalogues_are_up_to_date

@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+#MISE description="Fail on classes outside the kōan look"
+#MISE depends=["kit"]
+#
+# Fail on classes outside the kōan look (rounded corners, shadows, Tailwind's palette and type sizes, inline styles) in
+# the templates and the code that writes markup. Most compile to nothing, so a leftover would lose its style silently.
+set -euo pipefail
+node styles/kit/kit-check.mjs templates src browser

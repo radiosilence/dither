@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+#MISE description="Point styles/kit at koan-kit-web's source"
+#
+# Point styles/kit at koan-kit-web's source, the version Cargo.lock names, so the stylesheet is compiled from the same
+# kit release as the markup its components write. The link is gitignored.
+set -euo pipefail
+manifest=$(cargo metadata --format-version 1 --locked | python3 -c 'import json, sys; print(next(p["manifest_path"] for p in json.load(sys.stdin)["packages"] if p["name"] == "koan-kit-web"))')
+ln -sfn "$(dirname "$manifest")" styles/kit

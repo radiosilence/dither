@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+#MISE description="Compile styles/ and the kit's stylesheet into assets/app.css"
+#MISE depends=["kit:check"]
+#
+# Compile styles/ and the kit's stylesheet into assets/app.css. Committed because the server embeds it; the kit's
+# typeface is served from the crate. CI fails a build where the stylesheet is stale.
+set -euo pipefail
+tailwindcss --optimize --input styles/app.css --output assets/app.css

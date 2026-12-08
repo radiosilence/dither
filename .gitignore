@@ -4,5 +4,5 @@
 /data
 *.db
 *.db-*
-# The link `just kit` makes to koan-kit-web's source.
+# The link `mise run kit` makes to koan-kit-web's source.
 /styles/kit

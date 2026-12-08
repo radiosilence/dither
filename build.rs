@@ -1,7 +1,7 @@
 //! Compiles the browser's script, `browser/*.ts`, into `OUT_DIR/*.js`, which
 //! the binary embeds. Only the types are removed: the script is written in
 //! erasable TypeScript for the browsers it runs in, so nothing is lowered or
-//! minified. tsc typechecks it (`just js`); this only strips, as koan's does.
+//! minified. tsc typechecks it (`mise run js`); this only strips, as koan's does.
 
 use std::path::Path;
 

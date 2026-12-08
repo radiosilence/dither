@@ -273,7 +273,7 @@ the store, nor any secret but the API's token: it asks for a job, fetches
 the upload, makes it, sends back what it made and says how the job ended,
 and the web process records it. In Kubernetes each worker is a Deployment of
 its own (`createDitherWorker` in the Pulumi component), placed on whichever
-node should do the work; without one, uploads queue and wait. `just dev` runs
+node should do the work; without one, uploads queue and wait. `mise run dev` runs
 one beside the server.
 
 A worker fetches an upload from the bucket, and puts what it makes into it,
@@ -482,26 +482,26 @@ startup.
 ## Development
 
 ```sh
-just dev     # http://127.0.0.1:8080, empty each run: /setup with the code it logs
-just check   # fmt, clippy, tests, the Pulumi package, the stylesheet, the script's types, changelog, versions
-just css     # after changing styles/, a template's classes or class strings in src/
-just i18n    # after changing a template's words
+mise run dev     # http://127.0.0.1:8080, empty each run: /setup with the code it logs
+mise run check   # fmt, clippy, tests, the Pulumi package, the stylesheet, the script's types, changelog, versions
+mise run web:css     # after changing styles/, a template's classes or class strings in src/
+mise run i18n    # after changing a template's words
 ```
 
 The stylesheet is compiled by Tailwind and committed, because the binary
-embeds it; building dither needs no Node. `just css` compiles it with the
+embeds it; building dither needs no Node. `mise run web:css` compiles it with the
 kit's stylesheet from the koan-kit-web source `Cargo.lock` names, which
-`just kit` links as `styles/kit`, so the markup the components write and the
+`mise run kit` links as `styles/kit`, so the markup the components write and the
 rules that draw it come from one release; a kit bump is `cargo update -p
-koan-kit-web` and `just css`, committed together. The typeface is served
-from the crate. `just css` runs the kit's kit-check first, which fails on
+koan-kit-web` and `mise run web:css`, committed together. The typeface is served
+from the crate. `mise run web:css` runs the kit's kit-check first, which fails on
 classes outside the look: Tailwind's palette, radii, shadows and type sizes
 are removed by the kit, so a leftover would compile to nothing and lose its
 style without an error.
 
 The browser's script is TypeScript (`browser/app.ts`). Building strips its
 types with oxc (`build.rs`) and embeds the result, so a build needs no Node
-either; `just js` typechecks it with typescript-go, as CI does.
+either; `mise run js` typechecks it with typescript-go, as CI does.
 
 ### Words
 
@@ -523,6 +523,6 @@ formatting of numbers, sizes and times, which the server and the script do
 the same way for every language.
 
 `locales/en-GB/messages.po` collects every message with where it is used; a
-test fails while it is out of date, and `just i18n` rewrites it. Adding a
+test fails while it is out of date, and `mise run i18n` rewrites it. Adding a
 language is a catalogue beside it, its code in that test's list, and loading
 and choosing it per request.
