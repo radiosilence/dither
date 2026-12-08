@@ -9,6 +9,5 @@ cargo test --locked
 (cd deploy/pulumi && aube install --frozen-lockfile && aube run check && aube run build)
 mise run css:fresh
 mise run js
-mise-tasks/changelog/test
-mise-tasks/changelog/_default --lint
+mise run changelog --lint
 mise run versions
