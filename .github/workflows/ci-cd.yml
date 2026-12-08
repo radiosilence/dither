@@ -141,20 +141,24 @@ jobs:
               ;;
           esac
           touches() { printf '%s\n' "$files" | grep -E "$1" | grep -vE '\.md$' > /dev/null; }
+          # A workflow change counts for every job on main, and on a pull request
+          # only for the workflow lint: a full run for every CI edit buys nothing
+          # main's own run does not catch.
+          github='|^\.github/'; [ "${{ github.event_name }}" != pull_request ] || github=
           if [ "$EVENT" != "workflow_dispatch" ] && [ "$release" = false ] && [ -n "$base" ] && files=$(git diff --name-only "$base" HEAD); then
             echo "changes since $(git rev-parse --short "$base"):"
             printf '%s\n' "$files" | sed 's/^/  /'
             # Anything cargo compiles or that decides how. The server embeds
             # its templates and assets, so they are Rust too.
-            touches '^(src|templates|assets|browser|migrations|locales)/|^build\.rs$|^Cargo\.(toml|lock)$|^\.cargo/|^rust-toolchain|^\.github/' || rust=false
+            touches '^(src|templates|assets|browser|migrations|locales)/|^build\.rs$|^Cargo\.(toml|lock)$|^\.cargo/|^rust-toolchain'"$github" || rust=false
             # The compiled stylesheet: its sources, everything Tailwind reads
             # class names from, the output itself, the recipe and tool pins
             # that build it, and Cargo.lock, which names the koan-kit-web
             # release whose stylesheet it imports. The mise-tasks/ and mise.toml
             # reach no other job: the Rust and Node jobs install their
             # toolchains themselves.
-            touches '^(styles|templates|src|assets|browser)/|^mise-tasks/|^mise\.toml$|^Cargo\.lock$|^\.github/' || web=false
-            touches '^deploy/pulumi/|^\.github/' || package=false
+            touches '^(styles|templates|src|assets|browser)/|^mise-tasks/|^mise\.toml$|^Cargo\.lock$'"$github" || web=false
+            touches '^deploy/pulumi/'"$github" || package=false
             # The static binaries and the image that copies them in. The Rust
             # jobs already check the code, so a pull request builds these
             # only when the recipe changed or the lockfile did, since the
@@ -163,11 +167,11 @@ jobs:
             # different libc than the tests' glibc build; main whenever the binary changed, since
             # CD ships it.
             if [ "$EVENT" = "pull_request" ] || [ "$rust" = false ]; then
-              touches '^Dockerfile$|^Cargo\.lock$|^\.github/' || docker=false
+              touches '^Dockerfile$|^Cargo\.lock$'"$github" || docker=false
             fi
             if [ "$EVENT" = "pull_request" ]; then
               # A new advisory can land on any day; main audits every push.
-              touches '^Cargo\.lock$|Cargo\.toml$|^\.cargo/|^\.github/' || deps=false
+              touches '^Cargo\.lock$|Cargo\.toml$|^\.cargo/'"$github" || deps=false
             fi
           fi
           {
