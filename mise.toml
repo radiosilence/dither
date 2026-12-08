@@ -1,7 +1,6 @@
 [tools]
 # rustfmt and clippy are not in the minimal profile.
 rust = { version = "latest", components = "rustfmt,clippy" }
-just = "1.59.0"
 "aqua:rhysd/actionlint" = "1.7.12"
 "aqua:koalaman/shellcheck" = "0.11.0"
 lefthook = "2.2.2"
@@ -9,11 +8,11 @@ lefthook = "2.2.2"
 node = "24"
 # Installs the Pulumi package's dependencies. Exact, and the same in CI, so neither rewrites the lockfile.
 aube = "2.8.5"
-# Compiles styles/ into the committed assets/app.css (`just css`).
+# Compiles styles/ into the committed assets/app.css (`mise run web:css`).
 "github:tailwindlabs/tailwindcss" = "4.3.3"
 # Typechecks browser/; build.rs strips its types.
 "github:microsoft/typescript-go" = { version = "7.0.2", version_prefix = "typescript/v" }
-# Formats the askama templates (`just fmt`) and checks them in CI, as the editor does.
+# Formats the askama templates (`mise run fmt`) and checks them in CI, as the editor does.
 # Our own tool, so mise's wait before installing a new release is off: CI runs the
 # release the editor runs.
 "github:radiosilence/askama-analyzer" = { version = "latest", minimum_release_age = "0" }

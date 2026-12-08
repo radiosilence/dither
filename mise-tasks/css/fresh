@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+#MISE description="Fail when the committed stylesheet is not what the sources and the kit give"
+#MISE depends=["kit:check"]
+set -euo pipefail
+css=$(mktemp)
+trap 'rm -f "$css"' EXIT
+tailwindcss --optimize --input styles/app.css --output "$css"
+cmp -s "$css" assets/app.css || { echo 'assets/app.css is stale: run `mise run web:css`'; exit 1; }

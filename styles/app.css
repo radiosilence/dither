@@ -1,11 +1,11 @@
 /*
- * dither's stylesheet, compiled by Tailwind into assets/app.css (`just css`). The compiled file is committed: the
+ * dither's stylesheet, compiled by Tailwind into assets/app.css (`mise run web:css`). The compiled file is committed: the
  * binary embeds it, and building dither must not need the Tailwind CLI.
  *
  * The look is kōan's (radiosilence/koan, docs/design/koan-theme.md): Geist Mono throughout, square corners, no
  * shadows, blur or gradients, regions told apart by space or a hairline, the app's own words in lower case and what a
  * person wrote in its own. koan-kit-web's components write the controls' markup, and its stylesheet, imported from the
- * crate's source through the `kit` link `just kit` makes, draws them; what is here is dither's accent, its layout and
+ * crate's source through the `kit` link `mise run kit` makes, draws them; what is here is dither's accent, its layout and
  * the components particular to it.
  */
 @import "tailwindcss" source(none);

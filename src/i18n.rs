@@ -9,7 +9,7 @@
 //! choosing it per request; the templates need nothing.
 //!
 //! The catalogue is extracted from the templates by a test, which fails while
-//! it is stale; `just i18n` rewrites it, keeping any translations.
+//! it is stale; `mise run i18n` rewrites it, keeping any translations.
 //!
 //! What the browser's script shows comes from the layout's
 //! `<template id="copy">`, rendered through the same calls. What stays
@@ -175,7 +175,7 @@ mod tests {
     }
 
     /// Each locale's catalogue is what extraction makes of the templates now,
-    /// so a template's new or changed words reach it. `just i18n` (this test
+    /// so a template's new or changed words reach it. `mise run i18n` (this test
     /// with `UPDATE_CATALOGUES` set) rewrites them, keeping translations.
     #[test]
     fn the_catalogues_are_up_to_date() {
@@ -218,7 +218,7 @@ mod tests {
                 assert_eq!(
                     std::fs::read_to_string(&committed).unwrap_or_default(),
                     fresh,
-                    "{} is stale: run `just i18n`",
+                    "{} is stale: run `mise run i18n`",
                     committed.display()
                 );
             }
