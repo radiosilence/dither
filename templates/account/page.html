@@ -5,10 +5,38 @@
 {#- The username is there for a password manager to save the new one under. -#}
 {%- let form = kit::Form::post(self.password_url()) %}
 <form{{ form.attrs() }} class="grid max-w-form gap-3">
-  {{ kit::Field::text("username", __("username")).value(login).autocomplete("username").readonly() }}
-  {{ kit::Field::new(__("current password"), kit::Input::password("current").autocomplete("current-password").required().bind(crate::web::page::account::CURRENT)) }}
-  {{ kit::Field::new(__("new password"), kit::Input::password("password").autocomplete("new-password").attr("minlength", "8").required().bind(crate::web::page::account::PASSWORD)) }}
-  {{ kit::Field::new(__("new password again"), kit::Input::password("confirm").autocomplete("new-password").attr("minlength", "8").required().bind(crate::web::page::account::CONFIRM)) }}
+  {{
+      kit::Field::text("username", __("username")).value(login).autocomplete("username").readonly()
+  }}
+  {{
+      kit::Field::new(
+          __("current password"),
+          kit::Input::password("current")
+              .autocomplete("current-password")
+              .required()
+              .bind(crate::web::page::account::CURRENT),
+      )
+  }}
+  {{
+      kit::Field::new(
+          __("new password"),
+          kit::Input::password("password")
+              .autocomplete("new-password")
+              .attr("minlength", "8")
+              .required()
+              .bind(crate::web::page::account::PASSWORD),
+      )
+  }}
+  {{
+      kit::Field::new(
+          __("new password again"),
+          kit::Input::password("confirm")
+              .autocomplete("new-password")
+              .attr("minlength", "8")
+              .required()
+              .bind(crate::web::page::account::CONFIRM),
+      )
+  }}
   {{ form.submit(kit::Button::primary(__("change password"))) }}
 </form>
 {{ outcome }}
