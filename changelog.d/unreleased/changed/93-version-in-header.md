@@ -1,0 +1,1 @@
+- **The version is under the name in the top bar,** in place of the footer.
