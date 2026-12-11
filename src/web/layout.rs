@@ -26,9 +26,6 @@ pub(super) struct Shell {
     /// The limit for a video; `None` when the server takes none.
     pub(super) max_video: Option<u64>,
     pub(super) chunk: u64,
-    /// The running version, shown to the signed-in only: the public pages do
-    /// not say what they run.
-    pub(super) version: &'static str,
 }
 
 impl Shell {
@@ -37,7 +34,6 @@ impl Shell {
             max_upload: state.config.max_upload_bytes,
             max_video: state.uploads.max_video_bytes(),
             chunk: crate::upload::CHUNK,
-            version: env!("CARGO_PKG_VERSION"),
         }
     }
 }
@@ -193,8 +189,13 @@ pub fn human(bytes: u64) -> String {
     }
 }
 
-/// The paths the header and the layout name.
+/// The paths the header names, and the version.
 impl Header<'_> {
+    /// The running version, shown to the signed-in only: the public pages do
+    /// not say what they run.
+    fn version(&self) -> &'static str {
+        env!("CARGO_PKG_VERSION")
+    }
     fn albums(&self) -> &'static str {
         paths::ALBUMS
     }

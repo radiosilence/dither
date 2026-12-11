@@ -187,7 +187,7 @@ same video. A tile is found by its `data-id`.
 ### The kit
 
 Every control, status, meter, notice, flash, empty state, question, card and
-list, the top bar and footer, and the rendered Markdown's `prose`, is
+list, the top bar, and the rendered Markdown's `prose`, is
 koan-kit-web's; templates add layout utilities only. The upload tray's parts
 are the layout's `<template>`s drawn with the kit, which the script clones and
 fills. The layout's flash region says over the page when a request's answer is

@@ -13,7 +13,6 @@
 {{ kit::Navigation::new() }}
 {{ header }}
 {{ main }}
-{{ kit::Footer::new().body(kit::Release::new("dither", shell.version, "https://github.com/radiosilence/dither")) }}
 <div id="drop" class="drop" hidden><p>{{ __("drop to upload") }}</p></div>
 <section id="tray" class="tray compact" hidden aria-label="{{ __("uploads") }}"></section>
 {#- The upload tray's parts, which the script clones: its heading line, and a row per file. #}
