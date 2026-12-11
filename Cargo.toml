@@ -62,6 +62,3 @@ tower = { version = "0.5.3", features = ["util"] }
 
 [build-dependencies]
 oxc = { version = "=0.158.0", default-features = false, features = ["codegen", "semantic", "transformer"] }
-
-[patch.crates-io]
-koan-kit-web = { git = "https://github.com/radiosilence/koan", branch = "version-in-header" }
