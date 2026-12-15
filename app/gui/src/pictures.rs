@@ -56,17 +56,22 @@ impl Pictures {
         }
     }
 
-    /// Fetch with this session from now on; with none, forget every picture.
+    /// Fetch with this session from now on. The pictures are another
+    /// account's, and forgotten, unless it is the same account on the same
+    /// server: a renewed session keeps them.
     pub fn set_session(&mut self, session: Option<Session>) {
         let same = match (&self.session, &session) {
-            (Some(a), Some(b)) => a.client.token() == b.client.token(),
+            (Some(a), Some(b)) => {
+                a.client.server() == b.client.server()
+                    && a.me.account.username == b.me.account.username
+            }
             (None, None) => true,
             _ => false,
         };
         if !same {
             self.pictures.clear();
-            self.session = session;
         }
+        self.session = session;
     }
 
     /// The picture at `path`, decoded to fit a square of `side` pixels (or

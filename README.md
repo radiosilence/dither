@@ -382,9 +382,12 @@ The token is a session like a browser's: thirty days, ended by signing out,
 a new password or the account's deletion, and sent as `Authorization: Bearer`.
 In its last week `/api/session/renew` gives a new one of thirty days (before
 then it answers with the token it was sent); the old one is left to run out,
-so an answer lost on the way signs nothing out, and the app ends it once the
-new one is kept. The app renews as it opens, so one opened at least weekly
-stays signed in. Only a token is renewed, never a browser's cookie.
+so an answer lost on the way signs nothing out. The app asks as it opens and
+twice a day while it runs, so one opened or left running stays signed in.
+Renewed as it opens, it ends the old session once the new token is kept;
+renewed while running, it leaves the old one to run out within the week, so
+an upload or the change feed already using it is not cut off. Only a token is
+renewed, never a browser's cookie.
 A request with a token is never a page load, so it needs the `X-Dither` header
 to write as any other. `/api/changes` is a stream that says when something of
 the account's changed and how far each video being made has got, so an app

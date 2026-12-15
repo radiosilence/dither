@@ -7,6 +7,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
+use std::time::Duration;
 
 use dither_client::api::{Album, AlbumDetail, AlbumEdit, Albums, ImageDetail, Me, Status};
 use dither_client::changes::{self, Change};
@@ -54,6 +55,11 @@ pub struct Library {
     /// Made-up albums, for screenshots: nothing is asked of a server.
     pub demo: bool,
 }
+
+/// How often a running app asks whether its session is in its last week.
+/// The server renews only then, so asking twice a day loses nothing and
+/// costs a request.
+const RENEW_EVERY: Duration = Duration::from_secs(12 * 60 * 60);
 
 /// The library, as the app's global.
 pub struct Shared(pub Entity<Library>);
@@ -175,16 +181,9 @@ impl Library {
             eprintln!("dither: keeping the renewed session: {e}");
             return;
         }
-        let server = account.server.clone();
-        cx.spawn(async move |_, _| {
-            blocking(move || {
-                if let Ok(mut old) = Client::new(&server, Some(old)) {
-                    old.sign_out().ok();
-                }
-            })
-            .await;
-        })
-        .detach();
+        if let Ok(old) = Client::new(&account.server, Some(old)) {
+            end_session(old, cx);
+        }
     }
 
     pub fn sign_in(
@@ -274,6 +273,7 @@ impl Library {
         self.problem = None;
         self.session = Some(session.clone());
         self.follow(&session, cx);
+        self.keep_renewed(session.client.token().unwrap_or_default().to_string(), cx);
         let (tx, mut rx) = mpsc::unbounded::<()>();
         let uploads = Arc::new(Uploads::new(
             session.client.clone(),
@@ -299,6 +299,85 @@ impl Library {
         })
         .detach();
         self.refresh(cx);
+    }
+
+    /// Ask every [`RENEW_EVERY`] whether the session, whose token is
+    /// `token`, is in its last week, and take the new one the server gives
+    /// then, so an app left running is not signed out when its session runs
+    /// out. Ends once the session is no longer this one: signed out, or
+    /// another signed in.
+    fn keep_renewed(&mut self, token: String, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            let mut token = token;
+            loop {
+                cx.background_executor().timer(RENEW_EVERY).await;
+                let Ok(Some(session)) = this.read_with(cx, |lib, _| {
+                    lib.session
+                        .clone()
+                        .filter(|s| s.client.token() == Some(token.as_str()))
+                }) else {
+                    break;
+                };
+                // A renewal that fails leaves the session as it was, to be
+                // asked for again next time.
+                let renewed = blocking(move || {
+                    let mut client = session.client;
+                    match client.renew(&session.me) {
+                        Ok(Some(_)) => Some(client),
+                        _ => None,
+                    }
+                })
+                .await
+                .flatten();
+                let Some(client) = renewed else { continue };
+                let next = client.token().unwrap_or_default().to_string();
+                match this.update(cx, |lib, cx| lib.take_renewed(&token, client, cx)) {
+                    Ok(true) => token = next,
+                    Ok(false) => {}
+                    Err(_) => break,
+                }
+            }
+        })
+        .detach();
+    }
+
+    /// Hold the session `client` renewed from the one whose token is `old`:
+    /// kept for next time, and handed to everything that asks the server. The
+    /// old session is left to run out on its own within the week, so nothing
+    /// already asking with it, an upload's chunk or the change feed, is cut
+    /// off. False when the new token was not taken: the session changed
+    /// meanwhile, or the new token could not be kept, and the new session is
+    /// ended.
+    fn take_renewed(&mut self, old: &str, client: Client, cx: &mut Context<Self>) -> bool {
+        let kept = match (&self.session, &self.config.settings.account) {
+            (Some(session), Some(account)) if session.client.token() == Some(old) => Account {
+                token: client.token().unwrap_or_default().to_string(),
+                ..account.clone()
+            },
+            _ => {
+                end_session(client, cx);
+                return false;
+            }
+        };
+        if let Err(e) = self.config.set_account(Some(kept)) {
+            eprintln!("dither: keeping the renewed session: {e}");
+            end_session(client, cx);
+            return false;
+        }
+        let Some(session) = self.session.as_mut() else {
+            return false;
+        };
+        session.client = client;
+        let session = session.clone();
+        if let Some(uploads) = &self.uploads {
+            uploads.set_session(session.client.clone(), session.me.clone());
+        }
+        if let Some(feed) = self.feed.take() {
+            feed.stop();
+        }
+        self.follow(&session, cx);
+        cx.notify();
+        true
     }
 
     fn sent(&mut self, items: Vec<Item>, cx: &mut Context<Self>) {
@@ -660,4 +739,16 @@ impl Library {
         self.problem = None;
         cx.notify();
     }
+}
+
+/// End `client`'s session on the server, off the UI thread, minding nothing
+/// that goes wrong: one left running runs out on its own.
+fn end_session(mut client: Client, cx: &mut Context<Library>) {
+    cx.spawn(async move |_, _| {
+        blocking(move || {
+            client.sign_out().ok();
+        })
+        .await;
+    })
+    .detach();
 }
