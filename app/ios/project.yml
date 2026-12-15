@@ -24,6 +24,9 @@ targets:
     sources:
       - path: Sources
       - path: Assets.xcassets
+    dependencies:
+      # "Share → dither" for pictures and videos.
+      - target: DitherShare
     settings:
       base:
         PRODUCT_NAME: dither
@@ -47,3 +50,44 @@ targets:
           -framework Security -framework SystemConfiguration
           -framework SafariServices -framework UniformTypeIdentifiers
           -framework ImageIO
+    # Where the share extension leaves what it was handed.
+    entitlements:
+      path: ../target/ios-project/dither.entitlements
+      properties:
+        com.apple.security.application-groups:
+          - group.cc.blit.dither
+
+  # Takes pictures and videos shared from another app and leaves them in the
+  # app group for the app to send. See `ShareViewController`.
+  DitherShare:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: Share
+    settings:
+      base:
+        PRODUCT_NAME: DitherShare
+        PRODUCT_BUNDLE_IDENTIFIER: cc.blit.dither.share
+        # App Store Connect refuses an extension whose version differs from
+        # its app's.
+        MARKETING_VERSION: ${DITHER_VERSION}
+        CURRENT_PROJECT_VERSION: ${DITHER_BUILD}
+        TARGETED_DEVICE_FAMILY: "1,2"
+    entitlements:
+      path: ../target/ios-project/DitherShare.entitlements
+      properties:
+        com.apple.security.application-groups:
+          - group.cc.blit.dither
+    info:
+      path: ../target/ios-project/DitherShare-Info.plist
+      properties:
+        CFBundleDisplayName: dither
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.share-services
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).ShareViewController
+          NSExtensionAttributes:
+            NSExtensionActivationRule:
+              NSExtensionActivationSupportsImageWithMaxCount: 100
+              NSExtensionActivationSupportsMovieWithMaxCount: 100

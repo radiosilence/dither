@@ -15,6 +15,7 @@ pub mod photos;
 pub mod pictures;
 pub mod sending;
 pub mod settings;
+pub mod shared;
 pub mod shell;
 pub mod sign_in;
 pub mod work;
@@ -59,6 +60,8 @@ pub fn run() {
     application.run(|cx: &mut App| {
         theme::init(cx);
         install(cx);
+        #[cfg(target_os = "ios")]
+        shared::install(cx);
         #[cfg(target_os = "macos")]
         koan_kit::menu_bar::MenuBar::new("dither")
             .version(env!("CARGO_PKG_VERSION"))
