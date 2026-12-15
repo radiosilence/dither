@@ -985,6 +985,9 @@ const tray: Tray = (() => {
 
     // A new reading only when one of its figures moved, so a still tray is not read again and again.
     const next = [Math.min(sent, total), total, live.length && sent < total ? Math.round(bps) : 0];
+    // Nothing left to count (every file failed or was cancelled): the kit would read a total of nought as one not yet
+    // known and draw it busy, so the transfer goes rather than say an upload is under way.
+    if (transfer) transfer.hidden = !total;
     if (transfer && next.join() !== reading) {
       reading = next.join();
       const [b, t, r] = next;
