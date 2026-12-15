@@ -1,0 +1,243 @@
+//! The albums: a tile for each, its cover and its count, newest first; a
+//! new album, named or made from files picked or dropped; the uploads
+//! going anywhere.
+
+use dither_client::api::Album;
+use dither_client::upload::human;
+use koan_kit::app::*;
+use koan_kit::components::sheet;
+use koan_kit::components::{
+    Button, ButtonKind, Collection, CollectionSection, CollectionWidth, CoverArt, EmptyState,
+    PageHeader, SectionHeading, TileArt, TileGrid, TileSleeve,
+};
+use koan_kit::theme::{Icon, KoanStyled as _, Look, Space, Tone, TypeRole};
+
+use crate::library::{Library, library};
+use crate::pictures::pictures;
+use crate::sending;
+use crate::shell::{Route, go};
+
+pub struct AlbumsPage {
+    library: Entity<Library>,
+    width: CollectionWidth,
+    _watch: Vec<Subscription>,
+}
+
+impl AlbumsPage {
+    pub fn new(cx: &mut Context<Self>) -> Self {
+        let library = library(cx);
+        let watch = vec![
+            cx.observe(&library, |_, _, cx| cx.notify()),
+            cx.observe(&pictures(cx), |_, _, cx| cx.notify()),
+        ];
+        Self {
+            library,
+            width: CollectionWidth::default(),
+            _watch: watch,
+        }
+    }
+}
+
+/// Asks for a title, then makes the album and opens it.
+pub fn new_album(window: &mut Window, cx: &mut App) {
+    sheet::name(
+        "new album",
+        "make",
+        "",
+        |title| vec![format!("an album called “{title}”, private until shared").into()],
+        window,
+        cx,
+        |title, cx| {
+            library(cx).update(cx, |lib, cx| {
+                lib.create_album(title, Vec::new(), cx, |id, cx| go(Route::Album(id), cx))
+            })
+        },
+    );
+}
+
+/// Asks for files, then makes an album of them and opens it.
+pub fn upload_new(cx: &mut App) {
+    let picked = cx.prompt_for_paths(PathPromptOptions {
+        files: true,
+        directories: false,
+        multiple: true,
+        prompt: Some("upload".into()),
+    });
+    cx.spawn(async move |cx| {
+        let Ok(Ok(Some(paths))) = picked.await else {
+            return;
+        };
+        cx.update(|cx| {
+            library(cx).update(cx, |lib, cx| {
+                lib.create_album(String::new(), paths, cx, |id, cx| go(Route::Album(id), cx))
+            })
+        });
+    })
+    .detach();
+}
+
+/// A picture's art at `side` points, fetched for the window's scale; cut
+/// square for a tile with `square`.
+pub fn art(
+    path: Option<&str>,
+    side: Pixels,
+    square: bool,
+    window: &Window,
+    cx: &mut App,
+) -> CoverArt {
+    let Some(path) = path.filter(|p| !p.is_empty()) else {
+        return CoverArt::Missing;
+    };
+    let pixels = (f32::from(side) * window.scale_factor()).ceil() as u32;
+    pictures(cx).update(cx, |p, cx| p.art(path, pixels, square, cx))
+}
+
+pub fn sleeve(art: CoverArt) -> TileSleeve {
+    match art {
+        CoverArt::Image(image) => TileSleeve::Image {
+            image,
+            arrival: None,
+            ground: None,
+        },
+        CoverArt::Colour(colour) => TileSleeve::Colour(colour),
+        CoverArt::Loading => TileSleeve::Loading,
+        _ => TileSleeve::Missing,
+    }
+}
+
+/// A tile: its art over a line in `Control` and one in `Meta`.
+pub fn tile(art: TileArt, title: String, line: String, look: &Look) -> Div {
+    div()
+        .flex()
+        .flex_col()
+        .gap(look.space(Space::Xs))
+        .child(art)
+        .child(
+            div()
+                .text_role(TypeRole::Control, look)
+                .text_color(look.text_color(Tone::Ink))
+                .truncate()
+                .child(title),
+        )
+        .child(
+            div()
+                .text_role(TypeRole::Meta, look)
+                .text_color(look.text_color(Tone::Muted))
+                .truncate()
+                .child(line),
+        )
+}
+
+pub fn count(n: u64) -> String {
+    match n {
+        1 => "1 picture".into(),
+        n => format!("{n} pictures"),
+    }
+}
+
+pub fn title(album: &Album) -> String {
+    if album.title.trim().is_empty() {
+        "untitled".into()
+    } else {
+        album.title.clone()
+    }
+}
+
+impl Render for AlbumsPage {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let look = Look::of(window, cx);
+        let library = self.library.read(cx);
+        let writes = library.writes();
+        let albums = library.albums.clone();
+        let mut header = PageHeader::new("albums");
+        if let Some(albums) = &albums {
+            header = header.detail(
+                div()
+                    .text_role(TypeRole::Control, &look)
+                    .text_color(look.text_color(Tone::Muted))
+                    .child(format!(
+                        "{} · {} · {}",
+                        match albums.albums.len() {
+                            1 => "1 album".to_string(),
+                            n => format!("{n} albums"),
+                        },
+                        count(albums.usage.images),
+                        human(albums.usage.bytes)
+                    )),
+            );
+        }
+        if writes {
+            header = header
+                .action(
+                    Button::new("upload", ButtonKind::Prominent)
+                        .icon(Icon::Add)
+                        .label("upload")
+                        .on_click(|_, _, cx| upload_new(cx)),
+                )
+                .action(
+                    Button::new("new-album", ButtonKind::Bordered)
+                        .label("new album")
+                        .on_click(|_, window, cx| new_album(window, cx)),
+                );
+        }
+        let mut collection = Collection::new("albums", &self.width).header(header);
+        let rows = sending::rows(None, cx);
+        if !rows.is_empty() {
+            collection = collection.section(CollectionSection::rows(
+                SectionHeading::new("sending").count(rows.len().to_string()),
+                rows,
+            ));
+        }
+        let Some(albums) = albums else {
+            return collection
+                .empty(EmptyState::new(Icon::Pending, "reading your albums"))
+                .into_any_element();
+        };
+        if albums.albums.is_empty() {
+            return collection
+                .empty(
+                    EmptyState::new(Icon::Album, "no albums yet")
+                        .detail("drop pictures or videos on the window, or upload them"),
+                )
+                .into_any_element();
+        }
+        let grid = self
+            .width
+            .grid(&look)
+            .unwrap_or_else(|| TileGrid::for_width(look.spaced(900.0), &look.scale));
+        let tiles: Vec<AnyElement> = albums
+            .albums
+            .iter()
+            .map(|album| {
+                let id = album.id.clone();
+                let art = art(album.thumb.as_deref(), grid.side, true, window, cx);
+                let line = if album.private {
+                    format!("{} · private", count(album.count))
+                } else {
+                    count(album.count)
+                };
+                tile(
+                    TileArt::new(
+                        SharedString::from(format!("album-art-{id}")),
+                        grid.side,
+                        sleeve(art),
+                    ),
+                    title(album),
+                    line,
+                    &look,
+                )
+                .id(SharedString::from(format!("album-{id}")))
+                .cursor_pointer()
+                .on_click(move |_, _, cx| go(Route::Album(id.clone()), cx))
+                .into_any_element()
+            })
+            .collect();
+        collection
+            .section(CollectionSection::tiles(
+                SectionHeading::new("albums").count(albums.albums.len().to_string()),
+                grid,
+                tiles,
+            ))
+            .into_any_element()
+    }
+}

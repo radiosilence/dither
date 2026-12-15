@@ -1,0 +1,1 @@
+- **A JSON API for apps.** Signing in for a token (`POST /api/session`, sent as `Authorization: Bearer`), the account and the server's limits (`/api/me`), albums and images to read and change, and `/api/changes`, a stream saying when to read again and how far the server's videos have got; every write still takes the owner in the same statement.

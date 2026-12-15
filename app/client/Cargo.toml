@@ -18,4 +18,5 @@ toml_edit = "0.23"
 url = "2.5"
 
 [dev-dependencies]
+figment = { version = "0.10", features = ["test"] }
 tempfile = "3"

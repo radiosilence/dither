@@ -1,6 +1,9 @@
 //! The app's settings and its account, in the config directory: the
-//! defaults, then `config.toml`, then `config.local.toml`, then `DITHER_*`
-//! variables (`DITHER_ENCODING__CONVERT_VIDEOS=false`), as kōan's are.
+//! defaults, then `config.toml`, then `config.local.toml`, then `DITHER_APP_*`
+//! variables (`DITHER_APP_ENCODING__CONVERT_VIDEOS=false`), as kōan's are.
+//! Only a variable naming a section and a key is read as a setting, so the
+//! app's own switches (`DITHER_APP_CONFIG_DIR`, `DITHER_APP_DEMO`) are not
+//! refused as unknown settings, and the server's `DITHER_*` never reach it.
 //!
 //! What is this machine's alone goes to `config.local.toml`: the account and
 //! its token, and the paths of ffmpeg and ffprobe. What is taste (whether to
@@ -77,9 +80,9 @@ pub struct Config {
     pub settings: Settings,
 }
 
-/// The config directory: `DITHER_CONFIG_DIR`, else the platform's.
+/// The config directory: `DITHER_APP_CONFIG_DIR`, else the platform's.
 pub fn dir() -> PathBuf {
-    std::env::var_os("DITHER_CONFIG_DIR")
+    std::env::var_os("DITHER_APP_CONFIG_DIR")
         .map(PathBuf::from)
         .or_else(|| dirs::config_dir().map(|d| d.join("dither")))
         .unwrap_or_else(|| PathBuf::from(".dither"))
@@ -108,7 +111,11 @@ impl Config {
         let settings = Figment::from(Serialized::defaults(Settings::default()))
             .merge(Toml::file(dir.join(SHARED)))
             .merge(Toml::file(dir.join(LOCAL)))
-            .merge(Env::prefixed("DITHER_").split("__").ignore(&["config_dir"]))
+            .merge(
+                Env::prefixed("DITHER_APP_")
+                    .filter(|key| key.as_str().contains("__"))
+                    .split("__"),
+            )
             .extract::<Settings>()
             .map_err(|e| format!("reading the settings in {}: {e}", dir.display()))?;
         Ok(Self {
@@ -245,67 +252,101 @@ fn write_private(file: &Path, bytes: &[u8], private: bool) -> std::io::Result<()
 }
 
 #[cfg(test)]
+// figment's `Jail` dictates its closures' error type.
+#[allow(clippy::result_large_err)]
 mod tests {
     use super::*;
 
+    /// Runs `test` holding figment's lock on the environment, so a test
+    /// that sets variables never runs beside one that reads them.
+    fn jailed(test: impl FnOnce()) {
+        figment::Jail::expect_with(|_| {
+            test();
+            Ok(())
+        });
+    }
+
     #[test]
     fn settings_read_in_layers_and_write_where_they_belong() {
-        let dir = tempfile::tempdir().unwrap();
-        std::fs::write(
-            dir.path().join(SHARED),
-            "# mine\n[encoding]\nconvert_videos = false # slow laptop\n",
-        )
-        .unwrap();
-        let mut config = Config::load(dir.path()).unwrap();
-        assert!(!config.settings.encoding.convert_videos);
-        assert!(config.settings.encoding.convert_heif);
-        assert!(config.settings.account.is_none());
-
-        let mut encoding = config.settings.encoding.clone();
-        encoding.keep_as_recorded = true;
-        encoding.ffmpeg = Some("/opt/ff/ffmpeg".into());
-        config.set_encoding(encoding).unwrap();
-        config
-            .set_account(Some(Account {
-                server: "https://dither.example".into(),
-                username: "ann".into(),
-                token: "secret".into(),
-            }))
+        jailed(|| {
+            let dir = tempfile::tempdir().unwrap();
+            std::fs::write(
+                dir.path().join(SHARED),
+                "# mine\n[encoding]\nconvert_videos = false # slow laptop\n",
+            )
             .unwrap();
+            let mut config = Config::load(dir.path()).unwrap();
+            assert!(!config.settings.encoding.convert_videos);
+            assert!(config.settings.encoding.convert_heif);
+            assert!(config.settings.account.is_none());
 
-        let shared = std::fs::read_to_string(dir.path().join(SHARED)).unwrap();
-        assert!(shared.contains("# mine") && shared.contains("# slow laptop"));
-        assert!(shared.contains("keep_as_recorded = true"));
-        assert!(!shared.contains("secret") && !shared.contains("/opt/ff"));
-        let local = std::fs::read_to_string(dir.path().join(LOCAL)).unwrap();
-        assert!(local.contains("token = \"secret\"") && local.contains("/opt/ff/ffmpeg"));
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let mode = std::fs::metadata(dir.path().join(LOCAL))
-                .unwrap()
-                .permissions()
-                .mode();
-            assert_eq!(mode & 0o777, 0o600);
-        }
+            let mut encoding = config.settings.encoding.clone();
+            encoding.keep_as_recorded = true;
+            encoding.ffmpeg = Some("/opt/ff/ffmpeg".into());
+            config.set_encoding(encoding).unwrap();
+            config
+                .set_account(Some(Account {
+                    server: "https://dither.example".into(),
+                    username: "ann".into(),
+                    token: "secret".into(),
+                }))
+                .unwrap();
 
-        let again = Config::load(dir.path()).unwrap();
-        assert_eq!(again.settings, config.settings);
-        assert!(!format!("{:?}", again.settings).contains("secret"));
+            let shared = std::fs::read_to_string(dir.path().join(SHARED)).unwrap();
+            assert!(shared.contains("# mine") && shared.contains("# slow laptop"));
+            assert!(shared.contains("keep_as_recorded = true"));
+            assert!(!shared.contains("secret") && !shared.contains("/opt/ff"));
+            let local = std::fs::read_to_string(dir.path().join(LOCAL)).unwrap();
+            assert!(local.contains("token = \"secret\"") && local.contains("/opt/ff/ffmpeg"));
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                let mode = std::fs::metadata(dir.path().join(LOCAL))
+                    .unwrap()
+                    .permissions()
+                    .mode();
+                assert_eq!(mode & 0o777, 0o600);
+            }
 
-        config.set_account(None).unwrap();
-        assert!(Config::load(dir.path()).unwrap().settings.account.is_none());
+            let again = Config::load(dir.path()).unwrap();
+            assert_eq!(again.settings, config.settings);
+            assert!(!format!("{:?}", again.settings).contains("secret"));
+
+            config.set_account(None).unwrap();
+            assert!(Config::load(dir.path()).unwrap().settings.account.is_none());
+        });
     }
 
     #[test]
     fn a_key_it_does_not_know_is_named() {
-        let dir = tempfile::tempdir().unwrap();
-        std::fs::write(
-            dir.path().join(SHARED),
-            "[encoding]\nconvert_video = true\n",
-        )
-        .unwrap();
-        let e = Config::load(dir.path()).unwrap_err();
-        assert!(e.contains("convert_video"), "{e}");
+        jailed(|| {
+            let dir = tempfile::tempdir().unwrap();
+            std::fs::write(
+                dir.path().join(SHARED),
+                "[encoding]\nconvert_video = true\n",
+            )
+            .unwrap();
+            let e = Config::load(dir.path()).unwrap_err();
+            assert!(e.contains("convert_video"), "{e}");
+        });
+    }
+
+    #[test]
+    fn only_a_section_and_key_is_read_from_the_environment() {
+        figment::Jail::expect_with(|jail| {
+            let dir = tempfile::tempdir().unwrap();
+            // The app's switches and the server's settings are not settings
+            // here, and refusing them would lose the whole configuration.
+            jail.set_env("DITHER_APP_DEMO", "1");
+            jail.set_env("DITHER_APP_CONFIG_DIR", dir.path().display().to_string());
+            jail.set_env("DITHER_PUBLIC_URL", "https://example.test");
+            jail.set_env("DITHER_APP_ENCODING__CONVERT_HEIF", "false");
+            let settings = Config::load(dir.path())
+                .map_err(|e| e.to_string())?
+                .settings;
+            assert!(!settings.encoding.convert_heif);
+            assert!(settings.encoding.convert_videos);
+            Ok(())
+        });
     }
 }

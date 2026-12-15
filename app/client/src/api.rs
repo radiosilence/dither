@@ -263,6 +263,9 @@ pub struct ImageDetail {
 #[serde(default)]
 pub struct NewAlbum {
     pub id: String,
+    /// Its address in the API, as `Album::href` is.
+    #[serde(rename = "api")]
+    pub href: String,
     pub uploads: String,
 }
 

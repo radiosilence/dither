@@ -1,0 +1,76 @@
+//! dither's app: the albums, their pictures and share links, and uploads
+//! that convert videos and HEIC here before sending them, drawn with
+//! kōan's koan-kit. The work is `dither-client`'s; this is its window.
+//!
+//! `DITHER_APP_DEMO=1` runs it on made-up albums, asking no server.
+//! `DITHER_APP_ROUTE` opens it at a page: `albums`, `settings`,
+//! `album:<id>`, `image:<album>:<id>`.
+
+pub mod album;
+pub mod albums;
+pub mod demo;
+pub mod image_page;
+pub mod library;
+pub mod pictures;
+pub mod sending;
+pub mod settings;
+pub mod shell;
+pub mod sign_in;
+pub mod work;
+
+use dither_client::config::{self, Config};
+use koan_kit::app::*;
+use koan_kit::components::{MainWindow, ToolbarMetrics};
+use koan_kit::theme;
+
+/// Sets up the app's globals: the library and the pictures, from the
+/// configuration in `config::dir()`.
+pub fn install(cx: &mut App) {
+    let config = match Config::load(&config::dir()) {
+        Ok(config) => config,
+        Err(e) => {
+            eprintln!("dither: {e}; starting from the defaults");
+            Config {
+                dir: config::dir(),
+                settings: Default::default(),
+            }
+        }
+    };
+    let library = cx.new(|cx| library::Library::new(config, cx));
+    let demo = library.read(cx).demo;
+    cx.set_global(library::Shared(library));
+    let pictures = cx.new(|_| pictures::Pictures::new(demo));
+    cx.set_global(pictures::Shared(pictures));
+}
+
+/// Runs the app until its window closes.
+pub fn run() {
+    let application = koan_kit::app::platform::application().with_assets(theme::icons::Assets);
+    application.run(|cx: &mut App| {
+        theme::init(cx);
+        install(cx);
+        #[cfg(target_os = "macos")]
+        koan_kit::menu_bar::MenuBar::new("dither")
+            .version(env!("CARGO_PKG_VERSION"))
+            .install(cx);
+        let opening = MainWindow::new("dither", "win.dither.app")
+            .size(1100.0, 760.0)
+            .buttons_at(ToolbarMetrics::WINDOW_BUTTONS_ORIGIN)
+            .open(cx, |window, cx| {
+                let shell = cx.new(|cx| shell::Shell::new(window, cx));
+                if let Some(route) = std::env::var("DITHER_APP_ROUTE")
+                    .ok()
+                    .and_then(|r| shell::Route::named(&r))
+                {
+                    shell.update(cx, |shell, cx| shell.show(route, cx));
+                }
+                shell
+            });
+        cx.spawn(async move |_| {
+            if let Err(e) = opening.await {
+                eprintln!("dither: the window did not open: {e}");
+            }
+        })
+        .detach();
+    });
+}

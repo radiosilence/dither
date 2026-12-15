@@ -6,7 +6,7 @@
 //! `finish`), so a client formats none of its own.
 //!
 //! ```text
-//! POST   /api/albums                 {title?}            → {id, href, uploads}
+//! POST   /api/albums                 {title?}            → {id, href, api, uploads}
 //! POST   /api/albums/{id}/uploads    {files: [{name, size, type?}], as_recorded?} → {uploads: [{id, url, finish}], chunk}
 //! PUT    /api/uploads/{id}           Content-Range: bytes a-b/size, the bytes → {received}
 //! GET    /api/uploads/{id}                               → {received, size, image?, error?}
@@ -69,6 +69,7 @@ pub async fn create_album(
     Ok(Json(json!({
         "id": album.id,
         "href": paths::album(&album.id),
+        "api": paths::api_album(&album.id),
         "uploads": paths::api_uploads(&album.id),
     })))
 }

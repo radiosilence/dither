@@ -28,6 +28,7 @@ src/web/stream/<page>.rs    one module per page with live regions
 src/web/sign.rs             signing in, setting up and joining
 src/web/public/             the public pages, the files, and a video as the player draws it
 src/web/api.rs              the uploader's JSON
+src/web/api/                the app's: session, library, the change feed
 src/web/work.rs             the worker API, on a port of its own
 templates/layout.html and layout/   the document and its regions
 templates/<page>/page.html          each page's body
@@ -50,7 +51,7 @@ viewer is `page/album/viewer.rs` and `templates/album/viewer/`.
 - **Streams**: `/stream/albums`, `/stream/album`, and `/stream/quiet` for a
   page with nothing live.
 - **Actions**: everything a page posts to or reads in place, each a handler
-  in its page's module; the uploader's JSON under `/api`.
+  in its page's module; the uploader's and the app's JSON under `/api`.
 - **Public**: the album and image pages, the files, `robots.txt`.
 
 Every route's pattern is a constant in `paths`, beside the function that

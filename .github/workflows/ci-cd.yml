@@ -61,6 +61,7 @@ jobs:
       package: ${{ steps.filter.outputs.package }}
       docker: ${{ steps.filter.outputs.docker }}
       deps: ${{ steps.filter.outputs.deps }}
+      app: ${{ steps.filter.outputs.app }}
       release: ${{ steps.filter.outputs.release }}
       version: ${{ steps.filter.outputs.version }}
     steps:
@@ -89,7 +90,7 @@ jobs:
         # in a condition, and no grep exits early (`-q`) on a pipe whose
         # writer would then fail.
         run: |
-          rust=true web=true package=true docker=true deps=true release=false
+          rust=true web=true package=true docker=true deps=true app=true release=false
           version_of() { sed -n 's/^version = "\(.*\)"/\1/p' | head -1; }
           base=HEAD^1
           if [ "$EVENT" = "push" ]; then
@@ -159,6 +160,9 @@ jobs:
             # toolchains themselves.
             touches '^(styles|templates|src|assets|browser)/|^mise-tasks/|^mise\.toml$|^Cargo\.lock$'"$github" || web=false
             touches '^deploy/pulumi/'"$github" || package=false
+            # The app: a Cargo workspace of its own, sharing nothing with the
+            # server's build but the API it speaks.
+            touches '^app/'"$github" || app=false
             # The static binaries and the image that copies them in. The Rust
             # jobs already check the code, so a pull request builds these
             # only when the recipe changed or the lockfile did, since the
@@ -180,6 +184,7 @@ jobs:
             echo "package=$package"
             echo "docker=$docker"
             echo "deps=$deps"
+            echo "app=$app"
             echo "release=$release"
             echo "version=$version"
           } | tee -a "$GITHUB_OUTPUT"
@@ -525,11 +530,69 @@ jobs:
 
   # The one status a ruleset should require. Skipped jobs are domains the
   # change does not touch and pass; anything failed or cancelled fails it.
+  # The app's workspace: the client's tests (its conversions against the
+  # ffmpeg the image ships, as the worker's are), clippy and formatting,
+  # and the window's pages drawn offscreen. GPUI on Linux links the display
+  # servers' and font libraries.
+  app:
+    name: App
+    runs-on: ubuntu-latest
+    needs: changes
+    if: needs.changes.outputs.app == 'true'
+    timeout-minutes: 45
+    concurrency:
+      group: app-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+      cancel-in-progress: true
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # stable
+        with:
+          toolchain: stable
+          components: clippy, rustfmt
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: app
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+          shared-key: app
+          cache-on-failure: true
+      - name: GPUI's libraries
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq pkg-config libfontconfig-dev libfreetype-dev \
+            libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libx11-xcb-dev libxcb1-dev \
+            mesa-vulkan-drivers
+      - name: ffmpeg, as the image ships it
+        run: |
+          id=$(docker create "$FFMPEG_IMAGE")
+          sudo docker cp "$id:/ffmpeg" /usr/local/bin/ffmpeg
+          sudo docker cp "$id:/ffprobe" /usr/local/bin/ffprobe
+          docker rm "$id"
+      - run: cargo fmt --all -- --check
+      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - run: cargo test --workspace --locked
+      - name: The pages, drawn offscreen
+        env:
+          DITHER_APP_CONFIG_DIR: ${{ runner.temp }}/dither-app
+        run: |
+          mkdir -p shots
+          for route in albums album:w1xn5c image:k7qd2m:k7qd2m00 settings; do
+            DITHER_APP_ROUTE=$route cargo run -q --locked -p dither-gui --example shot -- "shots/${route%%:*}.png"
+          done
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: app-pages
+          path: app/shots
+          if-no-files-found: ignore
+
   checks:
     name: Checks
     runs-on: ubuntu-latest
     timeout-minutes: 5
-    needs: [changes, actionlint, make-room, test, lint, format, audit, chart, changelog, css, js, version, linux-build, container]
+    needs: [changes, actionlint, make-room, test, lint, format, audit, chart, changelog, css, js, version, linux-build, container, app]
     if: always()
     steps:
       - env:

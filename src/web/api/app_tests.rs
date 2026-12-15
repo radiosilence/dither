@@ -374,6 +374,35 @@ async fn an_app_edits_reorders_moves_and_deletes() {
 }
 
 #[tokio::test]
+async fn a_new_album_names_its_api_address_beside_its_page() {
+    let app = app().await;
+    let token = signed_in(&app, "dev").await;
+    let made = app
+        .send(request(
+            "POST",
+            "/api/albums",
+            Some(&token),
+            Some(json!({"title": "new"})),
+        ))
+        .await;
+    assert_eq!(made.status, StatusCode::OK, "{}", made.text());
+    let made = made.json();
+    let id = made["id"].as_str().unwrap();
+    assert_eq!(made["href"], format!("/albums/{id}"));
+    assert_eq!(made["api"], format!("/api/albums/{id}"));
+    let read = app
+        .send(request(
+            "GET",
+            made["api"].as_str().unwrap(),
+            Some(&token),
+            None,
+        ))
+        .await;
+    assert_eq!(read.status, StatusCode::OK, "{}", read.text());
+    assert_eq!(read.json()["album"]["title"], "new");
+}
+
+#[tokio::test]
 async fn an_apps_write_still_needs_the_marker_header() {
     let app = app().await;
     let token = signed_in(&app, "dev").await;
