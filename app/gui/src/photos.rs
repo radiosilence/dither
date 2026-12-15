@@ -11,7 +11,9 @@
 use dither_client::upload::Files;
 use koan_kit::app::{App, PathPromptOptions};
 
-/// Asks for files, and hands what was chosen to `then`.
+/// Asks for files, and hands what was chosen to `then`. On a phone the
+/// document picker hands over copies in the app's temporary storage, which
+/// are then the uploader's to delete.
 pub fn files(cx: &mut App, then: impl FnOnce(Files, &mut App) + 'static) {
     let picked = cx.prompt_for_paths(PathPromptOptions {
         files: true,
@@ -21,7 +23,12 @@ pub fn files(cx: &mut App, then: impl FnOnce(Files, &mut App) + 'static) {
     });
     cx.spawn(async move |cx| {
         if let Ok(Ok(Some(paths))) = picked.await {
-            cx.update(|cx| then(paths.into(), cx));
+            let files = Files {
+                paths,
+                as_recorded: None,
+                owned: cfg!(target_os = "ios"),
+            };
+            cx.update(|cx| then(files, cx));
         }
     })
     .detach();
