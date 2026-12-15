@@ -588,15 +588,16 @@ jobs:
           path: app/shots
           if-no-files-found: ignore
 
-  # The app for macOS: dither.app in a DMG, built on GitHub's macOS runner
-  # (Xcode 26, for GPUI's Metal shaders), kept as the run's artifact. Signed
+  # The app for macOS: dither.app in a DMG, built on the larger macOS runner
+  # kōan's Apple builds use (`xcode-27`, with Xcode for GPUI's Metal
+  # shaders), kept as the run's artifact. Signed
   # with the Developer ID when its certificate is a secret, and on main also
   # notarised and stapled when the App Store Connect key is; without them it
   # is signed ad hoc, which is enough to try it on a Mac that is told to
   # trust it.
   app-macos:
     name: App (macOS)
-    runs-on: macos-26
+    runs-on: xcode-27
     needs: changes
     if: needs.changes.outputs.app == 'true'
     timeout-minutes: 60
@@ -673,7 +674,7 @@ jobs:
   # app launched on its demo albums with screenshots kept as an artifact.
   app-ios:
     name: App (iOS)
-    runs-on: macos-26
+    runs-on: xcode-27
     needs: changes
     if: needs.changes.outputs.app == 'true'
     timeout-minutes: 60
@@ -712,7 +713,7 @@ jobs:
         working-directory: app
         run: |
           device=$(xcrun simctl list devices available -j \
-            | jq -r '[.devices | to_entries[] | select(.key | test("iOS-26")) | .value[] | select(.name | startswith("iPhone"))][0].udid')
+            | jq -r '[.devices | to_entries[] | select(.key | test("SimRuntime.iOS-")) | .value[] | select(.name | startswith("iPhone"))][0].udid')
           xcrun simctl boot "$device"
           xcrun simctl bootstatus "$device" -b
           xcrun simctl install "$device" target/ios-derived/Build/Products/Debug-iphonesimulator/dither.app
@@ -738,7 +739,7 @@ jobs:
   # does not mint a new one. Without the key or the team it skips.
   app-testflight:
     name: App (TestFlight)
-    runs-on: macos-26
+    runs-on: xcode-27
     needs: [changes, app-ios]
     if: >-
       needs.app-ios.result == 'success' &&
