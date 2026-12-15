@@ -555,3 +555,77 @@ async fn a_video_converted_though_kept_as_recorded_says_so() {
     assert_eq!(video["as_recorded"], true);
     assert_eq!(video["converted_from_recorded"], true);
 }
+
+#[tokio::test]
+async fn an_app_renews_its_session_only_in_its_last_week() {
+    let app = app().await;
+    let token = signed_in(&app, "ann").await;
+    let renew = |token: &str| request("POST", "/api/session/renew", Some(token), None);
+
+    // Weeks to run: the same session back, so asking often makes nothing.
+    let same = app.send(renew(&token)).await;
+    assert_eq!(same.status, StatusCode::OK, "{}", same.text());
+    assert_eq!(same.answer::<SignedIn>().token, token);
+
+    // In its last week: a new one of thirty days, and the old one left to
+    // run out rather than ended, so a lost answer signs nobody out.
+    let ann = app.state.db.account_named("ann").await.unwrap().unwrap().id;
+    let ending = app
+        .state
+        .db
+        .open_session(ann, std::time::Duration::from_secs(3 * 24 * 3600))
+        .await
+        .unwrap();
+    let renewed = app.send(renew(&ending)).await;
+    assert_eq!(renewed.status, StatusCode::OK, "{}", renewed.text());
+    let renewed: SignedIn = renewed.answer();
+    assert_ne!(renewed.token, ending);
+    assert_eq!(renewed.account.username, "ann");
+    let month = crate::db::now() / 1000 + 29 * 24 * 3600;
+    assert!(
+        renewed.expires > month,
+        "{} is not a month away",
+        renewed.expires
+    );
+    for token in [&renewed.token, &ending] {
+        let me = app.send(request("GET", "/api/me", Some(token), None)).await;
+        assert_eq!(me.status, StatusCode::OK);
+    }
+
+    // A browser's cookie is not traded for a token.
+    let cookie = app
+        .send(
+            Request::builder()
+                .method("POST")
+                .uri("/api/session/renew")
+                .header(header::HOST, "app.test")
+                .header("x-dither", "1")
+                .header(
+                    header::COOKIE,
+                    format!("{}={}", crate::auth::cookie::SESSION_COOKIE, app.cookie),
+                )
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+    assert_eq!(cookie.status, StatusCode::BAD_REQUEST);
+
+    // Nor is one sent beside a token: the session would be the cookie's.
+    let both = app
+        .send(
+            Request::builder()
+                .method("POST")
+                .uri("/api/session/renew")
+                .header(header::HOST, "app.test")
+                .header("x-dither", "1")
+                .header(header::AUTHORIZATION, format!("Bearer {ending}"))
+                .header(
+                    header::COOKIE,
+                    format!("{}={}", crate::auth::cookie::SESSION_COOKIE, app.cookie),
+                )
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+    assert_eq!(both.status, StatusCode::BAD_REQUEST);
+}

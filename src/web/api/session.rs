@@ -7,6 +7,7 @@
 //!
 //! ```text
 //! POST   /api/session   {username, password} → {token, expires, account: {username, role}}
+//! POST   /api/session/renew                   → {token, expires, account}: the same token, or a new one in its last week
 //! DELETE /api/session                         → 204
 //! GET    /api/me                              → {account, version, public_url, links, limits}
 //! ```
@@ -99,6 +100,55 @@ pub async fn sign_in(
     }
 }
 
+/// An app's session with at least [`RENEW_WITHIN`] still to run: the one it
+/// sent while that holds, so asking often makes nothing, and otherwise a new
+/// one of [`SESSION_TTL`]. The old one is left to run out rather than ended
+/// here, so an answer lost on the way cannot sign the app out; the app ends
+/// it once the new one is kept. Only a bearer token is renewed: a browser's
+/// cookie session is not traded for a token. A new password still ends
+/// every session, renewed ones too.
+pub async fn renew(
+    State(state): State<AppState>,
+    Extension(session): Extension<Session>,
+    headers: HeaderMap,
+) -> Response {
+    // The session this request was signed in by must be the bearer token's:
+    // with a cookie as well, the session would be the cookie's, and its
+    // account would be given a token.
+    let secret = match crate::auth::session::bearer(&headers) {
+        Some(bearer) if crate::auth::session::secret(&headers) == Some(bearer) => bearer,
+        _ => return error(StatusCode::BAD_REQUEST, "only an app's session is renewed"),
+    };
+    let expires = match state.db.session_expires(secret).await {
+        Ok(Some(expires)) => expires,
+        // Ended between reading it and now.
+        Ok(None) => return error(StatusCode::UNAUTHORIZED, "signed out"),
+        Err(e) => return AppError::from(e).into_response(),
+    };
+    let now = crate::db::now() / 1000;
+    if expires - now > RENEW_WITHIN.as_secs() as i64 {
+        return Json(SignedIn {
+            token: secret.to_string(),
+            expires,
+            account: Account::of(&session),
+        })
+        .into_response();
+    }
+    match state.db.open_session(session.user_id, SESSION_TTL).await {
+        Ok(token) => Json(SignedIn {
+            token,
+            expires: now + SESSION_TTL.as_secs() as i64,
+            account: Account::of(&session),
+        })
+        .into_response(),
+        Err(e) => AppError::from(e).into_response(),
+    }
+}
+
+/// How near its end a session is renewed: a week, so an app opened weekly
+/// never has to sign in again.
+pub const RENEW_WITHIN: std::time::Duration = std::time::Duration::from_secs(7 * 24 * 3600);
+
 /// Ends the session the request carries: what signing out of an app does.
 pub async fn sign_out(State(state): State<AppState>, headers: HeaderMap) -> Response {
     if let Some(secret) = crate::auth::session::secret(&headers)
@@ -125,6 +175,7 @@ pub async fn me(State(state): State<AppState>, Extension(session): Extension<Ses
             delete: paths::API_IMAGES_DELETE.to_string(),
             changes: paths::API_CHANGES.to_string(),
             session: paths::API_SESSION.to_string(),
+            renew: paths::API_SESSION_RENEW.to_string(),
         },
         limits: Limits {
             picture_bytes: state.config.max_upload_bytes,

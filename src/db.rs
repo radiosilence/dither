@@ -1479,6 +1479,16 @@ impl Db {
             .await
     }
 
+    /// When a session's secret stops holding (seconds since the epoch), while
+    /// it holds.
+    pub async fn session_expires(&self, secret: &str) -> Result<Option<i64>> {
+        let secret = secret.to_string();
+        self.run(move |c| {
+            Ok(koan_auth::sessions::get_valid_refresh_token(c, &secret)?.map(|t| t.expires_at))
+        })
+        .await
+    }
+
     pub async fn open_session(&self, user_id: i64, ttl: Duration) -> Result<String> {
         self.run(move |c| open_session(c, user_id, ttl)).await
     }

@@ -115,6 +115,8 @@ pub struct Links {
     pub delete: String,
     pub changes: String,
     pub session: String,
+    /// Where the session is renewed; empty from a server too old to.
+    pub renew: String,
 }
 
 #[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
@@ -607,6 +609,27 @@ impl Client {
 
     pub fn me(&self) -> Result<Me> {
         self.get(ME)
+    }
+
+    /// Renew the session in its last week (`api::session::renew`), keeping
+    /// the new token for every request after. `Some` with a new session to
+    /// keep; `None` while the one held has longer to run, or where the
+    /// server cannot renew. The old session is left running: end it, with a
+    /// client of its own, once the new token is kept.
+    pub fn renew(&mut self, me: &Me) -> Result<Option<SignedIn>> {
+        if me.links.renew.is_empty() || self.token.is_none() {
+            return Ok(None);
+        }
+        let signed: SignedIn = self.write(
+            reqwest::Method::POST,
+            &me.links.renew,
+            &serde_json::json!({}),
+        )?;
+        if signed.token.is_empty() || self.token.as_deref() == Some(signed.token.as_str()) {
+            return Ok(None);
+        }
+        self.token = Some(signed.token.clone());
+        Ok(Some(signed))
     }
 
     pub fn albums(&self, me: &Me) -> Result<Albums> {
