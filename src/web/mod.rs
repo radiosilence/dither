@@ -79,13 +79,33 @@ pub fn router(state: AppState) -> Router {
         .route(paths::MOVE, post(album::mover::move_images))
         .route(paths::DELETE_IMAGES, post(album::delete_images))
         // The uploader's JSON
-        .route(paths::API_ALBUMS, post(api::create_album))
         .route(paths::API_UPLOADS, post(api::begin))
         .route(
             paths::API_UPLOAD,
             put(api::chunk).get(api::status).delete(api::cancel),
         )
-        .route(paths::API_FINISH, post(api::finish));
+        .route(paths::API_FINISH, post(api::finish))
+        // The app's JSON
+        .route(paths::API_ME, get(api::session::me))
+        .route(
+            paths::API_ALBUMS,
+            get(api::library::albums).post(api::create_album),
+        )
+        .route(
+            paths::API_ALBUM,
+            get(api::library::album)
+                .patch(api::library::edit_album)
+                .delete(api::library::delete_album),
+        )
+        .route(paths::API_ALBUM_ORDER, put(api::library::order))
+        .route(paths::API_ALBUM_COVER, put(api::library::cover))
+        .route(
+            paths::API_IMAGE,
+            get(api::library::image).patch(api::library::caption),
+        )
+        .route(paths::API_IMAGES_MOVE, post(api::library::move_images))
+        .route(paths::API_IMAGES_DELETE, post(api::library::delete_images))
+        .route(paths::API_CHANGES, get(api::changes::changes));
     // Accounts: the admins' page and its actions.
     let admin = Router::new()
         .route(
@@ -98,10 +118,15 @@ pub fn router(state: AppState) -> Router {
             get(|| async { Redirect::permanent(paths::ACCOUNTS) }),
         )
         .layer(middleware::from_fn(crate::auth::extract::require_admin));
-    // Account: its own password is a readonly account's one write.
+    // Account: its own password is a readonly account's one write, and
+    // signing an app out is another.
     let own = Router::new()
         .route(paths::ACCOUNT, get(page::serve::<account::Account>))
-        .route(paths::ACCOUNT_PASSWORD, post(account::change_password));
+        .route(paths::ACCOUNT_PASSWORD, post(account::change_password))
+        .route(
+            paths::API_SESSION,
+            axum::routing::delete(api::session::sign_out),
+        );
     let protected = Router::new()
         .merge(streams)
         .merge(actions)
@@ -117,6 +142,7 @@ pub fn router(state: AppState) -> Router {
         .route(paths::ALBUM, get(album::page))
         .merge(protected)
         .route(paths::LOGIN, get(sign::login_form).post(sign::login))
+        .route(paths::API_SESSION, post(api::session::sign_in))
         .route(paths::SETUP, get(sign::setup_form).post(sign::setup))
         .route(paths::JOIN, get(sign::join_form).post(sign::join))
         .route(paths::LOGOUT, get(sign::logout))

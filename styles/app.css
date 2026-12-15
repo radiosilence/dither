@@ -152,21 +152,6 @@
     @apply mt-4 grid gap-2;
   }
 
-  .title-field {
-    @apply w-full border-0 border-b border-transparent bg-transparent px-0 py-1 text-display font-extralight text-strong hover:border-rule focus:border-brand focus:outline-none max-sm:text-title;
-  }
-
-  .text-field {
-    @apply w-full resize-none border-0 border-b border-transparent bg-transparent px-0 py-1 text-body whitespace-pre-wrap hover:border-rule focus:border-brand focus:outline-none;
-    field-sizing: content;
-    min-height: 2lh;
-  }
-
-  /* The album's link to copy takes the row's room. */
-  .share-url {
-    @apply min-w-[16ch] flex-1;
-  }
-
   .toolbar {
     @apply mt-6 mb-2 flex min-h-10 items-center gap-3;
   }
@@ -266,7 +251,7 @@
   }
 
   .nav {
-    @apply absolute top-1/2 grid size-12 -translate-y-1/2 place-items-center border-0 bg-bg/60 p-0 text-ink hover:bg-bg/80;
+    @apply absolute top-1/2 -translate-y-1/2;
   }
 
   .nav.prev {
@@ -280,16 +265,6 @@
   .viewer-panel {
     @apply grid max-h-[45dvh] content-start gap-4 overflow-y-auto overscroll-contain border-t border-rule px-[22px] py-4 wide:max-h-none wide:border-t-0 wide:border-l wide:px-5;
     padding-bottom: max(16px, env(safe-area-inset-bottom));
-  }
-
-  /* The links' copy fields fill their column and shrink with it: the kit's keeps its input at the input's own width,
-   * wider than the panel. */
-  .viewer-panel .combo {
-    @apply flex;
-  }
-
-  .viewer-panel .combo > input {
-    @apply min-w-0;
   }
 
   /* The view counts, quieter than the panel's own pairs. */
@@ -364,11 +339,7 @@
   }
 
   .player-start {
-    @apply absolute inset-0 m-auto grid size-16 place-items-center border border-ink/60 bg-bg/70 p-0 text-ink hover:bg-bg/90;
-  }
-
-  .player-start > .icon {
-    @apply size-[30px];
+    @apply absolute inset-0 m-auto;
   }
 
   .player.started .player-start {

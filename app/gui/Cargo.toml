@@ -1,0 +1,39 @@
+[package]
+name = "dither-gui"
+description = "dither's app: albums, uploads and share links in a window, drawn with kōan's koan-kit"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[[bin]]
+name = "dither"
+path = "src/main.rs"
+
+[features]
+# GPUI's Metal shaders compiled at launch rather than at build time, so a
+# development build on macOS needs only the Command Line Tools.
+runtime-shaders = ["koan-kit/runtime-shaders"]
+
+[dependencies]
+dither-client = { path = "../client" }
+# koan-kit and GPUI pinned together: koan-kit's revision of koan, a commit on
+# its main, and the radiosilence/zed revision koan's workspace pins at it, so
+# Cargo builds one GPUI. Bump them together.
+koan-kit = { git = "https://github.com/radiosilence/koan", rev = "f6a03942960efdc73e29afb643ed7393695ba7cc" }
+gpui = { package = "gpui-koan", git = "https://github.com/radiosilence/zed", rev = "3740917b7f12c0a0023a79c78bbe4047802b3c63" }
+gpui_platform = { package = "gpui-koan-platform", git = "https://github.com/radiosilence/zed", rev = "3740917b7f12c0a0023a79c78bbe4047802b3c63", features = ["font-kit"] }
+futures = "0.3"
+# Pictures decoded off the main thread for the renderer.
+image = { version = "0.25.1", default-features = false, features = ["png", "jpeg", "webp", "gif"] }
+smallvec = "1"
+
+# The desktop binary's allocator. The iOS library keeps the system's, which
+# answers the phone's memory pressure.
+[target.'cfg(not(target_os = "ios"))'.dependencies]
+mimalloc = "0.1.52"
+
+[dev-dependencies]
+gpui = { package = "gpui-koan", git = "https://github.com/radiosilence/zed", rev = "3740917b7f12c0a0023a79c78bbe4047802b3c63", features = ["test-support"] }
+gpui_platform = { package = "gpui-koan-platform", git = "https://github.com/radiosilence/zed", rev = "3740917b7f12c0a0023a79c78bbe4047802b3c63", features = ["font-kit", "test-support"] }
+image = { version = "0.25.1", default-features = false, features = ["png"] }

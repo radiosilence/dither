@@ -1,10 +1,10 @@
 {{ kit::Button::link(__("albums")).icon(kit::icon::CHEVRON_LEFT).href(self.albums_url()).in_place() }}
 <div class="album-head" data-album="{{ id }}" data-uploads="{{ self.uploads_url() }}">
-  {{ kit::Input::text("title").value(title).placeholder(__("untitled")).label(__("title")).autocomplete("off").attr("maxlength", title_max()).attr("spellcheck", "false").class("title-field").data("url", self.meta_url()).datastar("on:input__debounce.500ms", "@post(el.dataset.url, {payload: {title: el.value}})") }}
-  {{ kit::Textarea::new("description").value(description).rows(1).placeholder(__("Add a description")).label(__("description")).attr("maxlength", text_max()).class("text-field").data("url", self.meta_url()).datastar("on:input__debounce.700ms", "@post(el.dataset.url, {payload: {description: el.value}})") }}
+  {{ kit::Input::text("title").value(title).placeholder(__("untitled")).label(__("title")).autocomplete("off").attr("maxlength", title_max()).attr("spellcheck", "false").heading().data("url", self.meta_url()).datastar("on:input__debounce.500ms", "@post(el.dataset.url, {payload: {title: el.value}})") }}
+  {{ kit::Textarea::new("description").value(description).rows(1).placeholder(__("Add a description")).label(__("description")).attr("maxlength", text_max()).inline().data("url", self.meta_url()).datastar("on:input__debounce.700ms", "@post(el.dataset.url, {payload: {description: el.value}})") }}
 </div>
 <div class="controls mt-5 items-center">
-  {{ kit::CopyField::new(__("link to this album"), share, __("copy link")).copied(__p("A copy button, after copying", "copied")).name("share").class("share-url") }}
+  {{ kit::CopyField::new(__("link to this album"), share, __("copy link")).copied(__p("A copy button, after copying", "copied")).name("share").grows() }}
   {{ kit::Button::bordered(__p("Button: open the album's public page", "open")).icon(kit::icon::OPEN_EXTERNAL).href(share).attr("target", "_blank").attr("rel", "noopener") }}
   {#- A change bubbles from the box to its label, where the kit puts the attributes. #}
   {{ kit::Check::new("private", __("private")).checked(private).class("ml-2").data("url", self.meta_url()).datastar("on:change", "@post(el.dataset.url, {payload: {private: evt.target.checked}})") }}
@@ -22,10 +22,9 @@
 </div>
 {#- The images chosen are the boxes ticked in the grid, which the bar's actions send. Moving reads the sheet's body from
     an address the script writes from them as the sheet opens, and the script writes their count into the delete's
-    question, shows the cover for one image only, and keeps Enter in a box from submitting the form through the
-    cover, its first submit. #}
-{#- Off, so a reload restores no ticks the script does not know of; the kit does this itself from 0.14. #}
-{% filter kit::wrap(kit::Selection::new("chosen", "ids").attr("autocomplete", "off")) %}
+    question and shows the cover for one image only. The kit's form turns autocomplete off, so a reload restores no
+    ticks the script does not know of, and refuses Enter in a box, which would submit it through the cover. #}
+{% filter kit::wrap(kit::Selection::new("chosen", "ids")) %}
 <div data-order="{{ self.order_url() }}">{{ grid }}</div>
 {% filter kit::wrap(kit::SelectionBar::new(kit::SelectionCount::new(__n("%{n} selected", "%{n} selected", 1).with("n", "{}"), __n("%{n} selected", "%{n} selected", 2).with("n", "{}"))).class("compact")) %}
   <span class="flex-1"></span>

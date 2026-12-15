@@ -1,0 +1,10 @@
+# dither's app: a workspace of its own, so GPUI and its display stack stay out
+# of the server's lockfile, its audit and its container build.
+[workspace]
+resolver = "3"
+members = ["client", "gui"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT"

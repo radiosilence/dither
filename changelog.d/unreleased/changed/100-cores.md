@@ -1,0 +1,1 @@
+- **A worker sizes itself to its cores.** `PICTURE_WORKERS` and `VIDEO_THREADS` default to one per core the process may use, a container's CPU limit included, rather than to 4 and 2; set either to override it.

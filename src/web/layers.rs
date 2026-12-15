@@ -29,7 +29,7 @@ pub async fn count(State(state): State<AppState>, request: Request, next: Next) 
             .and_then(|v| v.to_str().ok())
             .unwrap_or_default()
     };
-    let session = crate::auth::cookie::session_id(h).map(str::to_string);
+    let session = crate::auth::session::secret(h).map(str::to_string);
     let agent = text(header::USER_AGENT).to_string();
     let forwarded = forwarded(&state.config, h);
     let own = [

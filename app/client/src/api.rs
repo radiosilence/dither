@@ -1,0 +1,847 @@
+//! The server's JSON, as dither's `web::api` speaks it. Every request carries
+//! the session's bearer token and `X-Dither`, the marker dither needs on every
+//! write. Answers are read leniently: a field this version does not know is
+//! ignored, and one it expects but does not find takes its default, so the
+//! app and the server release apart. Addresses come from the answers (an
+//! album's `href`, `uploads`, `reorder`; `/api/me`'s `links`): the app formats
+//! none but `/api/session` and `/api/me`.
+
+use std::io::Read;
+use std::time::Duration;
+
+use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
+use url::Url;
+
+/// A JSON request's whole life: dither answers these from its database.
+const ANSWER: Duration = Duration::from_secs(30);
+/// One chunk of an upload: 4 MiB at half a megabit a second takes a minute,
+/// which is also how long the proxy in front of dither waits.
+const CHUNK: Duration = Duration::from_secs(120);
+/// The largest picture fetched to show: a display copy is at most 2048 px.
+const FETCH_MAX: u64 = 64 << 20;
+
+/// Where the session starts and who it is: the only addresses formatted here.
+const SESSION: &str = "/api/session";
+const ME: &str = "/api/me";
+
+#[derive(Debug, thiserror::Error)]
+pub enum Error {
+    /// The token is missing, lapsed or ended: sign in again.
+    #[error("signed out: sign in again")]
+    SignedOut,
+    #[error("it isn't there any more")]
+    NotFound,
+    /// A readonly account's write.
+    #[error("this account can't change anything")]
+    Forbidden,
+    /// The server said no, and why, in its own words. `retry` when sending
+    /// again may succeed (408, 429 and a 5xx other than 507, as the browser
+    /// judges it).
+    #[error("{message}")]
+    Refused {
+        status: u16,
+        message: String,
+        retry: bool,
+    },
+    #[error("can't reach the server: {0}")]
+    Network(String),
+    #[error("the server's answer couldn't be read: {0}")]
+    Answer(String),
+}
+
+impl Error {
+    /// Whether the same request may succeed if sent again.
+    pub fn retry(&self) -> bool {
+        match self {
+            Error::Network(_) => true,
+            Error::Refused { retry, .. } => *retry,
+            _ => false,
+        }
+    }
+}
+
+pub type Result<T> = std::result::Result<T, Error>;
+
+/// Statuses worth sending again: the browser's `retryable`.
+pub fn retryable(status: u16) -> bool {
+    status == 408 || status == 429 || (status >= 500 && status != 507)
+}
+
+#[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct Account {
+    pub username: String,
+    /// `admin`, `user` or `readonly`.
+    pub role: String,
+}
+
+impl Account {
+    pub fn writes(&self) -> bool {
+        self.role != "readonly"
+    }
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
+pub struct SignedIn {
+    pub token: String,
+    /// Unix seconds.
+    pub expires: i64,
+    pub account: Account,
+}
+
+#[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct Limits {
+    pub picture_bytes: u64,
+    pub pixels: u64,
+    /// `None` when the server takes no videos.
+    pub video_bytes: Option<u64>,
+    pub video_seconds: Option<u64>,
+    pub chunk: u64,
+}
+
+#[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct Links {
+    pub albums: String,
+    #[serde(rename = "move")]
+    pub move_images: String,
+    pub delete: String,
+    pub changes: String,
+    pub session: String,
+}
+
+#[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct Me {
+    pub account: Account,
+    pub version: String,
+    /// What share links name.
+    pub public_url: String,
+    pub links: Links,
+    pub limits: Limits,
+}
+
+#[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct Album {
+    pub id: String,
+    pub title: String,
+    pub description: String,
+    pub private: bool,
+    pub cover: Option<String>,
+    pub thumb: Option<String>,
+    pub count: u64,
+    pub bytes: u64,
+    pub created_at: i64,
+    pub updated_at: i64,
+    pub href: String,
+    pub uploads: String,
+    pub reorder: String,
+    pub set_cover: String,
+    pub share: String,
+}
+
+#[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct Usage {
+    pub images: u64,
+    pub bytes: u64,
+}
+
+#[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct Albums {
+    pub albums: Vec<Album>,
+    pub usage: Usage,
+}
+
+#[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct Share {
+    pub page: String,
+    pub file: String,
+    pub markdown: String,
+    pub bbcode: String,
+    pub html: String,
+}
+
+#[derive(Debug, Clone, Copy, Default, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum Status {
+    #[default]
+    Ready,
+    Processing,
+    Failed,
+    /// One this version does not know, shown as it would be while processing.
+    #[serde(other)]
+    Unknown,
+}
+
+#[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct Image {
+    pub id: String,
+    pub album: String,
+    /// `picture` or `video`.
+    pub kind: String,
+    pub ext: String,
+    pub name: String,
+    pub caption: String,
+    pub width: u32,
+    pub height: u32,
+    pub bytes: u64,
+    pub animated: bool,
+    pub duration_ms: Option<u64>,
+    pub audio: bool,
+    pub as_recorded: bool,
+    pub created_at: i64,
+    pub status: Status,
+    /// A video being made: thousandths done.
+    pub progress: Option<u16>,
+    /// Why it could not be made, as a key the app words ([`failure`]).
+    pub failure: Option<String>,
+    pub href: String,
+    pub thumb: String,
+    /// What to show it large by: a picture's display copy, or a video's
+    /// playing copy, which is no picture.
+    pub display: String,
+    /// A video's still, as large as a display copy.
+    #[serde(default)]
+    pub poster: Option<String>,
+    pub file: String,
+    pub share: Share,
+}
+
+impl Image {
+    pub fn is_video(&self) -> bool {
+        self.kind == "video"
+    }
+
+    /// The picture to draw it large by: a picture's display copy, a video's
+    /// poster, or its thumbnail where it has neither.
+    pub fn still(&self) -> &str {
+        let large = if self.is_video() {
+            self.poster.as_deref().unwrap_or_default()
+        } else {
+            &self.display
+        };
+        if large.is_empty() { &self.thumb } else { large }
+    }
+}
+
+/// A failure key as the app words it, as dither's pages word it.
+pub fn failure(key: &str) -> &'static str {
+    match key {
+        "unreadable" => "it can't be read: it may be damaged",
+        "too-long" => "it's longer than this server takes",
+        "too-large" => "it's larger than this server takes",
+        "unsupported" => "this server can't process videos",
+        _ => "it couldn't be processed",
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default, Deserialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct Totals {
+    pub views: u64,
+    pub visitors: u64,
+    pub bytes: u64,
+}
+
+#[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct Views {
+    pub recent: Totals,
+    pub all: Totals,
+    pub shared: Vec<(String, u64)>,
+    pub referrers: Vec<(String, u64)>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct AlbumDetail {
+    pub album: Album,
+    pub images: Vec<Image>,
+    pub views: Views,
+}
+
+#[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct ImageDetail {
+    pub image: Image,
+    pub views: Views,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
+pub struct NewAlbum {
+    pub id: String,
+    /// Its address in the API, as `Album::href` is.
+    #[serde(rename = "api")]
+    pub href: String,
+    pub uploads: String,
+}
+
+/// The fields of an album to change, each only when given.
+#[derive(Debug, Clone, Default, Serialize, PartialEq, Eq)]
+pub struct AlbumEdit {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub private: Option<bool>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
+pub struct Moved {
+    pub moved: u64,
+    pub album: String,
+    pub href: String,
+}
+
+/// A file declared in a batch: what `begin` is told of it.
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct Declared {
+    pub name: String,
+    pub size: u64,
+    /// The MIME type, which holds a video to the video limit.
+    #[serde(rename = "type")]
+    pub mime: String,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
+pub struct Begun {
+    pub id: String,
+    /// Where its chunks go, its state is read, and it is cancelled.
+    pub url: String,
+    pub finish: String,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
+pub struct Batch {
+    pub uploads: Vec<Begun>,
+    pub chunk: u64,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
+pub struct UploadState {
+    pub received: u64,
+    pub size: u64,
+    pub image: Option<String>,
+    pub error: Option<String>,
+}
+
+/// What finishing an upload came to.
+#[derive(Debug)]
+pub enum Finished {
+    /// The image it made, which may still be processing.
+    Image(Box<Image>),
+    /// The server has fewer bytes than the file: send from `received`.
+    Incomplete { received: u64 },
+}
+
+/// How a chunk went.
+#[derive(Debug)]
+pub enum Sent {
+    /// The server now holds this many bytes.
+    Received(u64),
+}
+
+/// A session with one dither server.
+#[derive(Clone)]
+pub struct Client {
+    base: Url,
+    token: Option<String>,
+    http: reqwest::blocking::Client,
+}
+
+impl std::fmt::Debug for Client {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        // The token stays out of every log.
+        f.debug_struct("Client")
+            .field("base", &self.base.as_str())
+            .field("signed_in", &self.token.is_some())
+            .finish()
+    }
+}
+
+/// `server` as the address requests are made against: a scheme, a host, and
+/// nothing after. HTTPS unless it says otherwise, and plain HTTP only to this
+/// machine, since the session's token would otherwise cross the network in
+/// the clear.
+pub fn server_url(server: &str) -> std::result::Result<Url, String> {
+    let server = server.trim().trim_end_matches('/');
+    if server.is_empty() {
+        return Err("give the server's address".into());
+    }
+    let with_scheme = if server.contains("://") {
+        server.to_string()
+    } else {
+        format!("https://{server}")
+    };
+    let url = Url::parse(&with_scheme).map_err(|e| format!("{server} isn't an address: {e}"))?;
+    let local = matches!(
+        url.host(),
+        Some(url::Host::Domain("localhost"))
+            | Some(url::Host::Ipv4(std::net::Ipv4Addr::LOCALHOST))
+            | Some(url::Host::Ipv6(std::net::Ipv6Addr::LOCALHOST))
+    );
+    match url.scheme() {
+        "https" => {}
+        "http" if local => {}
+        "http" => {
+            return Err("use https: the password would cross the network in the clear".into());
+        }
+        other => return Err(format!("{other} isn't a web address")),
+    }
+    if url.host().is_none() {
+        return Err(format!("{server} names no host"));
+    }
+    if url.path() != "/" || url.query().is_some() {
+        return Err("give the server's address alone, with no path".into());
+    }
+    Ok(url)
+}
+
+impl Client {
+    pub fn new(server: &str, token: Option<String>) -> std::result::Result<Self, String> {
+        let base = server_url(server)?;
+        let http = reqwest::blocking::Client::builder()
+            .user_agent(concat!("dither-app/", env!("CARGO_PKG_VERSION")))
+            .connect_timeout(Duration::from_secs(10))
+            .timeout(ANSWER)
+            // A redirect would carry the token somewhere the person did not
+            // name; dither's API never answers with one.
+            .redirect(reqwest::redirect::Policy::none())
+            .build()
+            .map_err(|e| e.to_string())?;
+        Ok(Self { base, token, http })
+    }
+
+    pub fn server(&self) -> &Url {
+        &self.base
+    }
+
+    pub fn token(&self) -> Option<&str> {
+        self.token.as_deref()
+    }
+
+    /// An address the server named, on the server: never another host,
+    /// whatever a URL parser makes of it (it reads `/\host`, and tabs in
+    /// an address, as another host's), since the token goes with it.
+    fn url(&self, path: &str) -> Result<Url> {
+        let elsewhere = || Error::Answer(format!("{path} is not an address on this server"));
+        if !path.starts_with('/') || path.starts_with("//") {
+            return Err(elsewhere());
+        }
+        let url = self
+            .base
+            .join(path)
+            .map_err(|e| Error::Answer(format!("{path}: {e}")))?;
+        if url.origin() != self.base.origin() {
+            return Err(elsewhere());
+        }
+        Ok(url)
+    }
+
+    fn request(
+        &self,
+        method: reqwest::Method,
+        path: &str,
+    ) -> Result<reqwest::blocking::RequestBuilder> {
+        let mut req = self
+            .http
+            .request(method, self.url(path)?)
+            .header("x-dither", "1");
+        if let Some(token) = &self.token {
+            req = req.bearer_auth(token);
+        }
+        Ok(req)
+    }
+
+    fn send(req: reqwest::blocking::RequestBuilder) -> Result<reqwest::blocking::Response> {
+        let res = req.send().map_err(|e| Error::Network(e.to_string()))?;
+        let status = res.status().as_u16();
+        match status {
+            200..=299 => Ok(res),
+            401 => Err(Error::SignedOut),
+            403 => Err(Error::Forbidden),
+            404 | 410 => Err(Error::NotFound),
+            _ => Err(refusal(status, res)),
+        }
+    }
+
+    fn json<T: DeserializeOwned>(req: reqwest::blocking::RequestBuilder) -> Result<T> {
+        Self::send(req)?
+            .json()
+            .map_err(|e| Error::Answer(e.to_string()))
+    }
+
+    fn get<T: DeserializeOwned>(&self, path: &str) -> Result<T> {
+        Self::json(self.request(reqwest::Method::GET, path)?)
+    }
+
+    fn write<B: Serialize, T: DeserializeOwned>(
+        &self,
+        method: reqwest::Method,
+        path: &str,
+        body: &B,
+    ) -> Result<T> {
+        Self::json(self.request(method, path)?.json(body))
+    }
+
+    fn act<B: Serialize>(
+        &self,
+        method: reqwest::Method,
+        path: &str,
+        body: Option<&B>,
+    ) -> Result<()> {
+        let mut req = self.request(method, path)?;
+        if let Some(body) = body {
+            req = req.json(body);
+        }
+        Self::send(req).map(drop)
+    }
+
+    /// Sign in, and keep the session's token for every request after.
+    pub fn sign_in(&mut self, username: &str, password: &str) -> Result<SignedIn> {
+        self.token = None;
+        let signed: SignedIn = self
+            .write(
+                reqwest::Method::POST,
+                SESSION,
+                &serde_json::json!({ "username": username, "password": password }),
+            )
+            .map_err(|e| match e {
+                // Not a lapsed session: the password was wrong.
+                Error::SignedOut => Error::Refused {
+                    status: 401,
+                    message: "wrong username or password".into(),
+                    retry: false,
+                },
+                e => e,
+            })?;
+        if signed.token.is_empty() {
+            return Err(Error::Answer("no token in the answer".into()));
+        }
+        self.token = Some(signed.token.clone());
+        Ok(signed)
+    }
+
+    /// End the session on the server. The token is forgotten here whatever
+    /// the server said: a sign-out that could not reach it still signs out.
+    pub fn sign_out(&mut self) -> Result<()> {
+        let ended = match self.token {
+            Some(_) => self.act::<()>(reqwest::Method::DELETE, SESSION, None),
+            None => Ok(()),
+        };
+        self.token = None;
+        ended
+    }
+
+    pub fn me(&self) -> Result<Me> {
+        self.get(ME)
+    }
+
+    pub fn albums(&self, me: &Me) -> Result<Albums> {
+        self.get(&me.links.albums)
+    }
+
+    pub fn album(&self, href: &str) -> Result<AlbumDetail> {
+        self.get(href)
+    }
+
+    pub fn image(&self, href: &str) -> Result<ImageDetail> {
+        self.get(href)
+    }
+
+    pub fn create_album(&self, me: &Me, title: &str) -> Result<NewAlbum> {
+        self.write(
+            reqwest::Method::POST,
+            &me.links.albums,
+            &serde_json::json!({ "title": title }),
+        )
+    }
+
+    pub fn edit_album(&self, album: &Album, edit: &AlbumEdit) -> Result<()> {
+        self.act(reqwest::Method::PATCH, &album.href, Some(edit))
+    }
+
+    pub fn delete_album(&self, album: &Album) -> Result<()> {
+        self.act::<()>(reqwest::Method::DELETE, &album.href, None)
+    }
+
+    /// `ids` first in that order, the album's others after as they were.
+    pub fn reorder(&self, album: &Album, ids: &[String]) -> Result<()> {
+        self.act(
+            reqwest::Method::PUT,
+            &album.reorder,
+            Some(&serde_json::json!({ "ids": ids })),
+        )
+    }
+
+    /// `image`, one of the album's ready images, as its cover.
+    pub fn set_cover(&self, album: &Album, image: &str) -> Result<()> {
+        self.act(
+            reqwest::Method::PUT,
+            &album.set_cover,
+            Some(&serde_json::json!({ "image": image })),
+        )
+    }
+
+    pub fn set_caption(&self, image: &Image, caption: &str) -> Result<()> {
+        self.act(
+            reqwest::Method::PATCH,
+            &image.href,
+            Some(&serde_json::json!({ "caption": caption })),
+        )
+    }
+
+    /// `ids` to the end of album `to`, or of a new album titled `title`.
+    pub fn move_images(
+        &self,
+        me: &Me,
+        ids: &[String],
+        to: Option<&str>,
+        title: &str,
+    ) -> Result<Moved> {
+        self.write(
+            reqwest::Method::POST,
+            &me.links.move_images,
+            &serde_json::json!({ "ids": ids, "to": to, "title": title }),
+        )
+    }
+
+    /// The ids actually deleted.
+    pub fn delete_images(&self, me: &Me, ids: &[String]) -> Result<Vec<String>> {
+        #[derive(Deserialize)]
+        struct Deleted {
+            deleted: Vec<String>,
+        }
+        let d: Deleted = self.write(
+            reqwest::Method::POST,
+            &me.links.delete,
+            &serde_json::json!({ "ids": ids }),
+        )?;
+        Ok(d.deleted)
+    }
+
+    /// A file the server named (a thumbnail, a display copy), whole: what
+    /// the app shows. Capped, since the bytes are held in memory to decode.
+    pub fn fetch(&self, path: &str) -> Result<Vec<u8>> {
+        let res = Self::send(self.request(reqwest::Method::GET, path)?)?;
+        if res.content_length().is_some_and(|n| n > FETCH_MAX) {
+            return Err(Error::Answer(format!("{path} is too large to show")));
+        }
+        let mut bytes = Vec::new();
+        res.take(FETCH_MAX + 1)
+            .read_to_end(&mut bytes)
+            .map_err(|e| Error::Network(e.to_string()))?;
+        if bytes.len() as u64 > FETCH_MAX {
+            return Err(Error::Answer(format!("{path} is too large to show")));
+        }
+        Ok(bytes)
+    }
+
+    // Uploads: the browser's uploader's requests.
+
+    pub fn begin(&self, uploads: &str, files: &[Declared], as_recorded: bool) -> Result<Batch> {
+        self.write(
+            reqwest::Method::POST,
+            uploads,
+            &serde_json::json!({ "files": files, "as_recorded": as_recorded }),
+        )
+    }
+
+    /// Bytes `start..start + bytes.len()` of an upload of `size`. A 409
+    /// says where the server got to, which is where to go on from.
+    pub fn chunk(&self, url: &str, start: u64, bytes: Vec<u8>, size: u64) -> Result<Sent> {
+        let end = start + bytes.len() as u64 - 1;
+        let res = self
+            .request(reqwest::Method::PUT, url)?
+            .timeout(CHUNK)
+            .header("content-range", format!("bytes {start}-{end}/{size}"))
+            .header("content-type", "application/octet-stream")
+            .body(bytes)
+            .send()
+            .map_err(|e| Error::Network(e.to_string()))?;
+        let status = res.status().as_u16();
+        match status {
+            200 | 409 => {
+                let state: UploadState = res.json().map_err(|e| Error::Answer(e.to_string()))?;
+                Ok(Sent::Received(state.received))
+            }
+            401 => Err(Error::SignedOut),
+            404 => Err(Error::NotFound),
+            _ => Err(refusal(status, res)),
+        }
+    }
+
+    pub fn upload_state(&self, url: &str) -> Result<UploadState> {
+        self.get(url)
+    }
+
+    pub fn finish(&self, finish: &str) -> Result<Finished> {
+        #[derive(Deserialize)]
+        struct Answer {
+            image: Option<Image>,
+            received: Option<u64>,
+            error: Option<String>,
+        }
+        // Finishing waits on the server's checks of the file; a large
+        // picture's take a while.
+        let res = self
+            .request(reqwest::Method::POST, finish)?
+            .timeout(CHUNK)
+            .send()
+            .map_err(|e| Error::Network(e.to_string()))?;
+        let status = res.status().as_u16();
+        match status {
+            401 => return Err(Error::SignedOut),
+            // Only these carry the API's answer; anything else may be a
+            // proxy's page, and a 502 is worth sending again.
+            200 | 409 => {}
+            _ => return Err(refusal(status, res)),
+        }
+        let answer: Answer = res.json().map_err(|e| Error::Answer(e.to_string()))?;
+        match (status, answer) {
+            (
+                200,
+                Answer {
+                    image: Some(image), ..
+                },
+            ) => Ok(Finished::Image(Box::new(image))),
+            (
+                409,
+                Answer {
+                    received: Some(received),
+                    ..
+                },
+            ) => Ok(Finished::Incomplete { received }),
+            (status, answer) => Err(Error::Refused {
+                status,
+                message: answer
+                    .error
+                    .unwrap_or_else(|| format!("processing failed ({status})")),
+                retry: retryable(status),
+            }),
+        }
+    }
+
+    pub fn cancel(&self, url: &str) -> Result<()> {
+        self.act::<()>(reqwest::Method::DELETE, url, None)
+    }
+
+    /// The change feed's response, read as it arrives by [`crate::changes`].
+    pub(crate) fn open_changes(
+        &self,
+        me: &Me,
+        seen: Option<&str>,
+    ) -> Result<reqwest::blocking::Response> {
+        let mut url = self.url(&me.links.changes)?;
+        if let Some(seen) = seen {
+            url.query_pairs_mut().append_pair("seen", seen);
+        }
+        let path = match url.query() {
+            Some(query) => format!("{}?{query}", url.path()),
+            None => url.path().to_string(),
+        };
+        Self::send(
+            self.request(reqwest::Method::GET, &path)?
+                // No timeout of its own: a request's would end the whole
+                // feed. The client's, which applies to each read, is
+                // twice the 15 seconds between dither's heartbeats.
+                .header("accept", "text/event-stream"),
+        )
+    }
+}
+
+/// A refusal, in the server's words where it gave some.
+fn refusal(status: u16, res: reqwest::blocking::Response) -> Error {
+    #[derive(Deserialize)]
+    struct Said {
+        error: Option<String>,
+    }
+    let message = res
+        .json::<Said>()
+        .ok()
+        .and_then(|s| s.error)
+        .unwrap_or_else(|| format!("the server answered {status}"));
+    Error::Refused {
+        status,
+        message,
+        retry: retryable(status),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_server_is_an_https_address_unless_it_is_this_machine() {
+        assert_eq!(
+            server_url("pics.example").unwrap().as_str(),
+            "https://pics.example/"
+        );
+        assert_eq!(
+            server_url(" https://pics.example/ ").unwrap().as_str(),
+            "https://pics.example/"
+        );
+        assert!(server_url("http://localhost:8080").is_ok());
+        assert!(server_url("http://127.0.0.1:8080").is_ok());
+        assert!(server_url("http://pics.example").is_err());
+        assert!(server_url("ftp://pics.example").is_err());
+        assert!(server_url("https://pics.example/albums").is_err());
+        assert!(server_url("").is_err());
+    }
+
+    #[test]
+    fn an_address_the_server_names_stays_on_the_server() {
+        let c = Client::new("https://pics.example", None).unwrap();
+        assert_eq!(
+            c.url("/api/albums").unwrap().as_str(),
+            "https://pics.example/api/albums"
+        );
+        assert!(c.url("//elsewhere.example/x").is_err());
+        assert!(c.url("https://elsewhere.example/x").is_err());
+        // What a URL parser reads as another host, the token with it.
+        assert!(c.url("/\\elsewhere.example/x").is_err());
+        assert!(c.url("/\t/elsewhere.example/x").is_err());
+        assert!(c.url("/\n/elsewhere.example/x").is_err());
+    }
+
+    #[test]
+    fn the_browsers_statuses_are_the_ones_sent_again() {
+        for s in [408, 429, 500, 502, 503] {
+            assert!(retryable(s), "{s}");
+        }
+        for s in [400, 401, 404, 409, 413, 415, 422, 507] {
+            assert!(!retryable(s), "{s}");
+        }
+    }
+
+    #[test]
+    fn answers_from_a_newer_server_still_read() {
+        let image: Image = serde_json::from_value(serde_json::json!({
+            "id": "abc", "status": "sideways", "something_new": [1, 2]
+        }))
+        .unwrap();
+        assert_eq!(image.status, Status::Unknown);
+        assert_eq!(image.id, "abc");
+    }
+
+    #[test]
+    fn the_debug_form_never_shows_the_token() {
+        let c = Client::new("https://pics.example", Some("secret-token".into())).unwrap();
+        assert!(!format!("{c:?}").contains("secret-token"));
+    }
+}

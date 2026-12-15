@@ -6,3 +6,5 @@
 *.db-*
 # The link `mise run kit` makes to koan-kit-web's source.
 /styles/kit
+/app/target
+/app/ios/Dither.xcodeproj

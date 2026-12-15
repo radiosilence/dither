@@ -1,0 +1,71 @@
+//! Draws the window offscreen, dark and light side by side, into a PNG:
+//! `cargo run -p dither-gui --example shot -- out.png`. It runs on the
+//! made-up albums (`DITHER_APP_DEMO`) unless `DITHER_APP_SHOT_LIVE` is set;
+//! `DITHER_APP_ROUTE` picks the page.
+
+use std::error::Error;
+use std::time::Duration;
+
+use dither_gui::shell::{Route, Shell};
+use koan_kit::app::AppContext;
+use koan_kit::raw::{HeadlessAppContext, px, size};
+use koan_kit::theme;
+
+const WIDTH: f32 = 1100.0;
+const HEIGHT: f32 = 760.0;
+
+fn main() -> Result<(), Box<dyn Error>> {
+    if std::env::var_os("DITHER_APP_SHOT_LIVE").is_none() {
+        // SAFETY: set before any thread is started.
+        unsafe { std::env::set_var("DITHER_APP_DEMO", "1") };
+    }
+    let out = std::env::args()
+        .nth(1)
+        .unwrap_or_else(|| "target/dither.png".into());
+    let route = std::env::var("DITHER_APP_ROUTE")
+        .ok()
+        .and_then(|r| Route::named(&r));
+
+    let text_system = koan_kit::raw::platform::current_platform(true).text_system();
+    let mut cx = HeadlessAppContext::with_platform(
+        text_system,
+        std::sync::Arc::new(theme::icons::Assets),
+        koan_kit::raw::platform::current_headless_renderer,
+    );
+    cx.update(|cx| {
+        theme::init(cx);
+        dither_gui::install(cx);
+    });
+
+    let mut shots = Vec::new();
+    for dark in [true, false] {
+        let route = route.clone();
+        let window = cx.open_window(size(px(WIDTH), px(HEIGHT)), move |window, cx| {
+            let shell = cx.new(|cx| Shell::new(window, cx));
+            if let Some(route) = route {
+                shell.update(cx, |shell, cx| shell.show(route, cx));
+            }
+            koan_kit::components::host(shell, window, cx)
+        })?;
+        cx.update_window(window.into(), |_, window, cx| {
+            theme::pin_appearance(Some(dark), window, cx)
+        })?;
+        cx.allow_parking();
+        for _ in 0..3 {
+            cx.run_until_parked();
+            std::thread::sleep(Duration::from_millis(400));
+            cx.update_window(window.into(), |_, window, _| window.refresh())?;
+        }
+        cx.run_until_parked();
+        shots.push(cx.capture_screenshot(window.into())?);
+    }
+
+    let (w, h) = (shots[0].width(), shots[0].height());
+    let mut sheet = image::RgbaImage::new(w * 2, h);
+    for (index, shot) in shots.iter().enumerate() {
+        image::imageops::replace(&mut sheet, shot, (index as u32 * w) as i64, 0);
+    }
+    sheet.save(&out)?;
+    println!("{out}");
+    Ok(())
+}

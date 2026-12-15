@@ -1,0 +1,46 @@
+# dither's iOS app as an Xcode project: a Swift `main` that hands over to the
+# GPUI app, linked as one static library (`mise run app:ios-lib`). Generated
+# by `mise run app:ios-project`, never checked in.
+#
+# ${DITHER_*} values come from the environment at generation time; the task
+# sets them. With no team the project builds but cannot sign.
+name: Dither
+options:
+  deploymentTarget:
+    iOS: "26.0"
+  createIntermediateGroups: true
+  generateEmptyDirectories: false
+
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+    DEVELOPMENT_TEAM: ${DITHER_TEAM_ID}
+    CODE_SIGN_STYLE: Automatic
+
+targets:
+  Dither:
+    type: application
+    platform: iOS
+    sources:
+      - path: Sources
+      - path: Assets.xcassets
+    settings:
+      base:
+        PRODUCT_NAME: dither
+        PRODUCT_BUNDLE_IDENTIFIER: cc.blit.dither
+        MARKETING_VERSION: ${DITHER_VERSION}
+        CURRENT_PROJECT_VERSION: ${DITHER_BUILD}
+        TARGETED_DEVICE_FAMILY: "1,2"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        INFOPLIST_FILE: Info.plist
+        # `app:ios-lib <platform>` stages the Rust archive per SDK.
+        LIBRARY_SEARCH_PATHS: $(SRCROOT)/../target/gui-link/$(PLATFORM_NAME)
+        # A static library carries none of the frameworks its Rust links
+        # against, so they are named here.
+        OTHER_LDFLAGS: >-
+          -ldither_gui -lobjc -liconv
+          -framework UIKit -framework CoreText -framework QuartzCore
+          -framework CoreVideo -framework Metal -framework Foundation
+          -framework CoreFoundation -framework CoreGraphics
+          -framework Security -framework SystemConfiguration
+          -framework SafariServices -framework UniformTypeIdentifiers

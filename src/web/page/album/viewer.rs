@@ -97,13 +97,46 @@ impl Viewer {
     }
 }
 
-/// The ways the viewer offers to share an image, each as text to copy.
-struct Links {
-    page: String,
-    file: String,
-    markdown: String,
-    bbcode: String,
-    html: String,
+/// The ways the viewer offers to share an image, each as text to copy. The
+/// app's JSON (`api::library`) offers the same.
+#[derive(serde::Serialize)]
+pub(in crate::web) struct Links {
+    pub(in crate::web) page: String,
+    pub(in crate::web) file: String,
+    pub(in crate::web) markdown: String,
+    pub(in crate::web) bbcode: String,
+    pub(in crate::web) html: String,
+}
+
+/// An image's share links, on the public address `public`.
+pub(in crate::web) fn links(public: &str, image: &crate::db::Image) -> Links {
+    let direct = paths::absolute(public, &paths::original(&image.id, image.kind.ext()));
+    let alt = crate::markdown::line(&image.caption);
+    // An embedded video plays the copy every browser plays.
+    let html = if image.is_video() {
+        let c = clip(image);
+        text(&ShareHtml {
+            src: &paths::absolute(public, &c.src),
+            alt: &alt,
+            poster: Some(&paths::absolute(public, &c.poster)),
+        })
+    } else {
+        text(&ShareHtml {
+            src: &direct,
+            alt: &alt,
+            poster: None,
+        })
+    };
+    Links {
+        page: paths::absolute(public, &paths::image_page(&image.id)),
+        markdown: text(&ShareMarkdown {
+            src: &direct,
+            alt: &alt,
+        }),
+        bbcode: text(&ShareBbcode { src: &direct }),
+        html,
+        file: direct,
+    }
 }
 
 /// An image or video as HTML for another site's page.
@@ -168,11 +201,8 @@ pub(in crate::web) async fn region(
     }
     let images = state.db.images(&album.id).await?;
     let at = images.iter().position(|i| i.id == id).unwrap_or_default();
-    let public = &state.config.public_url;
     let ext = image.kind.ext();
     let file = paths::original(&image.id, ext);
-    let direct = paths::absolute(public, &file);
-    let alt = crate::markdown::line(&image.caption);
     let (src, width, height) = if image.display && !image.is_video() {
         let (w, h) = fit(image.width, image.height, DISPLAY_MAX);
         (paths::display_image(&image.id), w, h)
@@ -181,31 +211,7 @@ pub(in crate::web) async fn region(
     };
     let video = image.is_video();
     let player = (video && image.ready()).then(|| clip(&image));
-    // An embedded video plays the copy every browser plays.
-    let html = if video {
-        let c = clip(&image);
-        text(&ShareHtml {
-            src: &paths::absolute(public, &c.src),
-            alt: &alt,
-            poster: Some(&paths::absolute(public, &c.poster)),
-        })
-    } else {
-        text(&ShareHtml {
-            src: &direct,
-            alt: &alt,
-            poster: None,
-        })
-    };
-    let links = Links {
-        page: paths::absolute(public, &paths::image_page(&image.id)),
-        markdown: text(&ShareMarkdown {
-            src: &direct,
-            alt: &alt,
-        }),
-        bbcode: text(&ShareBbcode { src: &direct }),
-        html,
-        file: direct.clone(),
-    };
+    let links = links(&state.config.public_url, &image);
     let cover = album
         .cover
         .as_deref()

@@ -1,0 +1,340 @@
+//! The uploader against a fake dither that refuses some chunks after
+//! keeping them, as a server whose answer is lost does.
+
+use std::io::{BufRead, BufReader, Write};
+use std::net::TcpListener;
+use std::sync::mpsc;
+use std::time::Instant;
+
+use super::*;
+
+#[derive(Default)]
+struct Upload {
+    name: String,
+    size: u64,
+    bytes: Vec<u8>,
+}
+
+#[derive(Default)]
+struct Fake {
+    uploads: Vec<Upload>,
+    /// Chunks to keep and then answer 503 to.
+    lose: u32,
+    chunks: u32,
+    /// Finishes to answer with a proxy's page.
+    proxy_pages: u32,
+    /// Answer every finish as though bytes were missing, though none are.
+    never_finish: bool,
+    finishes: u32,
+}
+
+fn proxy_page(stream: &mut std::net::TcpStream) {
+    let body = "<html><body>502 Bad Gateway</body></html>";
+    let _ = write!(
+        stream,
+        "HTTP/1.1 502 X\r\ncontent-type: text/html\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+        body.len()
+    );
+}
+
+fn answer(stream: &mut std::net::TcpStream, status: u16, body: serde_json::Value) {
+    let body = body.to_string();
+    let _ = write!(
+        stream,
+        "HTTP/1.1 {status} X\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+        body.len()
+    );
+}
+
+fn serve(fake: Arc<Mutex<Fake>>) -> String {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(mut stream) = stream else { continue };
+            let mut reader = BufReader::new(stream.try_clone().unwrap());
+            let mut line = String::new();
+            reader.read_line(&mut line).unwrap();
+            let mut parts = line.split_whitespace();
+            let (method, path) = (
+                parts.next().unwrap().to_string(),
+                parts.next().unwrap().to_string(),
+            );
+            let mut length = 0;
+            let mut range = String::new();
+            loop {
+                let mut h = String::new();
+                reader.read_line(&mut h).unwrap();
+                let h = h.trim_end();
+                if h.is_empty() {
+                    break;
+                }
+                let (k, v) = h.split_once(':').unwrap();
+                match k.to_ascii_lowercase().as_str() {
+                    "content-length" => length = v.trim().parse().unwrap(),
+                    "content-range" => range = v.trim().to_string(),
+                    _ => {}
+                }
+            }
+            let mut body = vec![0; length];
+            reader.read_exact(&mut body).unwrap();
+            let mut fake = fake.lock().unwrap();
+            let id = |p: &str| -> usize { p.trim_start_matches("/api/uploads/u").parse().unwrap() };
+            match (method.as_str(), path.as_str()) {
+                ("POST", "/api/albums/a/uploads") => {
+                    let batch: serde_json::Value = serde_json::from_slice(&body).unwrap();
+                    let file = &batch["files"][0];
+                    fake.uploads.push(Upload {
+                        name: file["name"].as_str().unwrap().into(),
+                        size: file["size"].as_u64().unwrap(),
+                        bytes: Vec::new(),
+                    });
+                    let n = fake.uploads.len() - 1;
+                    answer(
+                        &mut stream,
+                        200,
+                        serde_json::json!({"uploads": [{"id": format!("u{n}"),
+                            "url": format!("/api/uploads/u{n}"),
+                            "finish": format!("/api/uploads/u{n}/finish")}], "chunk": 5}),
+                    );
+                }
+                ("PUT", p) => {
+                    let n = id(p);
+                    let start: usize = range
+                        .trim_start_matches("bytes ")
+                        .split('-')
+                        .next()
+                        .unwrap()
+                        .parse()
+                        .unwrap();
+                    fake.chunks += 1;
+                    let upload = &mut fake.uploads[n];
+                    assert_eq!(
+                        start,
+                        upload.bytes.len(),
+                        "a chunk from where the server got to"
+                    );
+                    upload.bytes.extend_from_slice(&body);
+                    let received = upload.bytes.len();
+                    if fake.lose > 0 {
+                        fake.lose -= 1;
+                        answer(&mut stream, 503, serde_json::json!({"error": "busy"}));
+                    } else {
+                        answer(&mut stream, 200, serde_json::json!({"received": received}));
+                    }
+                }
+                ("GET", p) => {
+                    let upload = &fake.uploads[id(p)];
+                    answer(
+                        &mut stream,
+                        200,
+                        serde_json::json!({"received": upload.bytes.len(), "size": upload.size}),
+                    );
+                }
+                ("POST", p) => {
+                    let n = id(p.trim_end_matches("/finish"));
+                    fake.finishes += 1;
+                    if fake.proxy_pages > 0 {
+                        fake.proxy_pages -= 1;
+                        proxy_page(&mut stream);
+                        continue;
+                    }
+                    let upload = &fake.uploads[n];
+                    if fake.never_finish || (upload.bytes.len() as u64) < upload.size {
+                        answer(
+                            &mut stream,
+                            409,
+                            serde_json::json!({"received": upload.bytes.len()}),
+                        );
+                    } else {
+                        answer(
+                            &mut stream,
+                            200,
+                            serde_json::json!({"image": {"id": format!("img{n}")}}),
+                        );
+                    }
+                }
+                other => panic!("unexpected {other:?}"),
+            }
+        }
+    });
+    format!("http://{addr}")
+}
+
+fn me(picture_bytes: u64) -> Me {
+    serde_json::from_value(serde_json::json!({
+        "limits": {"picture_bytes": picture_bytes, "pixels": 1_000_000, "chunk": 5}
+    }))
+    .unwrap()
+}
+
+fn album() -> Album {
+    serde_json::from_value(serde_json::json!({"id": "a", "uploads": "/api/albums/a/uploads"}))
+        .unwrap()
+}
+
+/// Wait until every item has ended.
+fn settle(uploads: &Uploads, changed: &mpsc::Receiver<()>) -> Vec<Item> {
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        let items = uploads.items();
+        if items.iter().all(|i| i.phase.ended()) {
+            return items;
+        }
+        let left = deadline.saturating_duration_since(Instant::now());
+        assert!(!left.is_zero(), "never settled: {items:?}");
+        let _ = changed.recv_timeout(left);
+    }
+}
+
+#[test]
+fn files_arrive_whole_in_the_order_picked_through_lost_answers() {
+    let dir = tempfile::tempdir().unwrap();
+    let png = [b"\x89PNG\r\n\x1a\n".as_slice(), &[7; 15]].concat();
+    let gif = [b"GIF89a".as_slice(), &[9; 3]].concat();
+    let big = [&[0xFF, 0xD8, 0xFF][..], &[1; 100]].concat();
+    let paths: Vec<PathBuf> = [("a.png", &png), ("b.gif", &gif), ("c.jpg", &big)]
+        .iter()
+        .map(|(name, bytes)| {
+            let p = dir.path().join(name);
+            std::fs::write(&p, bytes).unwrap();
+            p
+        })
+        .collect();
+
+    let fake = Arc::new(Mutex::new(Fake {
+        lose: 2,
+        ..Default::default()
+    }));
+    let client = Client::new(&serve(fake.clone()), Some("token".into())).unwrap();
+    let (tx, rx) = mpsc::channel();
+    let tx = Mutex::new(tx);
+    let uploads = Uploads::new(
+        client,
+        me(64),
+        Encoding::default(),
+        dir.path().join("scratch"),
+        move || {
+            let _ = tx.lock().unwrap().send(());
+        },
+    );
+    uploads.add(&album(), paths);
+    let items = settle(&uploads, &rx);
+
+    assert_eq!(
+        items[0].phase,
+        Phase::Done {
+            image: "img0".into()
+        }
+    );
+    assert_eq!(
+        items[1].phase,
+        Phase::Done {
+            image: "img1".into()
+        }
+    );
+    // Over the picture limit: refused here, never declared.
+    assert_eq!(
+        items[2].phase,
+        Phase::Failed("c.jpg is 103 B; the limit is 64 B".into())
+    );
+    let fake = fake.lock().unwrap();
+    let names: Vec<&str> = fake.uploads.iter().map(|u| u.name.as_str()).collect();
+    assert_eq!(names, ["a.png", "b.gif"]);
+    assert_eq!(fake.uploads[0].bytes, png);
+    assert_eq!(fake.uploads[1].bytes, gif);
+    // 23 bytes in fives and 9 in fives; the lost answers cost nothing more.
+    assert_eq!(fake.chunks, 5 + 2);
+
+    // Cleared away, and a failure tried again fails the same way.
+    uploads.retry(items[2].id);
+    let items = settle(&uploads, &rx);
+    assert!(matches!(items[2].phase, Phase::Failed(_)));
+    uploads.clear_ended();
+    assert!(uploads.items().is_empty());
+}
+
+/// One small picture sent to a fake set up by `fake`, to its end.
+fn send_one(fake: Fake) -> (Item, Arc<Mutex<Fake>>) {
+    let dir = tempfile::tempdir().unwrap();
+    let p = dir.path().join("a.png");
+    std::fs::write(&p, [b"\x89PNG\r\n\x1a\n".as_slice(), &[7; 7]].concat()).unwrap();
+    let fake = Arc::new(Mutex::new(fake));
+    let client = Client::new(&serve(fake.clone()), Some("token".into())).unwrap();
+    let (tx, rx) = mpsc::channel();
+    let tx = Mutex::new(tx);
+    let uploads = Uploads::new(
+        client,
+        me(64),
+        Encoding::default(),
+        dir.path().join("scratch"),
+        move || {
+            let _ = tx.lock().unwrap().send(());
+        },
+    );
+    uploads.add(&album(), vec![p]);
+    let item = settle(&uploads, &rx).remove(0);
+    (item, fake)
+}
+
+#[test]
+fn a_proxy_page_at_the_finish_is_finished_again() {
+    let (item, fake) = send_one(Fake {
+        proxy_pages: 2,
+        ..Default::default()
+    });
+    assert_eq!(
+        item.phase,
+        Phase::Done {
+            image: "img0".into()
+        }
+    );
+    assert_eq!(fake.lock().unwrap().finishes, 3);
+}
+
+#[test]
+fn a_finish_the_server_never_takes_ends_in_a_failure() {
+    let (item, fake) = send_one(Fake {
+        never_finish: true,
+        ..Default::default()
+    });
+    assert_eq!(
+        item.phase,
+        Phase::Failed("the server has the whole file but would not finish it".into())
+    );
+    // The first try and each retry, and nothing sent again meanwhile.
+    let fake = fake.lock().unwrap();
+    assert_eq!(fake.finishes, RETRIES + 1);
+    assert_eq!(fake.chunks, 3);
+}
+
+#[test]
+fn a_cancelled_file_stays_cancelled() {
+    let dir = tempfile::tempdir().unwrap();
+    let p = dir.path().join("a.png");
+    std::fs::write(&p, b"\x89PNG\r\n\x1a\n").unwrap();
+    // A server that is never reached: the file waits on its retries.
+    let client = Client::new("http://127.0.0.1:9", Some("token".into())).unwrap();
+    let uploads = Uploads::new(
+        client,
+        me(64),
+        Encoding::default(),
+        dir.path().join("s"),
+        || {},
+    );
+    uploads.add(&album(), vec![p]);
+    let id = uploads.items()[0].id;
+    uploads.cancel(id);
+    assert_eq!(uploads.items()[0].phase, Phase::Cancelled);
+    std::thread::sleep(Duration::from_millis(100));
+    assert_eq!(uploads.items()[0].phase, Phase::Cancelled);
+}
+
+#[test]
+fn sizes_and_lengths_read_as_dither_writes_them() {
+    assert_eq!(human(512), "512 B");
+    assert_eq!(human(1536), "1.5 KB");
+    assert_eq!(human(250 << 20), "250 MB");
+    assert_eq!(clock(42.0), "0:42");
+    assert_eq!(clock(3723.0), "1:02:03");
+}

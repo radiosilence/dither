@@ -57,6 +57,17 @@ impl Failure {
             _ => Failure::Other,
         }
     }
+
+    /// Its key, as the app's JSON names it: one of the `FAILED_*`.
+    pub fn key(self) -> &'static str {
+        match self {
+            Failure::Unreadable => FAILED_UNREADABLE,
+            Failure::TooLong => FAILED_TOO_LONG,
+            Failure::TooLarge => FAILED_TOO_LARGE,
+            Failure::Unsupported => FAILED_UNSUPPORTED,
+            Failure::Other => FAILED,
+        }
+    }
 }
 
 /// How long a claim lasts unrenewed. A worker renews it well within this.

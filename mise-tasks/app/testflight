@@ -1,0 +1,52 @@
+#!/usr/bin/env bash
+#MISE description="Archive the iOS app and upload it to TestFlight"
+#USAGE arg "<build>"
+#
+# Builds the library for a device, archives, signs and uploads, as kōan's
+# ios:testflight does. Signing is cloud-managed: xcodebuild asks App Store
+# Connect for the certificate and profile with the API key, which needs the
+# Admin role. The build number has to rise with every upload of a version;
+# CI passes the time in seconds.
+#
+# Needs APPLE_TEAM_ID, APPLE_API_KEY_PATH (the .p8), APPLE_API_KEY_ID and
+# APPLE_API_ISSUER_ID in the environment.
+set -euo pipefail
+here=$(dirname "$0")
+build=${usage_build:-${1:?the build number}}
+: "${APPLE_TEAM_ID:?}" "${APPLE_API_KEY_PATH:?}" "${APPLE_API_KEY_ID:?}" "${APPLE_API_ISSUER_ID:?}"
+"$here/ios-lib" iphoneos
+"$here/ios-project" "$build"
+cd "$here/../../app"
+out=target/ios-archive
+rm -rf "$out" && mkdir -p "$out"
+auth=(
+    -allowProvisioningUpdates
+    -authenticationKeyPath "$APPLE_API_KEY_PATH"
+    -authenticationKeyID "$APPLE_API_KEY_ID"
+    -authenticationKeyIssuerID "$APPLE_API_ISSUER_ID"
+)
+xcodebuild archive \
+    -project ios/Dither.xcodeproj -scheme Dither \
+    -destination 'generic/platform=iOS' \
+    -archivePath "$out/dither.xcarchive" \
+    "${auth[@]}" | tail -n 40
+cat > "$out/ExportOptions.plist" <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>method</key><string>app-store-connect</string>
+    <key>destination</key><string>upload</string>
+    <key>signingStyle</key><string>automatic</string>
+    <key>teamID</key><string>$APPLE_TEAM_ID</string>
+    <key>uploadSymbols</key><true/>
+    <key>manageAppVersionAndBuildNumber</key><false/>
+</dict>
+</plist>
+PLIST
+xcodebuild -exportArchive \
+    -archivePath "$out/dither.xcarchive" \
+    -exportOptionsPlist "$out/ExportOptions.plist" \
+    -exportPath "$out/export" \
+    "${auth[@]}"
+echo "uploaded build $build to App Store Connect"

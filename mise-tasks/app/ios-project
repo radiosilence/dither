@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+#MISE description="Generate the iOS app's Xcode project"
+#USAGE arg "[build]" default="1"
+#
+# app/ios/Dither.xcodeproj from app/ios/project.yml, with XcodeGen. The
+# version is the app workspace's; the build number is the argument, which
+# has to rise with every upload of a version. APPLE_TEAM_ID, when set, is
+# the team it signs for.
+set -euo pipefail
+cd "$(dirname "$0")/../../app"
+DITHER_VERSION=$(grep '^version' Cargo.toml | head -1 | cut -d'"' -f2) \
+DITHER_BUILD=${usage_build:-${1:-1}} \
+DITHER_TEAM_ID=${APPLE_TEAM_ID:-} \
+    xcodegen generate --quiet --spec ios/project.yml
+echo "generated app/ios/Dither.xcodeproj"
