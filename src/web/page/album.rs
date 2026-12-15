@@ -371,26 +371,34 @@ pub(in crate::web) struct Cover {
     image: Option<String>,
 }
 
-/// Answered with the viewer redrawn, since its button says whether the image
-/// is the cover; the stream redraws the grid's mark.
+/// From the viewer, which names its image in the address: answered with the
+/// viewer redrawn, since its button says whether the image is the cover. From
+/// the selection, which sends the one image ticked: answered with the choice
+/// ended. The stream redraws the grid's mark either way. Anything else, none
+/// ticked or several, is refused and leaves the cover as it was.
 pub(in crate::web) async fn cover(
     State(state): State<AppState>,
     Extension(session): Extension<Session>,
     Path(id): Path<String>,
     Query(cover): Query<Cover>,
+    Ticked(ticked): Ticked,
 ) -> AppResult<Response> {
-    if !state
-        .db
-        .set_cover(&session.username, &id, cover.image.as_deref())
-        .await?
-    {
+    let (image, chosen) = match (cover.image, <[String; 1]>::try_from(ticked)) {
+        (Some(image), _) => (image, false),
+        (None, Ok([image])) => (image, true),
+        (None, Err(_)) => {
+            return Err(AppError::BadRequest("one image is the cover".into()));
+        }
+    };
+    if !state.db.set_cover(&session.username, &id, &image).await? {
         return Err(AppError::NotFound);
     }
-    Ok(match cover.image {
-        Some(image) => viewer::region(&state, &session, &image)
+    Ok(if chosen {
+        askama_datastar::events([done().into()]).into_response()
+    } else {
+        viewer::region(&state, &session, &image)
             .await?
-            .into_response(),
-        None => StatusCode::NO_CONTENT.into_response(),
+            .into_response()
     })
 }
 
@@ -445,8 +453,60 @@ pub(in crate::web) async fn caption(
     }
 }
 
-/// The images to delete, named in the address, since the page's question
-/// sends the page's signals rather than a body of its own.
+/// What tells the page that an action on the images chosen was made, so its
+/// script closes the viewer and ends the choice: a cancel or a failed request
+/// does neither.
+const DONE: &str =
+    r#"<i hidden data-init="el.remove(), dispatchEvent(new CustomEvent('dither-done'))"></i>"#;
+
+/// [`DONE`], as an event that appends it to the page.
+pub(in crate::web) fn done() -> askama_datastar::PatchElements {
+    Html::trusted(DONE)
+        .patch()
+        .selector("body")
+        .mode(askama_datastar::ElementPatchMode::Append)
+}
+
+/// The images an action is for: the selection's boxes ticked, sent as its
+/// form's `ids` fields, or one image the viewer names in the address as
+/// `ids`, comma-separated, since a button there sends the page's signals.
+pub(in crate::web) struct Ticked(Vec<String>);
+
+impl<S: Send + Sync> axum::extract::FromRequest<S> for Ticked {
+    type Rejection = Response;
+
+    async fn from_request(request: axum::extract::Request, state: &S) -> Result<Self, Response> {
+        fn ids(pairs: &[u8]) -> impl Iterator<Item = String> + '_ {
+            url::form_urlencoded::parse(pairs)
+                .filter(|(k, _)| k == "ids")
+                .flat_map(|(_, v)| {
+                    v.split(',')
+                        .filter(|id| !id.is_empty())
+                        .map(str::to_string)
+                        .collect::<Vec<_>>()
+                })
+        }
+        let mut ticked: Vec<String> =
+            ids(request.uri().query().unwrap_or_default().as_bytes()).collect();
+        let form = request
+            .headers()
+            .get(axum::http::header::CONTENT_TYPE)
+            .is_some_and(|v| {
+                v.as_bytes()
+                    .starts_with(b"application/x-www-form-urlencoded")
+            });
+        if form {
+            let body = bytes::Bytes::from_request(request, state)
+                .await
+                .map_err(IntoResponse::into_response)?;
+            ticked.extend(ids(&body));
+        }
+        Ok(Self(ticked))
+    }
+}
+
+/// The images to move, named in the move sheet's address, which the script
+/// writes from the boxes ticked as the sheet opens.
 #[derive(serde::Deserialize)]
 pub(in crate::web) struct Chosen {
     /// Comma-separated.
@@ -471,9 +531,8 @@ impl Chosen {
 pub(in crate::web) async fn delete_images(
     State(state): State<AppState>,
     Extension(session): Extension<Session>,
-    Query(chosen): Query<Chosen>,
+    Ticked(ids): Ticked,
 ) -> Response {
-    let ids = chosen.ids();
     let asked = ids.len() as u64;
     let deleted = match state.db.delete_images(&session.username, ids).await {
         Ok(deleted) => deleted,

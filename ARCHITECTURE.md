@@ -56,7 +56,7 @@ viewer is `page/album/viewer.rs` and `templates/album/viewer/`.
 Every route's pattern is a constant in `paths`, beside the function that
 fills it, and a test checks the two agree. Nothing else formats an address:
 the script reads the ones it posts to from the page (`data-albums-api`, an
-album's `data-uploads`, the selection's buttons), and the uploader's JSON
+album's `data-uploads`, the move button's `data-base`), and the uploader's JSON
 names each upload's own (`url`, `finish`).
 
 ### Pages
@@ -134,8 +134,11 @@ An action changes something and answers with as little as it can:
 - Fields saved as they are typed (a title, a caption) answer with nothing.
 
 A button posts the page's signals rather than a form, so the images it acts
-on travel in its address; the script writes the images chosen into the
-selection's buttons as the choice changes.
+on travel in its address, as the viewer's do. The album page's selection is
+the exception: it is a form (`kit::Selection`, `#chosen`) holding a box per
+tile, and its bar's cover and delete send the boxes ticked as `ids` fields,
+which `album::Ticked` reads from either. The move sheet loads from an
+address, which the script writes from the boxes ticked.
 
 ### Templates and markup
 
@@ -176,8 +179,9 @@ Dialogs carry ids the buttons that open and close them name (`viewer`,
 script sets its `data-url` from that button's (the images chosen, or the
 viewer's one); the kit closes it with a flash if the read fails. Its handler
 answers `kit::Sheet::fill`; a move made
-answers `kit::Sheet::dismiss` and `dither-moved`, which the script hears to end
-the viewer and the choice, so a cancel or a failed read ends neither.
+answers `kit::Sheet::dismiss` and `dither-done` (`album::done`), which the
+script hears to end the viewer and the choice, so a cancel or a failed read
+ends neither. A cover set from the selection answers `dither-done` too.
 
 Two ids are the morph's identity rather than targets: a caption's
 `caption-<id>`, so text typed into one image's caption is not carried into

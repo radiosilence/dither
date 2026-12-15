@@ -52,7 +52,7 @@ msgstr ""
 msgid "%{n} of %{total}"
 msgstr ""
 
-#: templates/layout.html
+#: templates/album/page.html
 msgid "%{n} selected"
 msgid_plural "%{n} selected"
 msgstr[0] ""
@@ -124,10 +124,6 @@ msgstr ""
 
 #: templates/layout.html
 msgid "Couldn't save the new order; reload to see the album as it is."
-msgstr ""
-
-#: templates/layout.html
-msgid "Couldn't set the cover."
 msgstr ""
 
 #: templates/accounts/list.html
@@ -504,10 +500,6 @@ msgstr ""
 
 #: templates/album/viewer/body.html
 msgid "next image"
-msgstr ""
-
-#: templates/album/page.html templates/layout.html
-msgid "none selected"
 msgstr ""
 
 #: templates/layout.html

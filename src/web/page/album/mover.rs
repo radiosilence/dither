@@ -57,11 +57,6 @@ struct Moved {
 
 crate::i18n::translated!(Mover, Moved);
 
-/// What tells the page that a move was made, so its script closes the viewer
-/// and ends the choice: a cancel or a failed read does neither.
-const MOVED: &str =
-    r#"<i hidden data-init="el.remove(), dispatchEvent(new CustomEvent('dither-moved'))"></i>"#;
-
 /// `/albums/<id>/mover?ids=…`: every other album of the person's, to move
 /// the images named to.
 pub(in crate::web) async fn mover(
@@ -126,10 +121,6 @@ pub(in crate::web) async fn move_images(
     Ok(askama_datastar::events([
         kit::Sheet::dismiss("mover").into(),
         moved.draw().patch().into(),
-        askama_datastar::Html::trusted(MOVED)
-            .patch()
-            .selector("body")
-            .mode(askama_datastar::ElementPatchMode::Append)
-            .into(),
+        super::done().into(),
     ]))
 }

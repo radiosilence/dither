@@ -343,12 +343,13 @@ Pages are drawn on the server and patched in place by
 [Datastar](https://data-star.dev): a live stream redraws an album's grid as
 uploads land or another device reorders it, sending a part only when it
 changed. Titles, descriptions and captions save as they are typed. Images are
-reordered by dragging (on a touch screen, hold a tile to lift it), selected
-for moving or deleting, and opened in a viewer with their caption and the
+reordered by dragging (on a touch screen, hold a tile to lift it), ticked
+for moving, deleting or making the cover in the kit's selection, whose bar
+sits at the foot of the window, and opened in a viewer with their caption and the
 links to share them by (page, file, Markdown, BBCode, HTML). The look is
 kōan's: [koan-kit-web](https://github.com/radiosilence/koan/tree/main/koan-kit-web)'s
 components write the controls' markup (buttons, fields, the page's one
-question before a delete, notices, meters, copy fields, the video player's
+question before a delete, the selection and its bar, notices, meters, copy fields, the video player's
 buttons and the ensō it shows while it waits) and its stylesheet draws them, so dither draws them as kōan's other servers do;
 `styles/app.css` holds only dither's accent, layout and its own components.
 

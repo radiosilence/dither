@@ -48,14 +48,11 @@
    to file it; `%{n}` is the count it fills in. #}
 <template id="copy">
   {% for n in plural_samples() %}
-  <span data-k="n selected" data-n="{{ n }}">{{ __n("%{n} selected", "%{n} selected", *n) }}</span>
   <span data-k="delete n?" data-n="{{ n }}">{{ __n("Delete this image? Links to it stop working. This can't be undone.", "Delete these %{n} images? Links to them stop working. This can't be undone.", *n) }}</span>
   <span data-k="processing n" data-n="{{ n }}">{{ __n("processing %{n}…", "processing %{n}…", *n) }}</span>
   {% endfor %}
   <span data-k="hide">{{ __p("Button: fold the upload list", "hide") }}</span>
   <span data-k="details">{{ __p("Button: unfold the upload list", "details") }}</span>
-  <span data-k="none selected">{{ __("none selected") }}</span>
-  <span data-k="cover failed">{{ __("Couldn't set the cover.") }}</span>
   <span data-k="album failed">{{ __("Couldn't make an album.") }}</span>
   <span data-k="order failed">{{ __("Couldn't save the new order; reload to see the album as it is.") }}</span>
   <span data-k="pasted image">{{ __("pasted image") }}</span>

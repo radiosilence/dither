@@ -1,0 +1,1 @@
+- **Choosing images is the kit's selection.** Each tile holds a box, ticked by choosing, a held tile or a modified click, and the bar of actions is the kit's, at the foot of the window on every screen rather than under the top bar on a wide one; the cover shows only while one image is ticked.
