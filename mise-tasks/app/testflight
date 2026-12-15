@@ -25,11 +25,19 @@ auth=(
     -authenticationKeyID "$APPLE_API_KEY_ID"
     -authenticationKeyIssuerID "$APPLE_API_ISSUER_ID"
 )
-xcodebuild archive \
+# xcodebuild's whole log goes to a file beside the archive, which CI keeps
+# when a step fails; the end of it is shown here.
+run() {
+    local log="$out/$1.log"
+    shift
+    "$@" > "$log" 2>&1 || { tail -n 120 "$log"; echo "app:testflight: failed; whole log in $log" >&2; exit 1; }
+    tail -n 20 "$log"
+}
+run archive xcodebuild archive \
     -project ios/Dither.xcodeproj -scheme Dither \
     -destination 'generic/platform=iOS' \
     -archivePath "$out/dither.xcarchive" \
-    "${auth[@]}" | tail -n 40
+    "${auth[@]}"
 cat > "$out/ExportOptions.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -44,7 +52,7 @@ cat > "$out/ExportOptions.plist" <<PLIST
 </dict>
 </plist>
 PLIST
-xcodebuild -exportArchive \
+run export xcodebuild -exportArchive \
     -archivePath "$out/dither.xcarchive" \
     -exportOptionsPlist "$out/ExportOptions.plist" \
     -exportPath "$out/export" \

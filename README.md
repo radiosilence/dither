@@ -85,7 +85,10 @@ SDR tone-mapped from HDR (PQ or HLG), at most 60 frames a second, with stereo
 AAC. That also makes dither a way to turn a phone's HEVC into something
 anything plays. A video that is already all of that is not re-encoded,
 whatever its bitrate. With *keep videos as recorded* ticked when it is uploaded, it is
-kept exactly as recorded instead, and plays where the browser can.
+kept exactly as recorded instead, and plays where the browser can. A video is
+kept without converting only once every frame of it decodes cleanly; one that
+does not is converted after all, and when it was sent as recorded its owner
+is told so beside it in the album and in the app.
 
 Either way it goes into MP4 with its first video and sound streams and
 nothing else: phones write where a video was taken into the container's
@@ -116,7 +119,8 @@ disk's room above `MIN_FREE_BYTES` and dumps no core, and the worker that
 starts it keeps its own memory and environment out of `/proc`. Landlock
 applies as far as the kernel has it, which the worker logs at startup; the
 rest applies on any Linux. A video whose codec MP4 cannot hold (VP8, Theora,
-ProRes) is converted even when it is to be kept as recorded.
+ProRes) is converted even when it is to be kept as recorded, and its owner
+is told so, as for one that does not decode.
 
 Every file is served with byte ranges, which seeking needs and Safari requires
 before it plays a video at all; video is never compressed again on the way
@@ -395,9 +399,11 @@ with ← and →), and does some of the server's work before sending:
   tone-mapped, AAC stereo, in an MP4 with nothing but the streams. The worker
   then finds the file one it can keep and only remuxes it and makes its
   poster. A video it could already keep, or one sent as recorded, goes as it
-  is. Without ffmpeg on this machine, videos go as they are and the server
-  converts them.
-- **HEIC and AVIF become JPEG**, which the server would refuse.
+  is. Without ffmpeg on this machine, or with *convert videos on this
+  computer before sending* off in Settings (`[encoding] convert_videos =
+  false`; on by default), videos go as they are and the server converts them.
+- **HEIC and AVIF become JPEG**, which the server would refuse, whatever the
+  settings say.
 
 Uploads go as the browser's do, three at once in the order picked, resumed
 from what the server holds after a dropped connection. The token is kept in
@@ -426,18 +432,17 @@ until then. The app finds Homebrew's ffmpeg when opened from Finder.
 
 The same app runs on iOS 26 and iPadOS 26 (`app/ios`): a Swift `main` that
 hands over to the Rust library, linked as a static library. On a Mac with
-Xcode and XcodeGen, `mise run app:ios-lib iphonesimulator`, then
-`mise run app:ios-project`, makes `app/ios/Dither.xcodeproj` to build and run;
-`mise run app:testflight <build>` archives and uploads with an App Store
-Connect key. CI builds it for the simulator on every change to the app and
-keeps screenshots of the demo albums (`dither-ios-shots`); on main, and on the
-app's pull request while it is open, it sends a build to TestFlight once
-the App Store Connect key's three secrets and the `APPLE_TEAM_ID` variable
-are set, signing as kōan's CI does (`IOS_CERTIFICATE_P12` and
-`IOS_CERTIFICATE_PASSWORD`, when set, keep it from making a certificate each
-run). On a phone the app cannot run ffmpeg or
-convert HEIC, so videos go as they are for the server to convert, and its
-file picker is the Files app's.
+Xcode and XcodeGen, `mise run app:ios-lib iphonesimulator`, then `mise run
+app:ios-project`, makes `app/ios/Dither.xcodeproj` to build and run; `mise run
+app:testflight <build>` archives and uploads with an App Store Connect key. CI
+builds it for the simulator on every change to the app and keeps screenshots
+of the demo albums (`dither-ios-shots`); on main it sends a build to
+TestFlight once the App Store Connect key's three secrets and the
+`APPLE_TEAM_ID` variable are set, signing as kōan's CI does
+(`IOS_CERTIFICATE_P12` and `IOS_CERTIFICATE_PASSWORD`, when set, keep it from
+making a certificate each run). On a phone the app cannot run ffmpeg or
+convert HEIC, so videos go as they are for the server to convert, and its file
+picker is the Files app's.
 
 ## The web UI
 
@@ -539,7 +544,8 @@ name out of public repositories, closes both.
   converted by the app, or sent as recorded) only once ffmpeg has decoded
   every frame and its sound without a single error; otherwise it is
   converted, so what is served is always either pictures that decode or
-  ffmpeg's own encoding of them. Nothing but the streams survives a remux.
+  ffmpeg's own encoding of them, and the owner of one sent as recorded is
+  told. Nothing but the streams survives a remux.
 - Sign-in forms prove they came from this origin the way a browser does
   (`Sec-Fetch-Site`, or an `Origin` naming the host), and every password check
   is limited per address and per account (see *Signing in*).

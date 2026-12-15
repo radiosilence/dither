@@ -40,6 +40,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0005_views.sql"),
     include_str!("../migrations/0006_accounts.sql"),
     include_str!("../migrations/0007_tiff.sql"),
+    include_str!("../migrations/0008_converted_from_recorded.sql"),
 ];
 
 /// Idle connections kept: more than the service's usual concurrency, so the
@@ -334,6 +335,9 @@ pub struct Image {
     /// The length of the TIFF it was uploaded as, kept for its owner beside
     /// the PNG made of it; 0 for any other.
     pub tiff_bytes: u64,
+    /// A video asked to be kept as recorded that was converted instead,
+    /// since MP4 cannot hold it or what was kept did not decode cleanly.
+    pub converted_from_recorded: bool,
 }
 
 /// Whether an image's copies are there to serve. A picture is ready when its
@@ -416,6 +420,7 @@ impl Image {
             attempts: r.get("attempts")?,
             as_recorded: r.get("as_recorded")?,
             tiff_bytes: r.get::<_, i64>("tiff_bytes")? as u64,
+            converted_from_recorded: r.get("converted_from_recorded")?,
         })
     }
 
@@ -491,6 +496,11 @@ pub struct Made {
     pub sha256: Vec<u8>,
     pub duration_ms: Option<u64>,
     pub audio: bool,
+    /// A video asked to be kept as recorded and converted after all, since
+    /// MP4 cannot hold it or what was kept did not decode cleanly. Absent
+    /// from an older worker's report, which never says so.
+    #[serde(default)]
+    pub converted_from_recorded: bool,
 }
 
 /// A job a worker has claimed: the image to make and whose it is.
@@ -1092,7 +1102,8 @@ impl Db {
         self.write_as(owner, move |tx| {
             let n = tx.execute(
                 "UPDATE images SET state = 'ready', width = ?1, height = ?2, bytes = ?3, animated = ?4, \
-                   display = ?5, sha256 = ?6, duration_ms = ?7, audio = ?8, lease_until = NULL, claimed_by = NULL \
+                   display = ?5, sha256 = ?6, duration_ms = ?7, audio = ?8, converted_from_recorded = ?12, \
+                   lease_until = NULL, claimed_by = NULL \
                  WHERE id = ?9 AND state = 'processing' AND claimed_by = ?11 \
                    AND album IN (SELECT id FROM albums WHERE owner = ?10)",
                 params![
@@ -1106,7 +1117,8 @@ impl Db {
                     made.audio,
                     id,
                     o,
-                    worker
+                    worker,
+                    made.converted_from_recorded
                 ],
             )?;
             if n == 0 {
@@ -2117,6 +2129,41 @@ pub mod tests {
                 .id,
             video
         );
+    }
+
+    /// A video converted though it was asked to be kept as recorded says so
+    /// on its row, and one kept as asked does not; an older worker's report,
+    /// which has no such field, reads as kept.
+    #[tokio::test]
+    async fn a_finished_job_records_whether_it_was_converted_after_all() {
+        let db = Db::temp().await;
+        let (picture, video) = queued(&db).await;
+        for video in [true, false] {
+            db.claim("w", video, now() + 60_000, &[])
+                .await
+                .unwrap()
+                .unwrap();
+        }
+        let converted = Made {
+            converted_from_recorded: true,
+            ..Made::default()
+        };
+        assert!(db.finish_job("ann", "w", &video, converted).await.unwrap());
+        assert!(
+            db.finish_job("ann", "w", &picture, Made::default())
+                .await
+                .unwrap()
+        );
+        let (v, _) = db.image(&video).await.unwrap().unwrap();
+        let (p, _) = db.image(&picture).await.unwrap().unwrap();
+        assert!(v.converted_from_recorded);
+        assert!(!p.converted_from_recorded);
+
+        let older: Made = serde_json::from_str(
+            r#"{"width":1,"height":1,"bytes":0,"animated":false,"display":false,"sha256":[],"duration_ms":null,"audio":false}"#,
+        )
+        .unwrap();
+        assert!(!older.converted_from_recorded);
     }
 
     #[tokio::test]

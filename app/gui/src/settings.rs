@@ -70,7 +70,11 @@ impl Render for SettingsPage {
         let here = FormSection::titled("encoding here")
             .row(
                 FormRow::new("videos").control(
-                    Toggle::new("convert-videos", "convert videos here", encoding.convert_videos)
+                    Toggle::new(
+                        "convert-videos",
+                        "convert videos on this computer before sending",
+                        encoding.convert_videos,
+                    )
                         .on_change(|on, _, cx| set(cx, |e| e.convert_videos = *on)),
                 ),
             )
@@ -80,17 +84,12 @@ impl Render for SettingsPage {
                         .on_change(|on, _, cx| set(cx, |e| e.keep_as_recorded = *on)),
                 ),
             )
-            .row(
-                FormRow::new("heic").control(
-                    Toggle::new("convert-heif", "convert heic and avif to jpeg", encoding.convert_heif)
-                        .on_change(|on, _, cx| set(cx, |e| e.convert_heif = *on)),
-                ),
-            )
             .row(FormRow::new("ffmpeg").value(tools))
             .footer(
                 "a video is made here into what the server would make of it, so the server only checks it; \
-                 one it can already play is sent as it is. kept as recorded, it is sent untouched and the server \
-                 keeps it so",
+                 one it can already play is sent as it is. otherwise videos are sent as they are and the server \
+                 converts them. kept as recorded, it is sent untouched and the server keeps it so. heic and avif \
+                 are always made jpegs here, since the server doesn't take them",
             );
         let about = FormSection::titled("about")
             .row(FormRow::new("app").value(format!("dither {}", env!("CARGO_PKG_VERSION"))));

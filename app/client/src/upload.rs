@@ -613,7 +613,8 @@ fn prepare(
         }
     };
     match sniffed {
-        Sniffed::Heif if encoding.convert_heif => {
+        // Always, whatever the settings say: the server refuses them.
+        Sniffed::Heif => {
             shared.update(id, |i| i.phase = Phase::Converting(0.0));
             let to = made("jpg")?;
             let tools = tools(shared).ok();
@@ -706,7 +707,7 @@ fn prepare(
         }
         Sniffed::Picture => limit(as_is(None), limits.picture_bytes),
         // The server's refusal says why.
-        Sniffed::Heif | Sniffed::Other => Ok(as_is(None)),
+        Sniffed::Other => Ok(as_is(None)),
     }
 }
 

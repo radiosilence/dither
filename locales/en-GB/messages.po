@@ -108,6 +108,10 @@ msgstr ""
 msgid "Choose a password for your account. The invite works once."
 msgstr ""
 
+#: templates/album/viewer/body.html
+msgid "Converted: this video couldn't be kept as recorded."
+msgstr ""
+
 #: templates/album/failed.html
 msgid "Couldn't delete it."
 msgid_plural "Couldn't delete them."
