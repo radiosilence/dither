@@ -492,7 +492,11 @@ impl Uploads {
             return Outcome::Done(id);
         }
         let why = match self.db.image(&id).await {
-            Ok(Some((image, _))) => jobs::reason(&image.failure).to_string(),
+            Ok(Some((image, _))) => image
+                .failure
+                .unwrap_or(jobs::Failure::Other)
+                .reason()
+                .to_string(),
             _ => return Outcome::Done(id),
         };
         if let Ok(gone) = self.db.delete_images(&upload.owner, vec![id.clone()]).await {

@@ -114,7 +114,7 @@ impl Tile {
             animated: i.animated,
             length: (i.is_video() && i.ready()).then(|| crate::video::clock(i.seconds())),
             progress: (i.status == Status::Processing).then(|| jobs.progress(&i.id).unwrap_or(0)),
-            failure: (i.status == Status::Failed).then(|| Failure::of(&i.failure)),
+            failure: i.failure,
             captioned: !i.caption.is_empty(),
             label: Some(crate::markdown::plain(&i.caption))
                 .filter(|l| !l.is_empty())

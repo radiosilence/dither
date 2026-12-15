@@ -253,7 +253,7 @@ pub(in crate::web) async fn region(
         length: (video && image.ready()).then(|| crate::video::clock(image.seconds())),
         progress: (image.status == Status::Processing)
             .then(|| state.uploads.jobs.progress(&image.id).unwrap_or(0)),
-        failure: (image.status == Status::Failed).then(|| Failure::of(&image.failure)),
+        failure: image.failure,
         converted: image.converted_from_recorded,
         views: view_counts(state, &image.id).await?.draw(),
         id: image.id,

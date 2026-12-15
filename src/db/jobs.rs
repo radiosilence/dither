@@ -257,15 +257,16 @@ impl Db {
         .await
     }
 
-    /// Mark job `id`, which `worker` holds, failed, with a key for why
-    /// (`jobs::FAILED`, …). False when `worker` no longer holds it.
-    pub async fn fail_job(&self, owner: &str, worker: &str, id: &str, why: &str) -> Result<bool> {
-        let (o, worker, id, why) = (
-            owner.to_string(),
-            worker.to_string(),
-            id.to_string(),
-            why.to_string(),
-        );
+    /// Mark job `id`, which `worker` holds, failed, saying why. False when
+    /// `worker` no longer holds it.
+    pub async fn fail_job(
+        &self,
+        owner: &str,
+        worker: &str,
+        id: &str,
+        why: crate::jobs::Failure,
+    ) -> Result<bool> {
+        let (o, worker, id) = (owner.to_string(), worker.to_string(), id.to_string());
         self.run_as(owner, move |c| {
             c.execute(
                 "UPDATE images SET state = 'failed', failure = ?1, bytes = 0, lease_until = NULL, claimed_by = NULL \
@@ -283,6 +284,7 @@ impl Db {
 mod tests {
     use super::*;
     use crate::db::tests::*;
+    use crate::jobs::Failure;
 
     #[tokio::test]
     async fn a_jobs_copies_are_never_swept_while_it_is_made() {
@@ -458,19 +460,19 @@ mod tests {
             "not bob's"
         );
         assert!(
-            !db.fail_job("ann", "other", &picture, "unreadable")
+            !db.fail_job("ann", "other", &picture, Failure::Unreadable)
                 .await
                 .unwrap()
         );
         assert!(
-            db.fail_job("ann", "w", &picture, "unreadable")
+            db.fail_job("ann", "w", &picture, Failure::Unreadable)
                 .await
                 .unwrap()
         );
         let (p, _) = db.image(&picture).await.unwrap().unwrap();
         assert_eq!(
-            (p.status, p.failure.as_str()),
-            (Status::Failed, "unreadable")
+            (p.status, p.failure),
+            (Status::Failed, Some(Failure::Unreadable))
         );
         assert!(
             db.claim("w", false, now() + 1000, &[])
