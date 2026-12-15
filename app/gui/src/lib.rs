@@ -53,7 +53,7 @@ pub fn run() {
         koan_kit::menu_bar::MenuBar::new("dither")
             .version(env!("CARGO_PKG_VERSION"))
             .install(cx);
-        let opening = MainWindow::new("dither", "win.dither.app")
+        let opening = MainWindow::new("dither", "cc.blit.dither")
             .size(1100.0, 760.0)
             .buttons_at(ToolbarMetrics::WINDOW_BUTTONS_ORIGIN)
             .open(cx, |window, cx| {

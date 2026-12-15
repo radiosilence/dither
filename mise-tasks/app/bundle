@@ -28,7 +28,7 @@ cat > "$app/Contents/Info.plist" <<PLIST
 <plist version="1.0">
 <dict>
     <key>CFBundleExecutable</key><string>dither</string>
-    <key>CFBundleIdentifier</key><string>win.dither.app</string>
+    <key>CFBundleIdentifier</key><string>cc.blit.dither</string>
     <key>CFBundleName</key><string>dither</string>
     <key>CFBundleDisplayName</key><string>dither</string>
     <key>CFBundlePackageType</key><string>APPL</string>
