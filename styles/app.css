@@ -171,19 +171,19 @@
     @apply mt-6 mb-2 flex min-h-10 items-center gap-3;
   }
 
-  .selectbar {
-    @apply sticky top-[57px] z-10 -mx-[22px] mb-2 flex items-center gap-3 border-y border-rule bg-bg px-[22px] py-1 wide:-mx-8 wide:px-8 max-wide:fixed max-wide:inset-x-0 max-wide:top-auto max-wide:bottom-0 max-wide:mx-0 max-wide:border-b-0;
-    padding-bottom: max(4px, env(safe-area-inset-bottom));
-  }
-
   .tiles {
     @apply grid grid-cols-3 gap-[3px] wide:grid-cols-[repeat(auto-fill,minmax(168px,1fr))] wide:gap-1;
   }
 
   .tile {
-    @apply relative block aspect-square cursor-pointer overflow-hidden border-0 bg-surface p-0 normal-case select-none hover:bg-surface;
+    @apply relative block aspect-square overflow-hidden bg-surface select-none;
     -webkit-touch-callout: none;
     touch-action: manipulation;
+  }
+
+  /* The whole tile opens the image; its box sits over it, after it. */
+  .tile-open {
+    @apply absolute inset-0 block size-full cursor-pointer border-0 bg-transparent p-0 normal-case hover:bg-transparent;
   }
 
   .tile img {
@@ -194,28 +194,27 @@
     @apply absolute bottom-1 left-1 flex gap-1;
   }
 
-  .mark {
+  /* A tile's badges: the cover, a GIF, a video's length, a caption. Not `.mark`, which is the kit's: the top bar's
+   * wordmark over the release. */
+  .tile-mark {
     @apply bg-bg/75 px-1 text-fine leading-tight text-ink lowercase;
   }
 
-  .tile .tick {
-    @apply absolute top-1.5 right-1.5 hidden size-5 place-items-center border border-strong/80 bg-bg/40 text-transparent;
+  /* The selection's box, shown while choosing. */
+  .tile-box {
+    @apply absolute top-1.5 right-1.5 hidden;
   }
 
-  .selecting .tile .tick {
-    @apply grid;
+  .selecting .tile-box {
+    @apply block;
   }
 
-  .tile.selected .tick {
-    @apply border-brand bg-brand text-bg;
-  }
-
-  .tile.selected::after {
+  .tile:has(.tile-box:checked)::after {
     content: "";
     @apply pointer-events-none absolute inset-0 border-2 border-brand;
   }
 
-  .selecting .tile:not(.selected) img {
+  .selecting .tile:not(:has(.tile-box:checked)) img {
     @apply opacity-80;
   }
 

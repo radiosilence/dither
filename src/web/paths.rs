@@ -130,7 +130,7 @@ pub fn album_order(id: &str) -> String {
     format!("/albums/{id}/order")
 }
 
-/// Setting the album's cover: the script adds the image it is to be.
+/// Setting the album's cover to the one image the selection sends.
 pub fn album_cover(album: &str) -> String {
     format!("/albums/{album}/cover")
 }

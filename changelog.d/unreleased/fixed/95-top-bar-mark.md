@@ -1,0 +1,1 @@
+- **The top bar's wordmark sits flush again.** The badges on an album's tiles were styled as `.mark`, the class the kit gives the wordmark and the version beneath it, so since 0.18.7 the wordmark took the badges' translucent ground, padding and tight leading. The badges are `.tile-mark` now.

@@ -206,44 +206,75 @@ const albumUploads = () => $(".album-head")?.dataset["uploads"] ?? null;
 const albumsApi = () => body.dataset["albumsApi"] ?? "";
 
 // ── Selection ────────────────────────────────────────────────────────────
+//
+// The images chosen are the grid's boxes ticked, in the kit's selection
+// (`#chosen`), which counts them, shows its bar and sends them with the bar's
+// actions. What it does not do is the script's: the boxes shown while
+// choosing, a held or modified click ticking a tile, the choice kept as the
+// grid is redrawn, and what the move, cover and delete buttons need of it.
 
 const selected = new Set<string>();
 let suppressClick = false;
+
+const boxes = () => $$<HTMLInputElement>("#chosen input[name=ids]");
 
 // Writes only what differs: this also runs from a MutationObserver, and a
 // write that changed nothing would still be a mutation that runs it again.
 function paintSelection() {
   // A page loaded in place without the album ends the choice.
   if (!$("#grid") && body.classList.contains("selecting")) return selecting(false);
-  const tiles = $$(".tile");
+  const all = boxes();
   // What was deleted, here or on another device, is no longer chosen; a
   // choice with nothing left in it is over.
-  const shown = new Set(tiles.map((t) => t.dataset["id"] ?? ""));
+  const shown = new Set(all.map((b) => b.value));
   const gone = [...selected].filter((id) => !shown.has(id));
   for (const id of gone) selected.delete(id);
   if (gone.length && !selected.size && body.classList.contains("selecting")) return selecting(false);
-  for (const t of tiles) {
-    const on = selected.has(t.dataset["id"] ?? "");
-    if (t.classList.contains("selected") !== on) t.classList.toggle("selected", on);
+  // A redrawn grid draws its boxes unticked: tick them again, and tell the
+  // selection, which counts on a change.
+  let moved: HTMLInputElement | undefined;
+  for (const b of all) {
+    const on = selected.has(b.value);
+    if (b.checked !== on) (b.checked = on), (moved = b);
   }
+  moved?.dispatchEvent(new Event("change", { bubbles: true }));
   const n = selected.size;
-  const count = $("[data-selected-count]");
-  const text = n === 0 ? say("none selected") : sayN("n selected", n);
-  if (count && count.textContent !== text) count.textContent = text;
-  for (const b of $$<HTMLButtonElement>("[data-move], [data-delete]")) if (b.disabled !== (n === 0)) b.disabled = n === 0;
+  // The cover is one image. Hidden otherwise: the kit's button keeps its own
+  // `disabled`, for while its request runs.
   const cover = $<HTMLButtonElement>("[data-cover]");
-  if (cover && cover.disabled !== (n !== 1)) cover.disabled = n !== 1;
-  // The move and delete buttons read what they hold when they are pressed:
-  // the images chosen, in their addresses, and how many, in the question.
+  if (cover && cover.hidden !== (n !== 1)) cover.hidden = n !== 1;
+  // The move sheet reads its body from the address of the images chosen,
+  // and the delete's question says how many.
   const ids = new URLSearchParams({ ids: [...selected].join(",") });
-  for (const b of $$<HTMLButtonElement>("[data-move], [data-delete]")) {
-    const url = `${b.dataset["base"] ?? ""}?${ids}`;
-    if (b.dataset["url"] !== url) b.dataset["url"] = url;
-  }
+  const move = $<HTMLButtonElement>("[data-move]");
+  const url = `${move?.dataset["base"] ?? ""}?${ids}`;
+  if (move && move.dataset["url"] !== url) move.dataset["url"] = url;
   const remove = $<HTMLButtonElement>("[data-delete]");
   const ask = sayN("delete n?", n);
   if (remove && remove.dataset["ask"] !== ask) remove.dataset["ask"] = ask;
 }
+
+// A box clicked, or pressed with Space, is remembered as it toggles, at its
+// click, before its change: the grid's observer can paint the choice between
+// the two, and would put the box back. The changes the script sends the kit
+// are its own, and not heard here.
+function noteBox(ev: Event) {
+  const box = ev.target;
+  if (!ev.isTrusted || !(box instanceof HTMLInputElement) || box.name !== "ids" || box.form?.id !== "chosen")
+    return;
+  if (box.checked) selected.add(box.value);
+  else selected.delete(box.value);
+  // The last one unticked ends the choice, as the bar it took away would.
+  if (!selected.size && body.classList.contains("selecting")) return selecting(false);
+  paintSelection();
+}
+document.addEventListener("click", noteBox, true);
+
+// A patch can draw a box unticked without adding or removing a node.
+document.addEventListener("datastar-fetch", (ev) => {
+  if ("detail" in ev && (ev.detail as { type?: string })?.type === "datastar-patch-elements")
+    requestAnimationFrame(paintSelection);
+});
 
 // The chosen images are deleted once the page's question closes on it; the
 // live stream redraws the grid after.
@@ -251,17 +282,28 @@ document.addEventListener("kit-confirmed", (ev) => {
   if (ev.target instanceof Element && ev.target.closest("[data-delete]")) selecting(false);
 });
 
+// While choosing, the toolbar's "select" reads as pressed: it ends the choice
+// too, and with nothing ticked the kit's bar, and its done, is hidden.
 function selecting(on: boolean) {
   body.classList.toggle("selecting", on);
-  const bar = $("[data-selectbar]");
-  if (bar) bar.hidden = !on;
+  const mode = $("[data-select-mode]");
+  if (mode && mode.ariaPressed !== String(on)) mode.ariaPressed = String(on);
   if (!on) selected.clear();
   paintSelection();
 }
 
+// Enter in a tile's box would submit the selection through its first submit,
+// the cover.
+document.addEventListener("keydown", (ev) => {
+  const box = ev.target;
+  if (ev.key === "Enter" && box instanceof HTMLInputElement && box.name === "ids" && box.form?.id === "chosen")
+    ev.preventDefault();
+});
+
 function toggle(id: string) {
   if (selected.has(id)) selected.delete(id);
   else selected.add(id);
+  if (!selected.size && body.classList.contains("selecting")) return selecting(false);
   paintSelection();
 }
 
@@ -270,7 +312,8 @@ document.addEventListener(
   "click",
   (ev) => {
     const tile = (ev.target as Element).closest<HTMLElement>(".tile");
-    if (!tile) return;
+    // A box takes its own click.
+    if (!tile || (ev.target as Element).closest(".tile-box")) return;
     if (suppressClick) {
       suppressClick = false;
       ev.preventDefault();
@@ -305,7 +348,8 @@ document.addEventListener(
       const waiting = viewer.querySelector("[data-progress-of]") !== null;
       const tile = $<HTMLElement>(`#grid .tile[data-id="${CSS.escape(shown)}"]`);
       if (tile) {
-        if (waiting && !tile.querySelector("progress") && !body.classList.contains("selecting")) tile.click();
+        if (waiting && !tile.querySelector("progress") && !body.classList.contains("selecting"))
+          tile.querySelector<HTMLElement>(".tile-open")?.click();
         return;
       }
       // Refused once made, it left the album: so does the viewer.
@@ -329,15 +373,9 @@ document.addEventListener(
 
 document.addEventListener("click", async (ev) => {
   const t = ev.target as Element;
-  const cover = t.closest<HTMLElement>("[data-cover]");
   if (t.closest("[data-select-mode]")) selecting(!body.classList.contains("selecting"));
   else if (t.closest("[data-select-done]")) selecting(false);
-  else if (cover && selected.size === 1) {
-    const [image = ""] = selected;
-    const res = await api("POST", `${cover.dataset["cover"] ?? ""}?${new URLSearchParams({ image })}`);
-    if (res.ok) selecting(false);
-    else flash(say("cover failed"), true);
-  } else if (t.closest("[data-new-album]")) {
+  else if (t.closest("[data-new-album]")) {
     const res = await api("POST", albumsApi(), {});
     const answer = await json<{ href: string }>(res);
     if (res.ok && answer.href) location.href = answer.href;
@@ -365,8 +403,8 @@ document.addEventListener(
   true,
 );
 
-// A move made ends the viewer and the choice.
-addEventListener("dither-moved", () => {
+// A move made, or a cover chosen, ends the viewer and the choice.
+addEventListener("dither-done", () => {
   $<HTMLDialogElement>("#viewer")?.close();
   selecting(false);
 });
