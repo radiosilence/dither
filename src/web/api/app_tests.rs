@@ -518,3 +518,39 @@ async fn a_video_is_shown_by_its_poster_and_played_by_its_file() {
     );
     assert!(one["images"][1]["poster"].is_null(), "a picture has none");
 }
+
+#[tokio::test]
+async fn a_video_converted_though_kept_as_recorded_says_so() {
+    let Some(_) = crate::video::tests::tools().await else {
+        return;
+    };
+    let app = app().await;
+    let dir = tempfile::tempdir().unwrap();
+    let clean = crate::video::tests::clip(
+        dir.path(),
+        "clean.mp4",
+        2,
+        "320x240",
+        &["-c:v", "libx264", "-c:a", "aac"],
+    );
+    let spoiled = std::fs::read(crate::video::tests::spoiled(
+        &clean,
+        &dir.path().join("bad.mp4"),
+    ))
+    .unwrap();
+    let (album, _) = app.upload_video(&spoiled, true).await;
+    let token = signed_in(&app, "dev").await;
+    let one = app
+        .send(request(
+            "GET",
+            &format!("/api/albums/{album}"),
+            Some(&token),
+            None,
+        ))
+        .await
+        .json();
+    let video = &one["images"][0];
+    assert_eq!(video["status"], "ready");
+    assert_eq!(video["as_recorded"], true);
+    assert_eq!(video["converted_from_recorded"], true);
+}

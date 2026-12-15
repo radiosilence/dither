@@ -56,6 +56,9 @@ pub(in crate::web) struct Viewer {
     progress: Option<u16>,
     /// Why a video could not be made.
     failure: Option<Failure>,
+    /// A video asked to be kept as recorded and converted instead, since the
+    /// original did not decode cleanly.
+    converted: bool,
     views: askama_datastar::Html,
 }
 
@@ -240,6 +243,7 @@ pub(in crate::web) async fn region(
         progress: (image.status == Status::Processing)
             .then(|| state.uploads.jobs.progress(&image.id).unwrap_or(0)),
         failure: (image.status == Status::Failed).then(|| Failure::of(&image.failure)),
+        converted: image.converted_from_recorded,
         views: view_counts(state, &image.id).await?.draw(),
         id: image.id,
     };

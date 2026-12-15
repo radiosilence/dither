@@ -1049,6 +1049,17 @@ pub mod tests {
         out
     }
 
+    /// `path`, an MP4, written to `to` with pictures in the middle of it
+    /// that are not pictures: its headers, and so its probe, as they were.
+    pub fn spoiled(path: &Path, to: &Path) -> PathBuf {
+        let mut bytes = std::fs::read(path).unwrap();
+        let mdat = bytes.windows(4).position(|w| w == b"mdat").unwrap();
+        let middle = mdat + (bytes.len() - mdat) / 2;
+        bytes[middle..middle + 4096].fill(0xFF);
+        std::fs::write(to, &bytes).unwrap();
+        to.to_path_buf()
+    }
+
     /// What ffprobe reports of `path`, whole: every tag, wherever it is.
     fn report(path: &Path) -> String {
         let out = std::process::Command::new("ffprobe")
@@ -1237,12 +1248,7 @@ pub mod tests {
 
         // The same file with pictures that are not pictures: its headers,
         // and so its probe, as they were.
-        let mut bytes = std::fs::read(&out).unwrap();
-        let mdat = bytes.windows(4).position(|w| w == b"mdat").unwrap();
-        let middle = mdat + (bytes.len() - mdat) / 2;
-        bytes[middle..middle + 4096].fill(0xFF);
-        let bad = dir.path().join("bad.mp4");
-        std::fs::write(&bad, &bytes).unwrap();
+        let bad = spoiled(&out, &dir.path().join("bad.mp4"));
         assert!(
             tools
                 .probe(Container::Mp4, &bad)

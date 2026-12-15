@@ -1,0 +1,1 @@
+- **Told when a video couldn't be kept as recorded.** A video sent to be kept as recorded whose frames don't all decode is converted instead, and its owner now sees why beside it in the album's viewer and in the app; the app's JSON says so as `converted_from_recorded`.

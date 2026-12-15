@@ -1208,6 +1208,45 @@ async fn a_video_kept_as_recorded_is_its_one_copy() {
     );
 }
 
+/// A video that does not decode cleanly is converted, kept as recorded or
+/// not; its owner is told only when they asked for it as recorded.
+#[tokio::test]
+async fn a_video_that_will_not_decode_is_converted_and_its_owner_told() {
+    if crate::video::tests::tools().await.is_none() {
+        return;
+    }
+    let app = app().await;
+    let dir = tempfile::tempdir().unwrap();
+    let clean = crate::video::tests::clip(
+        dir.path(),
+        "clean.mp4",
+        2,
+        "320x240",
+        &["-c:v", "libx264", "-c:a", "aac"],
+    );
+    let spoiled = std::fs::read(crate::video::tests::spoiled(
+        &clean,
+        &dir.path().join("bad.mp4"),
+    ))
+    .unwrap();
+    let notice = "play cleanly, so it couldn";
+    for as_recorded in [true, false] {
+        let (_, id) = app.upload_video(&spoiled, as_recorded).await;
+        let image = made(&app, &id).await;
+        assert!(image.ready(), "converted, not failed");
+        assert_eq!(image.converted_from_recorded, as_recorded);
+        let viewer = app.get(&format!("/images/{id}/view")).await.text();
+        assert_eq!(viewer.contains(notice), as_recorded, "{viewer}");
+    }
+    // Kept as recorded and decoding cleanly, it says nothing.
+    let (_, id) = app
+        .upload_video(&std::fs::read(&clean).unwrap(), true)
+        .await;
+    assert!(!made(&app, &id).await.converted_from_recorded);
+    let viewer = app.get(&format!("/images/{id}/view")).await.text();
+    assert!(!viewer.contains(notice), "{viewer}");
+}
+
 #[tokio::test]
 async fn an_image_declared_a_video_is_still_held_to_the_image_limit() {
     let app = app_with(|c| c.max_upload_bytes = 1000).await;

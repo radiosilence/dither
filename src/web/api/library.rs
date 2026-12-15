@@ -109,6 +109,9 @@ struct ImageOut {
     duration_ms: Option<u64>,
     audio: bool,
     as_recorded: bool,
+    /// A video asked to be kept as recorded and converted instead, since
+    /// the original did not decode cleanly: its owner is told.
+    converted_from_recorded: bool,
     created_at: i64,
     /// `ready`, `processing` or `failed`.
     status: &'static str,
@@ -169,6 +172,7 @@ impl ImageOut {
             duration_ms: i.duration_ms,
             audio: i.audio,
             as_recorded: i.as_recorded,
+            converted_from_recorded: i.converted_from_recorded,
             created_at: i.created_at,
         }
     }

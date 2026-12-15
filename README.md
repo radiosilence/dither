@@ -72,7 +72,10 @@ SDR tone-mapped from HDR (PQ or HLG), at most 60 frames a second, with stereo
 AAC. That also makes dither a way to turn a phone's HEVC into something
 anything plays. A video that is already all of that is not re-encoded,
 whatever its bitrate. With *keep videos as recorded* ticked when it is uploaded, it is
-kept exactly as recorded instead, and plays where the browser can.
+kept exactly as recorded instead, and plays where the browser can. A video is
+kept without converting only once every frame of it decodes cleanly; one that
+does not is converted after all, and when it was sent as recorded its owner
+is told so beside it in the album and in the app.
 
 Either way it goes into MP4 with its first video and sound streams and
 nothing else: phones write where a video was taken into the container's
@@ -524,7 +527,8 @@ name out of public repositories, closes both.
   converted by the app, or sent as recorded) only once ffmpeg has decoded
   every frame and its sound without a single error; otherwise it is
   converted, so what is served is always either pictures that decode or
-  ffmpeg's own encoding of them. Nothing but the streams survives a remux.
+  ffmpeg's own encoding of them, and the owner of one sent as recorded is
+  told. Nothing but the streams survives a remux.
 - Sign-in forms prove they came from this origin the way a browser does
   (`Sec-Fetch-Site`, or an `Origin` naming the host), and every password check
   is limited per address and per account (see *Signing in*).
