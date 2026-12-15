@@ -254,12 +254,14 @@ function paintSelection() {
   if (remove && remove.dataset["ask"] !== ask) remove.dataset["ask"] = ask;
 }
 
-// A box clicked is remembered as it toggles, at its click, before its change:
-// the grid's observer can paint the choice between the two, and would put the
-// box back.
+// A box clicked, or pressed with Space, is remembered as it toggles, at its
+// click, before its change: the grid's observer can paint the choice between
+// the two, and would put the box back. The changes the script sends the kit
+// are its own, and not heard here.
 function noteBox(ev: Event) {
   const box = ev.target;
-  if (!(box instanceof HTMLInputElement) || box.name !== "ids" || box.form?.id !== "chosen") return;
+  if (!ev.isTrusted || !(box instanceof HTMLInputElement) || box.name !== "ids" || box.form?.id !== "chosen")
+    return;
   if (box.checked) selected.add(box.value);
   else selected.delete(box.value);
   // The last one unticked ends the choice, as the bar it took away would.
@@ -267,7 +269,6 @@ function noteBox(ev: Event) {
   paintSelection();
 }
 document.addEventListener("click", noteBox, true);
-document.addEventListener("change", noteBox);
 
 // A patch can draw a box unticked without adding or removing a node.
 document.addEventListener("datastar-fetch", (ev) => {
