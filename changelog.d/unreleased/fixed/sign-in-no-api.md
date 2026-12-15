@@ -1,0 +1,1 @@
+- **Signing in to a server without the app API says so.** The app said "it isn't there any more" when the server was not dither, or a dither older than 0.19; it now says that.
