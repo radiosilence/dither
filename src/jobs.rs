@@ -99,6 +99,12 @@ pub fn upload(id: &str) -> object_store::path::Path {
     object_store::path::Path::from(format!("upload/{id}"))
 }
 
+/// Where job `id`'s file waits for a worker: a TIFF where it is kept once the
+/// job ends, so it is never moved, and any other at [`upload`].
+pub fn queued(id: &str, tiff: bool) -> object_store::path::Path {
+    if tiff { store::tiff(id) } else { upload(id) }
+}
+
 /// Where worker `name` puts job `id`'s copy of `variant` before it is moved
 /// into place.
 fn aside(id: &str, name: &str, variant: store::Variant) -> object_store::path::Path {
@@ -217,7 +223,9 @@ pub struct Hub {
 /// gettext instead.
 pub fn reason(key: &str) -> &'static str {
     match key {
-        FAILED_UNREADABLE => "it can't be read: it may be damaged",
+        FAILED_UNREADABLE => {
+            "it can't be read: it may be damaged, or of a kind this server doesn't take"
+        }
         FAILED_TOO_LONG => "it's longer than this server takes",
         FAILED_TOO_LARGE => "it's larger than this server takes",
         FAILED_UNSUPPORTED => "this server can't process videos",
@@ -391,13 +399,17 @@ impl Hub {
                 self.started(&claimed.owner, &image.id);
                 // The upload's length is its object's: the row's becomes
                 // the original's once a worker has stored one.
-                let bytes = match self.store.size(&upload(&image.id)).await {
+                let bytes = match self.store.size(&queued(&image.id, image.tiff())).await {
                     Ok(Some(size)) => size,
                     _ => image.bytes,
                 };
                 let source = self
                     .store
-                    .sign(axum::http::Method::GET, &upload(&image.id), SIGNED)
+                    .sign(
+                        axum::http::Method::GET,
+                        &queued(&image.id, image.tiff()),
+                        SIGNED,
+                    )
                     .await
                     .map(String::from);
                 return Ok(Some(Job {
@@ -480,6 +492,11 @@ impl Hub {
             });
         }
         Ok(true)
+    }
+
+    /// Whether job `id`'s upload is a TIFF.
+    pub async fn tiff(&self, id: &str) -> crate::db::Result<bool> {
+        Ok(self.db.image(id).await?.is_some_and(|(i, _)| i.tiff()))
     }
 
     /// Job `id`'s copy of `variant`, from worker `name`, sent through the

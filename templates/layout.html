@@ -42,7 +42,7 @@
 {{ kit::Confirm::new(__p("Button: dismiss a dialog", "cancel")) }}
 {#- It says over the page when a request fails, from a hidden element beside the region that no flash replaces. #}
 {{ kit::Flash::region().failed(__("That didn't work. Try again.")).unreachable(__("The server can't be reached.")).sign_in(crate::web::paths::LOGIN) }}
-<input type="file" id="pick" multiple accept="image/jpeg,image/png,image/gif,image/webp{% if shell.max_video.is_some() %},video/*,.mp4,.mov,.m4v,.3gp,.webm,.mkv{% endif %}" hidden>
+<input type="file" id="pick" multiple accept="image/jpeg,image/png,image/gif,image/webp,image/tiff{% if shell.max_video.is_some() %},video/*,.mp4,.mov,.m4v,.3gp,.webm,.mkv{% endif %}" hidden>
 {# What the browser's script says, keyed by name. Placeholders it fills itself are left as written. A line with a
    count comes once per plural form of the language, each rendered at a count in that form, which the script reads
    to file it; `%{n}` is the count it fills in. #}
@@ -57,8 +57,8 @@
   <span data-k="order failed">{{ __("Couldn't save the new order; reload to see the album as it is.") }}</span>
   <span data-k="pasted image">{{ __("pasted image") }}</span>
   <span data-k="heic">{{ __("HEIC isn't supported yet: export it as JPEG") }}</span>
-  <span data-k="not an image">{{ __("not a JPEG, PNG, GIF or WebP") }}</span>
-  <span data-k="not media">{{ __("not a JPEG, PNG, GIF, WebP or video") }}</span>
+  <span data-k="not an image">{{ __("not a JPEG, PNG, GIF, WebP or TIFF") }}</span>
+  <span data-k="not media">{{ __("not a JPEG, PNG, GIF, WebP, TIFF or video") }}</span>
   <span data-k="too big">{{ __("%{size} is over the %{max} limit") }}</span>
   <span data-k="empty">{{ __("the file is empty") }}</span>
   <span data-k="refused">{{ __("refused (%{status})") }}</span>

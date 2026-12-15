@@ -114,12 +114,16 @@ export type DitherWorkerArgs = {
   /** The node it runs on, by hostname; wherever it fits when unset. */
   node?: string;
   replicas?: number;
-  /** The processing budget (1 GiB by default) and one ffmpeg beside it: 2 CPUs and 4Gi by default. */
+  /**
+   * The processing budget (1 GiB by default) and one ffmpeg beside it: 2 CPUs
+   * and 4Gi by default. ffmpeg's memory grows with its threads, so raise the
+   * memory with the CPUs: 8 CPUs take about 3.5 GB from an 8K source.
+   */
   limits?: { cpu: string; memory: string };
   requests?: { cpu: string; memory: string };
-  /** Threads ffmpeg uses (2 by default): the CPUs it is given. */
+  /** Threads ffmpeg uses: one per CPU in `limits` by default. */
   videoThreads?: number;
-  /** Pictures made at once (4 by default). */
+  /** Pictures made at once: one per CPU in `limits` by default. */
   pictures?: number;
   /** Videos made at once (1 by default); 0 leaves them to other workers. */
   videos?: number;

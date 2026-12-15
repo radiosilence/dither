@@ -42,13 +42,14 @@ pub struct Video {
     pub ffprobe: PathBuf,
     pub max_bytes: u64,
     pub max_seconds: u64,
-    /// Threads a transcode uses: the pod's CPU limit is shared with serving.
+    /// Threads a transcode uses: one per core unless set.
     pub threads: u32,
 }
 
 /// How many jobs a worker makes at once.
 pub struct Workers {
-    /// Pictures, each also held to the memory budget.
+    /// Pictures, each on a thread of its own and held to the memory budget:
+    /// one per core unless set.
     pub pictures: usize,
     /// Videos, each an ffmpeg of a few hundred megabytes on `Video::threads`.
     pub videos: usize,
@@ -146,6 +147,8 @@ impl Config {
     }
 
     fn read(worker: bool) -> Result<Self> {
+        // On Linux this heeds a container's CPU limit, not only the machine.
+        let cores = std::thread::available_parallelism().map_or(1, usize::from);
         let bind_addr = or("BIND_ADDR", "127.0.0.1:8080");
         let signing_key = match var("SIGNING_KEY") {
             Some(key) => {
@@ -240,10 +243,10 @@ impl Config {
                 ffprobe: PathBuf::from(or("FFPROBE", "ffprobe")),
                 max_bytes: num("MAX_VIDEO_BYTES", 1_000_000_000)?,
                 max_seconds: num("MAX_VIDEO_SECONDS", 1800)?,
-                threads: num::<u32>("VIDEO_THREADS", 2)?.max(1),
+                threads: num::<u32>("VIDEO_THREADS", cores as u32)?.max(1),
             },
             workers: Workers {
-                pictures: num("PICTURE_WORKERS", 4)?,
+                pictures: num("PICTURE_WORKERS", cores)?,
                 videos: num("VIDEO_WORKERS", 1)?,
             },
             worker_addr,

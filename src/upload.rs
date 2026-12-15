@@ -35,7 +35,7 @@ use tokio::sync::{Mutex, OwnedMutexGuard, watch};
 use crate::db::{Db, NewJob, Upload};
 use crate::jobs::{self, Hub};
 use crate::media;
-use crate::sanitize::Kind;
+use crate::sanitize::{Kind, Source};
 use crate::store::{self, Store};
 
 use crate::media::HEAD;
@@ -377,7 +377,7 @@ impl Uploads {
             _ => return self.recount(&upload).await,
         }
         let video = crate::sanitize::sniff_video(&head).is_some();
-        let kind = if video {
+        let (kind, tiff) = if video {
             let Some(max) = self.max_video_bytes() else {
                 return self
                     .reject(&upload, "this server doesn't take videos".into())
@@ -391,7 +391,7 @@ impl Uploads {
                 );
                 return self.reject(&upload, why).await;
             }
-            Kind::Mp4
+            (Kind::Mp4, false)
         } else {
             // Begun as a video, perhaps, but not one: held to the image limit.
             if upload.size > self.max_image_bytes {
@@ -418,14 +418,20 @@ impl Uploads {
                 return self.reject(&upload, why).await;
             }
             match crate::sanitize::sniff(&head) {
-                Ok(kind) => kind,
+                Ok(source) => (source.kind(), source == Source::Tiff),
                 Err(why) => return self.reject(&upload, why.into()).await,
             }
         };
         // The upload goes to the store, where whichever worker takes it
         // fetches it: nothing is made of it on this machine.
         let id = crate::id::new();
-        let queued = jobs::upload(&id);
+        let queued = jobs::queued(&id, tiff);
+        // A TIFF waits where it is kept, which only the record of a stray
+        // clears should this stop before its image is recorded.
+        if tiff && let Err(e) = self.db.add_stray(&id).await {
+            tracing::error!(upload = %upload.id, error = %e, "queueing an upload failed");
+            return Outcome::Failed("the upload could not be saved; try again".into());
+        }
         if let Err(e) = self.store.put_file(&queued, &path).await {
             tracing::error!(upload = %upload.id, error = %e, "queueing an upload failed");
             return Outcome::Failed("the upload could not be saved; try again".into());
@@ -434,6 +440,7 @@ impl Uploads {
             id: id.clone(),
             kind,
             bytes: upload.size,
+            tiff,
         };
         // Not recorded: the stored copy goes, and the file stays to try again.
         let put_back = || async {

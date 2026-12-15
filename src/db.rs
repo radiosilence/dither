@@ -39,7 +39,8 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0004_sessions.sql"),
     include_str!("../migrations/0005_views.sql"),
     include_str!("../migrations/0006_accounts.sql"),
-    include_str!("../migrations/0007_converted_from_recorded.sql"),
+    include_str!("../migrations/0007_tiff.sql"),
+    include_str!("../migrations/0008_converted_from_recorded.sql"),
 ];
 
 /// Idle connections kept: more than the service's usual concurrency, so the
@@ -331,6 +332,9 @@ pub struct Image {
     pub attempts: u32,
     /// A video kept as recorded, rather than converted to H.264.
     pub as_recorded: bool,
+    /// The length of the TIFF it was uploaded as, kept for its owner beside
+    /// the PNG made of it; 0 for any other.
+    pub tiff_bytes: u64,
     /// A video asked to be kept as recorded that was converted instead,
     /// since MP4 cannot hold it or what was kept did not decode cleanly.
     pub converted_from_recorded: bool,
@@ -359,6 +363,16 @@ impl Status {
 impl Image {
     pub fn is_video(&self) -> bool {
         self.kind.is_video()
+    }
+
+    /// Uploaded as a TIFF, which is kept.
+    pub fn tiff(&self) -> bool {
+        self.tiff_bytes > 0
+    }
+
+    /// What its original takes, with its TIFF's.
+    pub fn stored(&self) -> u64 {
+        self.bytes + self.tiff_bytes
     }
 
     pub fn ready(&self) -> bool {
@@ -405,6 +419,7 @@ impl Image {
             failure: r.get("failure")?,
             attempts: r.get("attempts")?,
             as_recorded: r.get("as_recorded")?,
+            tiff_bytes: r.get::<_, i64>("tiff_bytes")? as u64,
             converted_from_recorded: r.get("converted_from_recorded")?,
         })
     }
@@ -467,6 +482,7 @@ pub struct NewJob {
     pub id: String,
     pub kind: Kind,
     pub bytes: u64,
+    pub tiff: bool,
 }
 
 /// What a worker made of a job: what its row records once it is ready.
@@ -575,7 +591,7 @@ impl Db {
                 .prepare_cached(
                     "SELECT a.*, \
                        (SELECT COUNT(*) FROM images WHERE album = a.id) AS count, \
-                       (SELECT COALESCE(SUM(bytes), 0) FROM images WHERE album = a.id) AS total, \
+                       (SELECT COALESCE(SUM(bytes + tiff_bytes), 0) FROM images WHERE album = a.id) AS total, \
                        COALESCE(a.cover, (SELECT id FROM images WHERE album = a.id AND state = 'ready' ORDER BY position, created_at LIMIT 1)) AS cover_id \
                      FROM albums a WHERE a.owner = ?1 ORDER BY a.created_at DESC",
                 )?
@@ -926,8 +942,8 @@ impl Db {
                 return Ok(false);
             };
             tx.execute(
-                "INSERT INTO images (id, album, position, kind, width, height, bytes, sha256, name, created_at, state, as_recorded) \
-                 VALUES (?1, ?2, ?3, ?4, 0, 0, ?5, X'', ?6, ?7, 'processing', ?8)",
+                "INSERT INTO images (id, album, position, kind, width, height, bytes, sha256, name, created_at, state, as_recorded, tiff_bytes) \
+                 VALUES (?1, ?2, ?3, ?4, 0, 0, ?5, X'', ?6, ?7, 'processing', ?8, ?9)",
                 params![
                     job.id,
                     album,
@@ -937,6 +953,7 @@ impl Db {
                     name,
                     now(),
                     as_recorded,
+                    if job.tiff { job.bytes as i64 } else { 0 },
                 ],
             )?;
             tx.execute(
@@ -1243,7 +1260,7 @@ impl Db {
         let owner = owner.to_string();
         self.run(move |c| {
             c.query_row(
-                "SELECT COUNT(*), COALESCE(SUM(i.bytes), 0) FROM images i JOIN albums a ON a.id = i.album WHERE a.owner = ?1",
+                "SELECT COUNT(*), COALESCE(SUM(i.bytes + i.tiff_bytes), 0) FROM images i JOIN albums a ON a.id = i.album WHERE a.owner = ?1",
                 [owner],
                 |r| Ok((r.get::<_, i64>(0)? as u64, r.get::<_, i64>(1)? as u64)),
             )
@@ -1255,7 +1272,7 @@ impl Db {
     pub async fn totals(&self) -> Result<(u64, u64, u64)> {
         self.run(|c| {
             c.query_row(
-                "SELECT (SELECT COUNT(*) FROM albums), (SELECT COUNT(*) FROM images), (SELECT COALESCE(SUM(bytes), 0) FROM images)",
+                "SELECT (SELECT COUNT(*) FROM albums), (SELECT COUNT(*) FROM images), (SELECT COALESCE(SUM(bytes + tiff_bytes), 0) FROM images)",
                 [],
                 |r| Ok((r.get::<_, i64>(0)? as u64, r.get::<_, i64>(1)? as u64, r.get::<_, i64>(2)? as u64)),
             )
@@ -1490,7 +1507,7 @@ impl Db {
             c.prepare(
                 "SELECT u.id, u.username, u.role, \
                    (SELECT COUNT(*) FROM albums a WHERE a.owner = u.username), \
-                   (SELECT COALESCE(SUM(i.bytes), 0) FROM images i \
+                   (SELECT COALESCE(SUM(i.bytes + i.tiff_bytes), 0) FROM images i \
                       JOIN albums a ON a.id = i.album WHERE a.owner = u.username) \
                  FROM users u ORDER BY u.id",
             )?
@@ -1690,6 +1707,7 @@ pub mod tests {
             id: image.to_string(),
             kind: Kind::Jpeg,
             bytes: 1234,
+            tiff: false,
         };
         if !db.begin_job(owner, upload, job).await.unwrap() {
             return false;
@@ -2000,6 +2018,7 @@ pub mod tests {
             id: "MAKING0000".into(),
             kind: Kind::Jpeg,
             bytes: 1,
+            tiff: false,
         };
         assert!(db.begin_job("ann", &uploads[0].id, job).await.unwrap());
         // Recorded before they are written, and the row stands: the sweep
@@ -2039,6 +2058,7 @@ pub mod tests {
                 id: id.into(),
                 kind,
                 bytes: 1,
+                tiff: false,
             };
             assert!(db.begin_job("ann", &upload.id, job).await.unwrap());
         }

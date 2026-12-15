@@ -37,15 +37,15 @@ made private, when it is its owner's alone.
 
 ## What is stored
 
-Each upload is cleaned before anything is kept: the container is taken apart
+Each upload is cleaned before anything is shown: the container is taken apart
 and rebuilt from the parts that draw the picture (image data, colour profile,
 animation control), and the orientation is written back as an EXIF block
 holding that one tag. Everything else goes, including GPS coordinates, camera
 and lens details, XMP, IPTC, comments, embedded thumbnails and the second
 image a phone appends after the first (a depth map or HDR gain map). Nothing
-is re-encoded, so the original keeps its quality and animations survive. A
-parser drops whatever it does not recognise, so a new kind of metadata is
-removed by default.
+but a TIFF (below) is re-encoded, so the original keeps its quality and
+animations survive. A parser drops whatever it does not recognise, so a new
+kind of metadata is removed by default.
 
 Beside the original are a thumbnail (WebP, short side 480 pixels) and, for a
 picture longer than 2048 pixels on a side, a display copy of that size, which
@@ -53,10 +53,23 @@ pages offer through `srcset` so a phone is not sent a 48-megapixel original.
 Both carry the original's colour profile when it is an RGB one, so a
 wide-gamut photo looks the same in every copy.
 
-JPEG, PNG (including APNG), GIF and WebP are accepted, up to 64 MB and 100
-megapixels by default. HEIC, AVIF, SVG (which can carry script), BMP and TIFF
+JPEG, PNG (including APNG), GIF, WebP and TIFF are accepted, up to 64 MB and 100
+megapixels by default. HEIC, AVIF, SVG (which can carry script) and BMP
 are refused with the reason. An iPhone converts HEIC to JPEG when uploading
 from Photos through the browser.
+
+Safari is the only browser that draws a TIFF, so one is stored as a PNG of the
+same pixels, 16-bit channels included; CMYK becomes RGB and floating-point
+channels become 16-bit, since PNG has neither. A TIFF of several pages keeps
+its first. Camera raw files (DNG, NEF, ARW) are TIFFs too, but their first image
+is usually a small preview, so they are refused. So are TIFFs with a palette,
+JPEG compression, YCbCr or Lab colour, or grey with transparency, which the
+decoder cannot read or cannot be trusted with.
+
+The TIFF itself is kept too, exactly as it was uploaded, since the PNG is not
+always the whole of it. It is the one file stored with its metadata, so only
+its album's owner, signed in, can download it, from the viewer; no public page
+or address leads to it, and it is deleted with its image.
 
 ### Videos
 
@@ -218,7 +231,7 @@ Uploads in progress are refused while the state directory's disk has less
 than `MIN_FREE_BYTES` free, or by default 15% of its size, so they never fill
 a disk the rest of the machine depends on: the kubelet starts evicting pods
 at 10% free. A finished upload goes to the bucket, under `upload/<id>`, until
-its job ends.
+its job ends; a TIFF goes to `tiff/`, where it stays.
 
 The bucket can have a cache on this machine's disk (`DISK_CACHE_BYTES`, in
 `STATE_DIR/cache`): what was read or written recently,
@@ -310,11 +323,12 @@ once. A worker reports a job's progress every second as it moves, which the
 album page shows as it happens, and each report renews the lease; a renewal
 refused (the image was deleted, or the lease lapsed and another worker took
 the job) stops it. A job that fails on this side is tried again later, three times; one
-whose file is at fault fails at once. Pictures are made several at a time
+whose file is at fault fails at once. Pictures are made one to a core
 (`PICTURE_WORKERS`) under a budget of memory (`PROCESS_MEMORY_BYTES`), each
 one's share worked out from its header in bytes rather than pixels: a 16-bit
 PNG decodes to twice an 8-bit one's size, and a photo turning upright needs a
-second copy. Videos are made one at a time (`VIDEO_WORKERS`).
+second copy. Videos are made one at a time (`VIDEO_WORKERS`), each
+on a thread per core (`VIDEO_THREADS`) at a lower priority than the pictures.
 
 The database counts the bytes that arrived and the file on disk holds them.
 Where the two disagree (a disk restored without an upload's file, or a crash
@@ -572,8 +586,8 @@ startup.
 | `VIDEO` | `auto` | `auto` takes videos when ffmpeg and ffprobe run; `on` fails startup without them; `off` takes none. |
 | `FFMPEG`, `FFPROBE` | `ffmpeg`, `ffprobe` | The tools, by path or on `PATH`. The image sets both. |
 | `MAX_VIDEO_BYTES`, `MAX_VIDEO_SECONDS` | 1 000 000 000, 1800 | Per video. |
-| `VIDEO_THREADS` | 2 | Threads an ffmpeg run uses, filters included. A conversion also takes about 1.5 GB of memory at 4K, 2 GB from an 8K source, beside `PROCESS_MEMORY_BYTES`. |
-| `PICTURE_WORKERS`, `VIDEO_WORKERS` | 4, 1 | Jobs a worker makes at once. `VIDEO_WORKERS=0` leaves videos to other workers. |
+| `VIDEO_THREADS` | one per core | Threads an ffmpeg run uses, filters included. Cores are those the process may use, so a container's CPU limit counts. A conversion's memory grows with them, beside `PROCESS_MEMORY_BYTES`: from a 4K source about 1.5 GB on 2 threads and 3 GB on 16, from an 8K one 2 GB on 2 and 3.5 GB on 8. Raise a worker's memory limit with its cores, or set this lower. |
+| `PICTURE_WORKERS`, `VIDEO_WORKERS` | one per core, 1 | Jobs a worker makes at once. `VIDEO_WORKERS=0` leaves videos to other workers. |
 | `WORKER_ADDR` | `127.0.0.1:8081` | Where the web process serves the worker API. Anything but loopback requires `WORKER_TOKEN`. |
 | `WORKER_TOKEN` | none | What workers present to the worker API. |
 | `QUEUE_URL` | `http://127.0.0.1:8081` | Where a worker reaches the worker API. |
