@@ -1,0 +1,1 @@
+- **The API's answers are types.** Every JSON answer under `/api` is a struct the handlers write and the tests read back, so a field cannot change on one side alone.

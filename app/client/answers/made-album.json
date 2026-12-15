@@ -1,0 +1,6 @@
+{
+  "api": "/api/albums/a1b2c3d4",
+  "href": "/albums/a1b2c3d4",
+  "id": "a1b2c3d4",
+  "uploads": "/api/albums/a1b2c3d4/uploads"
+}

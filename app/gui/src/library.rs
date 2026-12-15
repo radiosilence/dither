@@ -119,7 +119,7 @@ impl Library {
         let Some(account) = self.config.settings.account.clone() else {
             return;
         };
-        let client = match Client::new(&account.server, Some(account.token)) {
+        let client = match Client::new(&account.server, Some(account.token.clone())) {
             Ok(client) => client,
             Err(e) => {
                 self.problem = Some(e);
@@ -128,14 +128,27 @@ impl Library {
         };
         self.opening = true;
         cx.spawn(async move |this, cx| {
-            let me = {
-                let client = client.clone();
-                blocking(move || client.me()).await
-            };
+            // The session is renewed here, before anything else holds the
+            // client, so the old one can be ended once the new is kept
+            // without cutting off a request in flight. A renewal that fails
+            // leaves the session as it was: it is asked for again next time.
+            let opened = blocking(move || {
+                let mut client = client;
+                let me = client.me()?;
+                let old = client.token().map(str::to_string);
+                let renewed = client.renew(&me).ok().flatten().and(old);
+                Ok::<_, Error>((client, me, renewed))
+            })
+            .await;
             this.update(cx, |lib, cx| {
                 lib.opening = false;
-                match me {
-                    Some(Ok(me)) => lib.start(Session { client, me }, cx),
+                match opened {
+                    Some(Ok((client, me, renewed))) => {
+                        if let Some(old) = renewed {
+                            lib.renewed(&account, &client, old, cx);
+                        }
+                        lib.start(Session { client, me }, cx)
+                    }
                     Some(Err(Error::SignedOut)) => lib.ended(cx),
                     // The server is down or this machine is offline: the
                     // account stays, and Sign In says why it waits.
@@ -145,6 +158,31 @@ impl Library {
                 cx.notify();
             })
             .ok();
+        })
+        .detach();
+    }
+
+    /// Keep a renewed session's token, then end the session it replaced. The
+    /// old one is ended only once the new one is kept, so a token that could
+    /// not be written leaves both running, and the old one runs out on its
+    /// own within the week.
+    fn renewed(&mut self, account: &Account, client: &Client, old: String, cx: &mut Context<Self>) {
+        let kept = Account {
+            token: client.token().unwrap_or_default().to_string(),
+            ..account.clone()
+        };
+        if let Err(e) = self.config.set_account(Some(kept)) {
+            eprintln!("dither: keeping the renewed session: {e}");
+            return;
+        }
+        let server = account.server.clone();
+        cx.spawn(async move |_, _| {
+            blocking(move || {
+                if let Ok(mut old) = Client::new(&server, Some(old)) {
+                    old.sign_out().ok();
+                }
+            })
+            .await;
         })
         .detach();
     }

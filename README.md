@@ -362,6 +362,7 @@ with a token rather than a cookie:
 
 ```text
 POST   /api/session                {username, password}     → {token, expires, account}
+POST   /api/session/renew                                   → {token, expires, account}
 DELETE /api/session                                         ends the session
 GET    /api/me                                              → {account, version, public_url, links, limits}
 GET    /api/albums                                          → {albums: [{id, title, thumb, href, uploads, share, …}], usage}
@@ -379,6 +380,11 @@ GET    /api/changes                                         event: change {seen,
 
 The token is a session like a browser's: thirty days, ended by signing out,
 a new password or the account's deletion, and sent as `Authorization: Bearer`.
+In its last week `/api/session/renew` gives a new one of thirty days (before
+then it answers with the token it was sent); the old one is left to run out,
+so an answer lost on the way signs nothing out, and the app ends it once the
+new one is kept. The app renews as it opens, so one opened at least weekly
+stays signed in. Only a token is renewed, never a browser's cookie.
 A request with a token is never a page load, so it needs the `X-Dither` header
 to write as any other. `/api/changes` is a stream that says when something of
 the account's changed and how far each video being made has got, so an app

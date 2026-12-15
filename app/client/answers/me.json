@@ -1,0 +1,23 @@
+{
+  "account": {
+    "role": "readonly",
+    "username": "ann"
+  },
+  "limits": {
+    "chunk": 8388608,
+    "picture_bytes": 52428800,
+    "pixels": 100000000,
+    "video_bytes": 1073741824,
+    "video_seconds": 600
+  },
+  "links": {
+    "albums": "/api/albums",
+    "changes": "/api/changes",
+    "delete": "/api/images/delete",
+    "move": "/api/images/move",
+    "renew": "/api/session/renew",
+    "session": "/api/session"
+  },
+  "public_url": "https://dither.test",
+  "version": "9.8.7"
+}

@@ -1,0 +1,8 @@
+{
+  "account": {
+    "role": "readonly",
+    "username": "ann"
+  },
+  "expires": 1702592000,
+  "token": "a-session-secret"
+}
