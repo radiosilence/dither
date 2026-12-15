@@ -176,6 +176,14 @@ async fn a_tiff_is_kept_as_it_came_for_its_owner_alone() {
     assert_eq!(app.get(&none).await.status, StatusCode::NOT_FOUND);
     assert!(!app.get(&paths::viewer(&photo)).await.text().contains(&none));
 
+    let (image, _) = app.state.db.image(&id).await.unwrap().unwrap();
+    let (other, _) = app.state.db.image(&photo).await.unwrap().unwrap();
+    assert_eq!(image.tiff_bytes, tiff.len() as u64);
+    assert_eq!(
+        app.state.db.totals().await.unwrap().2,
+        image.bytes + image.tiff_bytes + other.bytes
+    );
+
     let store = &app.state.store;
     let key = store::tiff(&id);
     assert!(

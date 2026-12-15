@@ -915,9 +915,11 @@ pub fn chunks(
 }
 
 /// Whether `key` is worth keeping on disk: not an upload waiting for a
-/// worker, which is read once.
+/// worker, nor a TIFF, each read about once.
 fn cacheable(key: &Path) -> bool {
-    !key.as_ref().starts_with("upload/")
+    !["upload/", "tiff/"]
+        .iter()
+        .any(|prefix| key.as_ref().starts_with(prefix))
 }
 
 /// A fetch into the disk cache, claimed: ended however what holds it ends,

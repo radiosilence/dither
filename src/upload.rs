@@ -425,7 +425,13 @@ impl Uploads {
         // The upload goes to the store, where whichever worker takes it
         // fetches it: nothing is made of it on this machine.
         let id = crate::id::new();
-        let queued = jobs::upload(&id);
+        let queued = jobs::queued(&id, tiff);
+        // A TIFF waits where it is kept, which only the record of a stray
+        // clears should this stop before its image is recorded.
+        if tiff && let Err(e) = self.db.add_stray(&id).await {
+            tracing::error!(upload = %upload.id, error = %e, "queueing an upload failed");
+            return Outcome::Failed("the upload could not be saved; try again".into());
+        }
         if let Err(e) = self.store.put_file(&queued, &path).await {
             tracing::error!(upload = %upload.id, error = %e, "queueing an upload failed");
             return Outcome::Failed("the upload could not be saved; try again".into());

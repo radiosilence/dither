@@ -238,7 +238,7 @@ pub(in crate::web) async fn region(
         height_full: image.height,
         size: human(image.bytes),
         animated: image.animated,
-        tiff: image.tiff && image.ready(),
+        tiff: image.tiff() && image.ready(),
         clip: player,
         video,
         length: (video && image.ready()).then(|| crate::video::clock(image.seconds())),
@@ -271,7 +271,7 @@ pub(in crate::web) async fn tiff(
         return Err(AppError::NotFound);
     }
     let (image, album) = state.db.image(&id).await?.ok_or(AppError::NotFound)?;
-    if album.owner != session.username || !image.tiff || !image.ready() {
+    if album.owner != session.username || !image.tiff() || !image.ready() {
         return Err(AppError::NotFound);
     }
     let body = state

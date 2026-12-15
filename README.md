@@ -227,7 +227,7 @@ Uploads in progress are refused while the state directory's disk has less
 than `MIN_FREE_BYTES` free, or by default 15% of its size, so they never fill
 a disk the rest of the machine depends on: the kubelet starts evicting pods
 at 10% free. A finished upload goes to the bucket, under `upload/<id>`, until
-its job ends; a TIFF then moves to `tiff/`, where it is kept.
+its job ends; a TIFF goes to `tiff/`, where it stays.
 
 The bucket can have a cache on this machine's disk (`DISK_CACHE_BYTES`, in
 `STATE_DIR/cache`): what was read or written recently,

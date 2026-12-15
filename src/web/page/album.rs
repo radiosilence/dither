@@ -212,7 +212,7 @@ pub(in crate::web) async fn regions(
         .clone()
         .or_else(|| images.first().map(|i| i.id.clone()))
         .unwrap_or_default();
-    let bytes: u64 = images.iter().map(|i| i.bytes).sum();
+    let bytes: u64 = images.iter().map(|i| i.stored()).sum();
     let count = images.len() as u64;
     let grid = Grid {
         cover,

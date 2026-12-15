@@ -88,6 +88,12 @@ pub fn upload(id: &str) -> object_store::path::Path {
     object_store::path::Path::from(format!("upload/{id}"))
 }
 
+/// Where job `id`'s file waits for a worker: a TIFF where it is kept once the
+/// job ends, so it is never moved, and any other at [`upload`].
+pub fn queued(id: &str, tiff: bool) -> object_store::path::Path {
+    if tiff { store::tiff(id) } else { upload(id) }
+}
+
 /// Where worker `name` puts job `id`'s copy of `variant` before it is moved
 /// into place.
 fn aside(id: &str, name: &str, variant: store::Variant) -> object_store::path::Path {
@@ -382,13 +388,17 @@ impl Hub {
                 self.started(&claimed.owner, &image.id);
                 // The upload's length is its object's: the row's becomes
                 // the original's once a worker has stored one.
-                let bytes = match self.store.size(&upload(&image.id)).await {
+                let bytes = match self.store.size(&queued(&image.id, image.tiff())).await {
                     Ok(Some(size)) => size,
                     _ => image.bytes,
                 };
                 let source = self
                     .store
-                    .sign(axum::http::Method::GET, &upload(&image.id), SIGNED)
+                    .sign(
+                        axum::http::Method::GET,
+                        &queued(&image.id, image.tiff()),
+                        SIGNED,
+                    )
                     .await
                     .map(String::from);
                 return Ok(Some(Job {
@@ -471,6 +481,11 @@ impl Hub {
             });
         }
         Ok(true)
+    }
+
+    /// Whether job `id`'s upload is a TIFF.
+    pub async fn tiff(&self, id: &str) -> crate::db::Result<bool> {
+        Ok(self.db.image(id).await?.is_some_and(|(i, _)| i.tiff()))
     }
 
     /// Job `id`'s copy of `variant`, from worker `name`, sent through the
@@ -644,11 +659,7 @@ impl Hub {
                 Duration::from_millis(ms),
                 made.unwrap_or(0),
             );
-            if made.is_some() && image.tiff {
-                self.keep_tiff(id).await;
-            } else {
-                self.gone(id, made.is_some()).await;
-            }
+            self.gone(id, made.is_some()).await;
             let _ = self.ended.send((id.to_string(), made.is_some()));
             return Ok(());
         }
@@ -704,19 +715,6 @@ impl Hub {
         let _ = self.store.delete(&upload(id)).await;
         if !kept {
             store::discard(&self.store, &self.db, vec![id.to_string()]).await;
-        }
-    }
-
-    /// Move made image `id`'s upload, a TIFF, to where it is kept. One that
-    /// cannot be moved stays an upload, which the sweep tries again.
-    async fn keep_tiff(&self, id: &str) {
-        if let Err(e) = self.store.rename(&upload(id), &store::tiff(id)).await {
-            tracing::warn!(image = %id, error = %e, "keeping a TIFF failed; the sweep will retry");
-            return;
-        }
-        // Deleted meanwhile: its copies may have gone before this arrived.
-        if matches!(self.db.image(id).await, Ok(None)) {
-            self.gone(id, false).await;
         }
     }
 
@@ -807,10 +805,6 @@ impl Hub {
             for key in uploads {
                 let id = key.filename().unwrap_or_default().to_string();
                 let waiting = match self.db.image(&id).await {
-                    Ok(Some((image, _))) if image.ready() && image.tiff => {
-                        self.keep_tiff(&id).await;
-                        continue;
-                    }
                     Ok(Some((image, _))) => image.status == crate::db::Status::Processing,
                     Ok(None) => false,
                     Err(_) => true,
