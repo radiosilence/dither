@@ -124,6 +124,14 @@ impl Reply {
         serde_json::from_slice(&self.body).unwrap_or(Value::Null)
     }
 
+    /// The body read as one of the API's answers (`api::answers`), failing
+    /// the test with the body when it is not one.
+    pub(super) fn answer<T: serde::de::DeserializeOwned>(&self) -> T {
+        serde_json::from_slice(&self.body).unwrap_or_else(|e| {
+            panic!("not a {}: {e}: {}", std::any::type_name::<T>(), self.text())
+        })
+    }
+
     pub(super) fn header(&self, name: &str) -> &str {
         self.headers
             .get(name)

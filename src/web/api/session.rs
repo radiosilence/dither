@@ -11,13 +11,14 @@
 //! GET    /api/me                              → {account, version, public_url, links, limits}
 //! ```
 
+use axum::Json;
 use axum::extract::{Extension, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
-use axum::{Json, extract};
 use koan_auth::password::Refused;
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 
+use super::answers::{Account, Limits, Me, MeLinks, SignedIn};
 use super::error;
 use crate::auth::session::{SESSION_TTL, Session};
 use crate::error::AppError;
@@ -31,13 +32,6 @@ pub struct SignIn {
     password: String,
 }
 
-#[derive(Serialize)]
-pub(super) struct Account {
-    username: String,
-    /// `admin`, `user` or `readonly`: a readonly account's writes are refused.
-    role: &'static str,
-}
-
 impl Account {
     pub(super) fn of(session: &Session) -> Self {
         Self::named(&session.username, session.role)
@@ -46,7 +40,7 @@ impl Account {
     fn named(username: &str, role: koan_auth::Role) -> Self {
         Self {
             username: username.to_string(),
-            role: role.as_str(),
+            role: role.as_str().to_string(),
         }
     }
 }
@@ -86,11 +80,11 @@ pub async fn sign_in(
                 Err(e) => return AppError::from(e).into_response(),
             };
             tracing::info!(username = %user.username, "an app signed in");
-            Json(serde_json::json!({
-                "token": token,
-                "expires": crate::db::now() / 1000 + SESSION_TTL.as_secs() as i64,
-                "account": Account::named(&user.username, user.role),
-            }))
+            Json(SignedIn {
+                token,
+                expires: crate::db::now() / 1000 + SESSION_TTL.as_secs() as i64,
+                account: Account::named(&user.username, user.role),
+            })
             .into_response()
         }
         Ok(Err(Refused::Wrong)) => {
@@ -115,45 +109,29 @@ pub async fn sign_out(State(state): State<AppState>, headers: HeaderMap) -> Resp
     StatusCode::NO_CONTENT.into_response()
 }
 
-#[derive(Serialize)]
-struct Limits {
-    /// The largest picture taken, in bytes, and in pixels.
-    picture_bytes: u64,
-    pixels: u64,
-    /// The largest video taken, and the longest; `null` when this server
-    /// takes none.
-    video_bytes: Option<u64>,
-    video_seconds: Option<u64>,
-    /// What a chunk of an upload is sent in.
-    chunk: u64,
-}
-
 /// Who the app is signed in as, and what this server takes, so an app can
 /// refuse a file before sending it and know where share links point. `links`
 /// names the addresses no album or image does, so an app knows only this
 /// one and `/api/session`.
-pub async fn me(
-    State(state): State<AppState>,
-    Extension(session): Extension<Session>,
-) -> extract::Json<serde_json::Value> {
+pub async fn me(State(state): State<AppState>, Extension(session): Extension<Session>) -> Json<Me> {
     let videos = state.uploads.max_video_bytes();
-    Json(serde_json::json!({
-        "account": Account::of(&session),
-        "version": env!("CARGO_PKG_VERSION"),
-        "public_url": state.config.public_url,
-        "links": {
-            "albums": paths::API_ALBUMS,
-            "move": paths::API_IMAGES_MOVE,
-            "delete": paths::API_IMAGES_DELETE,
-            "changes": paths::API_CHANGES,
-            "session": paths::API_SESSION,
+    Json(Me {
+        account: Account::of(&session),
+        version: env!("CARGO_PKG_VERSION").to_string(),
+        public_url: state.config.public_url.clone(),
+        links: MeLinks {
+            albums: paths::API_ALBUMS.to_string(),
+            move_images: paths::API_IMAGES_MOVE.to_string(),
+            delete: paths::API_IMAGES_DELETE.to_string(),
+            changes: paths::API_CHANGES.to_string(),
+            session: paths::API_SESSION.to_string(),
         },
-        "limits": Limits {
+        limits: Limits {
             picture_bytes: state.config.max_upload_bytes,
             pixels: state.config.max_pixels,
             video_bytes: videos,
             video_seconds: videos.map(|_| state.config.video.max_seconds),
             chunk: CHUNK,
         },
-    }))
+    })
 }
