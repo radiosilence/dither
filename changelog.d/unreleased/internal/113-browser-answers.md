@@ -1,0 +1,1 @@
+- **The uploader checks the server's answers.** A malformed answer fails the upload as a refused one would, rather than leaving a file with no address to send to.
