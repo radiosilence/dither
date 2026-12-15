@@ -1,0 +1,1 @@
+- **TIFF uploads.** A TIFF is stored as a PNG of the same pixels, which every browser draws; one of several pages keeps its first, and camera raw files are refused.
