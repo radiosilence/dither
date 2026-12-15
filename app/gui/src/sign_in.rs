@@ -27,6 +27,7 @@ impl SignInPage {
         let server = cx.new(|cx| {
             FieldState::new(window, cx)
                 .placeholder("https://dither.example")
+                .url()
                 .default_value(kept.as_ref().map(|a| a.server.clone()).unwrap_or_default())
         });
         let username = cx.new(|cx| {
