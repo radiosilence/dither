@@ -43,6 +43,14 @@ pub fn install(cx: &mut App) {
     cx.set_global(pictures::Shared(pictures));
 }
 
+/// The iOS app's entry point, called from its Swift `main`
+/// (`app/ios/Sources/main.swift`). Does not return.
+#[cfg(target_os = "ios")]
+#[unsafe(no_mangle)]
+pub extern "C" fn dither_gui_main() {
+    run();
+}
+
 /// Runs the app until its window closes.
 pub fn run() {
     let application = koan_kit::app::platform::application().with_assets(theme::icons::Assets);

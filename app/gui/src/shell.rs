@@ -8,8 +8,8 @@ use std::path::PathBuf;
 use koan_kit::app::*;
 use koan_kit::components::sheet::{self, Layer};
 use koan_kit::components::{
-    Banner, DropTarget as _, Toolbar, ToolbarButton, ToolbarTitle, draws_decorations, landed,
-    moves_window, window_buttons,
+    Banner, Clear, DropTarget as _, KoanInsets as _, Toolbar, ToolbarButton, ToolbarTitle,
+    draws_decorations, landed, moves_window, window_buttons,
 };
 use koan_kit::theme::{Icon, Look, Tone};
 
@@ -272,6 +272,9 @@ impl Render for Shell {
             .flex()
             .flex_col()
             .bg(look.palette.bg.hsla())
+            // On a phone: clear of the status bar, the home indicator and
+            // the keyboard. Nothing on the desktop.
+            .clear_of_system(Clear::Keyboard, window)
             .child(self.toolbar(window, cx))
             .children(problem)
             .child(

@@ -617,21 +617,41 @@ jobs:
       # Xcode 26 ships the Metal compiler as a component of its own.
       - name: Metal toolchain
         run: xcrun metal --version >/dev/null 2>&1 || xcodebuild -downloadComponent MetalToolchain
-      - name: Developer ID
+      # Every Apple value comes from 1Password, through the one repository
+      # secret that can read it. Without it the app is signed ad hoc.
+      - name: 1Password
+        id: op
         env:
-          CERTIFICATE_P12: ${{ secrets.MACOS_CERTIFICATE_P12 }}
-          CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+          OP_SERVICE_ACCOUNT_TOKEN: ${{ secrets.OP_SERVICE_ACCOUNT_TOKEN }}
         run: |
-          if [ -z "$CERTIFICATE_P12" ] || [ -z "$CERTIFICATE_PASSWORD" ]; then
-            echo "::notice::No Developer ID certificate; the app is signed ad hoc."
-            exit 0
+          if [ -n "$OP_SERVICE_ACCOUNT_TOKEN" ]; then
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::No OP_SERVICE_ACCOUNT_TOKEN; the app is signed ad hoc and not notarised."
           fi
+      - if: steps.op.outputs.ready == 'true'
+        uses: 1password/install-cli-action@1a3160d5e9de1ae0803eaa08a88746f5ae3daa50 # v4.1.0
+      - if: steps.op.outputs.ready == 'true'
+        uses: 1password/load-secrets-action@55bb48c218ea7595f76ba4566718d9d09d9ab9c8 # v5.0.2
+        with:
+          export-env: true
+        env:
+          OP_SERVICE_ACCOUNT_TOKEN: ${{ secrets.OP_SERVICE_ACCOUNT_TOKEN }}
+          CERTIFICATE_PASSWORD: op://Claude/Apple signing and notarisation/password
+          APPLE_API_KEY_ID: op://Claude/Apple signing and notarisation/API key ID CI
+          APPLE_API_ISSUER_ID: op://Claude/Apple signing and notarisation/issuer ID
+      - name: Developer ID
+        if: steps.op.outputs.ready == 'true'
+        env:
+          OP_SERVICE_ACCOUNT_TOKEN: ${{ secrets.OP_SERVICE_ACCOUNT_TOKEN }}
+        run: |
           keychain="$RUNNER_TEMP/signing.keychain-db"
           password=$(openssl rand -hex 24)
           security create-keychain -p "$password" "$keychain"
           security set-keychain-settings -lut 21600 "$keychain"
           security unlock-keychain -p "$password" "$keychain"
-          printf '%s' "$CERTIFICATE_P12" | base64 --decode > "$RUNNER_TEMP/certificate.p12"
+          op document get "Apple Developer ID Application certificate (.p12)" --vault Claude \
+            --out-file "$RUNNER_TEMP/certificate.p12" --force >/dev/null
           security import "$RUNNER_TEMP/certificate.p12" -k "$keychain" \
             -P "$CERTIFICATE_PASSWORD" -T /usr/bin/codesign
           rm "$RUNNER_TEMP/certificate.p12"
@@ -640,26 +660,17 @@ jobs:
           security list-keychains -d user -s "$keychain" $(security list-keychains -d user | tr -d '"')
           identity=$(security find-identity -v -p codesigning "$keychain" \
             | sed -n 's/.*"\(Developer ID Application:[^"]*\)".*/\1/p' | head -1)
-          [ -n "$identity" ] || { echo "::error::no Developer ID Application identity in MACOS_CERTIFICATE_P12"; exit 1; }
+          [ -n "$identity" ] || { echo "::error::no Developer ID Application identity in the certificate"; exit 1; }
           echo "DITHER_SIGN_IDENTITY=$identity" >> "$GITHUB_ENV"
       - run: mise-tasks/app/bundle
       - name: Notarise
         if: github.ref == 'refs/heads/main' && env.DITHER_SIGN_IDENTITY != ''
         env:
-          APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
-          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
-          APPLE_API_ISSUER_ID: ${{ secrets.APPLE_API_ISSUER_ID }}
+          OP_SERVICE_ACCOUNT_TOKEN: ${{ secrets.OP_SERVICE_ACCOUNT_TOKEN }}
         run: |
-          if [ -z "$APPLE_API_KEY_P8" ]; then
-            echo "::notice::No App Store Connect key; the DMG is signed but not notarised."
-            exit 0
-          fi
           key="$RUNNER_TEMP/AuthKey.p8"
-          # The key as its PEM text, or base64 of it.
-          case "$APPLE_API_KEY_P8" in
-            -----BEGIN*) printf '%s\n' "$APPLE_API_KEY_P8" > "$key" ;;
-            *) printf '%s' "$APPLE_API_KEY_P8" | base64 --decode > "$key" ;;
-          esac
+          op document get "App Store Connect API key 4KMAJ3VAL9 (.p8)" --vault Claude \
+            --out-file "$key" --force >/dev/null
           APPLE_API_KEY_PATH="$key" mise-tasks/app/notarise
           rm -f "$key"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -668,13 +679,165 @@ jobs:
           path: app/target/bundle/dither.dmg
           if-no-files-found: error
 
+  # The iOS app for the simulator, unsigned, on every change to the app:
+  # the Rust library for the simulator, the Xcode project, a build, and the
+  # app launched on its demo albums with screenshots kept as an artifact.
+  app-ios:
+    name: App (iOS)
+    runs-on: macos-26
+    needs: changes
+    if: needs.changes.outputs.app == 'true'
+    timeout-minutes: 60
+    concurrency:
+      group: app-ios-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+      cancel-in-progress: true
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # stable
+        with:
+          toolchain: stable
+          targets: aarch64-apple-ios-sim
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: app -> target/ios
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+          shared-key: app-ios-sim
+          cache-on-failure: true
+      - name: Metal toolchain
+        run: xcrun metal --version >/dev/null 2>&1 || xcodebuild -downloadComponent MetalToolchain
+      - run: brew install xcodegen
+      - run: mise-tasks/app/ios-lib iphonesimulator
+      - run: mise-tasks/app/ios-project
+      - name: Build for the simulator
+        working-directory: app
+        run: |
+          xcodebuild build -project ios/Dither.xcodeproj -scheme Dither \
+            -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath target/ios-derived \
+            ARCHS=arm64 CODE_SIGNING_ALLOWED=NO | tail -n 60
+          test -d target/ios-derived/Build/Products/Debug-iphonesimulator/dither.app
+      # Best effort: a simulator that will not boot is the runner's trouble,
+      # not the app's.
+      - name: Screenshots
+        continue-on-error: true
+        working-directory: app
+        run: |
+          device=$(xcrun simctl list devices available -j \
+            | jq -r '[.devices | to_entries[] | select(.key | test("iOS-26")) | .value[] | select(.name | startswith("iPhone"))][0].udid')
+          xcrun simctl boot "$device"
+          xcrun simctl bootstatus "$device" -b
+          xcrun simctl install "$device" target/ios-derived/Build/Products/Debug-iphonesimulator/dither.app
+          mkdir -p target/ios-shots
+          for route in albums settings; do
+            xcrun simctl terminate "$device" cc.blit.dither 2>/dev/null || true
+            SIMCTL_CHILD_DITHER_APP_DEMO=1 SIMCTL_CHILD_DITHER_APP_ROUTE="$route" \
+              xcrun simctl launch "$device" cc.blit.dither
+            sleep 12
+            xcrun simctl io "$device" screenshot "target/ios-shots/$route.png"
+          done
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: dither-ios-shots
+          path: app/target/ios-shots
+          if-no-files-found: ignore
+
+  # The iOS app signed and sent to TestFlight, on main and on the app's own
+  # pull request while it is open, once the simulator build has passed.
+  # Signing is cloud-managed with the App Store Connect key; the Apple
+  # Development certificate is imported so a run does not mint a new one.
+  app-testflight:
+    name: App (TestFlight)
+    runs-on: macos-26
+    needs: [changes, app-ios]
+    if: >-
+      needs.app-ios.result == 'success' &&
+      (github.ref == 'refs/heads/main' || github.head_ref == 'claude/beautiful-sagan-31cmdz')
+    timeout-minutes: 60
+    concurrency:
+      group: app-testflight
+      cancel-in-progress: false
+    steps:
+      - name: 1Password
+        id: op
+        env:
+          OP_SERVICE_ACCOUNT_TOKEN: ${{ secrets.OP_SERVICE_ACCOUNT_TOKEN }}
+        run: |
+          if [ -n "$OP_SERVICE_ACCOUNT_TOKEN" ]; then
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+            echo "build=$(date -u +%s)" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::No OP_SERVICE_ACCOUNT_TOKEN; skipping TestFlight."
+          fi
+      - if: steps.op.outputs.ready == 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - if: steps.op.outputs.ready == 'true'
+        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # stable
+        with:
+          toolchain: stable
+          targets: aarch64-apple-ios
+      - if: steps.op.outputs.ready == 'true'
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: app -> target/ios
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+          shared-key: app-ios-device
+          cache-on-failure: true
+      - if: steps.op.outputs.ready == 'true'
+        uses: 1password/install-cli-action@1a3160d5e9de1ae0803eaa08a88746f5ae3daa50 # v4.1.0
+      - if: steps.op.outputs.ready == 'true'
+        uses: 1password/load-secrets-action@55bb48c218ea7595f76ba4566718d9d09d9ab9c8 # v5.0.2
+        with:
+          export-env: true
+        env:
+          OP_SERVICE_ACCOUNT_TOKEN: ${{ secrets.OP_SERVICE_ACCOUNT_TOKEN }}
+          APPLE_TEAM_ID: op://Claude/Apple signing and notarisation/Team ID
+          APPLE_API_KEY_ID: op://Claude/Apple signing and notarisation/API key ID CI
+          APPLE_API_ISSUER_ID: op://Claude/Apple signing and notarisation/issuer ID
+          # "Apple Development certificate for CI (password)", by id: a
+          # reference cannot name an item with brackets in its title.
+          CERTIFICATE_PASSWORD: op://Claude/x3l4qpfdpq5gk6l6at3opt5liq/password
+      - name: Stage the key and certificate
+        if: steps.op.outputs.ready == 'true'
+        env:
+          OP_SERVICE_ACCOUNT_TOKEN: ${{ secrets.OP_SERVICE_ACCOUNT_TOKEN }}
+        run: |
+          key="$RUNNER_TEMP/AuthKey.p8"
+          op document get "App Store Connect API key 4KMAJ3VAL9 (.p8)" --vault Claude \
+            --out-file "$key" --force >/dev/null
+          echo "APPLE_API_KEY_PATH=$key" >> "$GITHUB_ENV"
+          keychain="$RUNNER_TEMP/signing.keychain-db"
+          password=$(openssl rand -hex 24)
+          security create-keychain -p "$password" "$keychain"
+          security set-keychain-settings -lut 21600 "$keychain"
+          security unlock-keychain -p "$password" "$keychain"
+          op document get "Apple Development certificate for CI (.p12)" --vault Claude \
+            --out-file "$RUNNER_TEMP/certificate.p12" --force >/dev/null
+          security import "$RUNNER_TEMP/certificate.p12" -k "$keychain" \
+            -P "$CERTIFICATE_PASSWORD" -T /usr/bin/codesign
+          rm "$RUNNER_TEMP/certificate.p12"
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$password" "$keychain" >/dev/null
+          # shellcheck disable=SC2046
+          security list-keychains -d user -s "$keychain" $(security list-keychains -d user | tr -d '"')
+          security find-identity -v -p codesigning "$keychain" | grep -q "Apple Development" \
+            || { echo "::error::no Apple Development identity in the certificate"; exit 1; }
+      - name: Metal toolchain
+        if: steps.op.outputs.ready == 'true'
+        run: xcrun metal --version >/dev/null 2>&1 || xcodebuild -downloadComponent MetalToolchain
+      - if: steps.op.outputs.ready == 'true'
+        run: brew install xcodegen
+      - if: steps.op.outputs.ready == 'true'
+        run: mise-tasks/app/testflight "${{ steps.op.outputs.build }}"
+      - if: always()
+        run: rm -f "$RUNNER_TEMP/AuthKey.p8"
+
   # The one status a ruleset should require. Skipped jobs are domains the
   # change does not touch and pass; anything failed or cancelled fails it.
   checks:
     name: Checks
     runs-on: ubuntu-latest
     timeout-minutes: 5
-    needs: [changes, actionlint, make-room, test, lint, format, audit, chart, changelog, css, js, version, linux-build, container, app, app-macos]
+    needs: [changes, actionlint, make-room, test, lint, format, audit, chart, changelog, css, js, version, linux-build, container, app, app-macos, app-ios]
     if: always()
     steps:
       - env:

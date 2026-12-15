@@ -405,10 +405,22 @@ headers). On a Mac, `mise run app:bundle` makes `app/target/bundle/dither.app`
 and `dither.dmg` (it needs Xcode's Metal toolchain; `cargo run -p dither-gui
 --features runtime-shaders` needs only the Command Line Tools). CI builds the
 DMG on every change to the app, as the run's `dither-macos` artifact: signed
-with the Developer ID once `MACOS_CERTIFICATE_P12` and
-`MACOS_CERTIFICATE_PASSWORD` are secrets, and on main notarised once
-`APPLE_API_KEY_P8`, `APPLE_API_KEY_ID` and `APPLE_API_ISSUER_ID` are; ad hoc
-until then. The app finds Homebrew's ffmpeg when opened from Finder.
+with the Developer ID, and on main notarised, once the repository has the
+`OP_SERVICE_ACCOUNT_TOKEN` secret; ad hoc until then. The app finds Homebrew's
+ffmpeg when opened from Finder.
+
+The same app runs on iOS 26 and iPadOS 26 (`app/ios`): a Swift `main` that
+hands over to the Rust library, linked as a static library. On a Mac with
+Xcode and XcodeGen, `mise run app:ios-lib iphonesimulator`, then
+`mise run app:ios-project`, makes `app/ios/Dither.xcodeproj` to build and run;
+`mise run app:testflight <build>` archives and uploads with an App Store
+Connect key. CI builds it for the simulator on every change to the app and
+keeps screenshots of the demo albums (`dither-ios-shots`); on main, and on the
+app's pull request while it is open, it sends a build to TestFlight once
+`OP_SERVICE_ACCOUNT_TOKEN` is set. Every Apple key and certificate comes from
+1Password through that one secret. On a phone the app cannot run ffmpeg or
+convert HEIC, so videos go as they are for the server to convert, and its
+file picker is the Files app's.
 
 ## The web UI
 
