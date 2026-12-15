@@ -102,13 +102,13 @@ impl Viewer {
 
 /// The ways the viewer offers to share an image, each as text to copy. The
 /// app's JSON (`api::library`) offers the same.
-#[derive(serde::Serialize)]
-pub(in crate::web) struct Links {
-    pub(in crate::web) page: String,
-    pub(in crate::web) file: String,
-    pub(in crate::web) markdown: String,
-    pub(in crate::web) bbcode: String,
-    pub(in crate::web) html: String,
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
+pub(crate) struct Links {
+    pub(crate) page: String,
+    pub(crate) file: String,
+    pub(crate) markdown: String,
+    pub(crate) bbcode: String,
+    pub(crate) html: String,
 }
 
 /// An image's share links, on the public address `public`.

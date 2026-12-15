@@ -1,0 +1,1 @@
+- **The app and the server agree on every answer.** A sample of each API answer is checked against the server's types and read by the app's, so a field renamed on either side fails a test instead of reading as empty.

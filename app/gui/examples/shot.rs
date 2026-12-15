@@ -1,7 +1,8 @@
 //! Draws the window offscreen, dark and light side by side, into a PNG:
 //! `cargo run -p dither-gui --example shot -- out.png`. It runs on the
 //! made-up albums (`DITHER_APP_DEMO`) unless `DITHER_APP_SHOT_LIVE` is set;
-//! `DITHER_APP_ROUTE` picks the page.
+//! `DITHER_APP_ROUTE` picks the page and `DITHER_APP_SHOT_SIZE` (`390x844`)
+//! the window.
 
 use std::error::Error;
 use std::time::Duration;
@@ -11,8 +12,9 @@ use koan_kit::app::AppContext;
 use koan_kit::raw::{HeadlessAppContext, px, size};
 use koan_kit::theme;
 
-const WIDTH: f32 = 1100.0;
-const HEIGHT: f32 = 760.0;
+/// The window's size in points, unless `DITHER_APP_SHOT_SIZE` (`390x844`,
+/// a phone's) says otherwise.
+const SIZE: (f32, f32) = (1100.0, 760.0);
 
 fn main() -> Result<(), Box<dyn Error>> {
     if std::env::var_os("DITHER_APP_SHOT_LIVE").is_none() {
@@ -22,6 +24,14 @@ fn main() -> Result<(), Box<dyn Error>> {
     let out = std::env::args()
         .nth(1)
         .unwrap_or_else(|| "target/dither.png".into());
+    let (width, height) = match std::env::var("DITHER_APP_SHOT_SIZE") {
+        Err(_) => SIZE,
+        Ok(given) => given
+            .split_once('x')
+            .and_then(|(w, h)| Some((w.parse::<f32>().ok()?, h.parse::<f32>().ok()?)))
+            .filter(|&(w, h)| w >= 1.0 && h >= 1.0)
+            .ok_or_else(|| format!("DITHER_APP_SHOT_SIZE {given:?} is not a size like 390x844"))?,
+    };
     let route = std::env::var("DITHER_APP_ROUTE")
         .ok()
         .and_then(|r| Route::named(&r));
@@ -40,7 +50,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     let mut shots = Vec::new();
     for dark in [true, false] {
         let route = route.clone();
-        let window = cx.open_window(size(px(WIDTH), px(HEIGHT)), move |window, cx| {
+        let window = cx.open_window(size(px(width), px(height)), move |window, cx| {
             let shell = cx.new(|cx| Shell::new(window, cx));
             if let Some(route) = route {
                 shell.update(cx, |shell, cx| shell.show(route, cx));

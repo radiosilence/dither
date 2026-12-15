@@ -285,9 +285,9 @@ impl Render for ImagePage {
         let mut form = Form::new("image-form").section(head);
         if writes {
             form = form.section(
-                FormSection::titled("caption")
+                FormSection::new()
                     .row(
-                        FormRow::new("caption").control(
+                        FormRow::new("caption").stacked().control(
                             TextField::new(&caption)
                                 .label("caption")
                                 .width(FieldWidth::Fill),
