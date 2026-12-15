@@ -1,0 +1,1 @@
+- **The app says "albums" and "caption" once.** The albums grid is headed by its order, and an image's caption is one labelled row.

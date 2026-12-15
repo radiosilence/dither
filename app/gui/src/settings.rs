@@ -92,8 +92,9 @@ fn encoding_section(
         let _ = tools;
         return FormSection::titled("videos").row(as_recorded).footer(
             "photos hands over a heic photo as a jpeg and a video as h.264, which the server only checks. \
-             kept as recorded, the originals are sent and the server keeps a video so; a heic is made a \
-             jpeg here, since the server doesn't take them",
+             kept as recorded, the originals are sent and the server keeps a video as it is when it \
+             can, telling you when it had to convert one. a heic is made a jpeg here, since the server \
+             doesn't take them",
         );
     }
     let tools = match tools {
@@ -115,9 +116,10 @@ fn encoding_section(
         .row(as_recorded)
         .row(FormRow::new("ffmpeg").value(tools))
         .footer(
-            "a video is made here into what the server would make of it, so the server only checks it; \
-             one it can already play is sent as it is. otherwise videos are sent as they are and the server \
-             converts them. kept as recorded, it is sent untouched and the server keeps it so. heic and avif \
-             are always made jpegs here, since the server doesn't take them",
+            "converting here makes a video what the server would make of it, so the server only checks \
+             it; one it can already play is sent as it is. otherwise videos are sent as they are and the \
+             server converts them. kept as recorded, a video is sent untouched and the server keeps it \
+             so when it can, telling you when it had to convert it. heic and avif are always made jpegs \
+             here, since the server doesn't take them",
         )
 }

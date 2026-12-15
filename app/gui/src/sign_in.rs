@@ -2,6 +2,7 @@
 //! password is sent once for a session token and kept nowhere; the token is
 //! kept in `config.local.toml`, readable by this account alone.
 
+use koan_kit::app::input::TextContentType;
 use koan_kit::app::*;
 use koan_kit::components::{
     Button, ButtonKind, FieldState, FieldWidth, Form, FormRow, FormSection, InputEvent, Stack,
@@ -31,9 +32,15 @@ impl SignInPage {
         let username = cx.new(|cx| {
             FieldState::new(window, cx)
                 .placeholder("username")
+                // For iOS to offer the account's saved password with it.
+                .content(TextContentType::Username)
                 .default_value(kept.map(|a| a.username).unwrap_or_default())
         });
-        let password = cx.new(|cx| FieldState::new(window, cx).masked(true));
+        let password = cx.new(|cx| {
+            FieldState::new(window, cx)
+                .masked(true)
+                .content(TextContentType::CurrentPassword)
+        });
         let watch = vec![
             cx.subscribe(&server, submit),
             cx.subscribe(&username, submit),
