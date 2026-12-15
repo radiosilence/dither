@@ -7,6 +7,7 @@ use http_body_util::BodyExt;
 use serde_json::{Value, json};
 use tower::ServiceExt;
 
+use super::answers::{Albums, ApiError, Me, SignedIn};
 use crate::web::fixture::*;
 
 /// A request as the app sends one: its token, the marker header every write
@@ -39,7 +40,7 @@ async fn signed_in(app: &App, username: &str) -> String {
         ))
         .await;
     assert_eq!(reply.status, StatusCode::OK, "{}", reply.text());
-    reply.json()["token"].as_str().unwrap().to_string()
+    reply.answer::<SignedIn>().token
 }
 
 #[tokio::test]
@@ -54,19 +55,19 @@ async fn an_app_signs_in_with_a_password_and_out_with_its_token() {
         ))
         .await;
     assert_eq!(wrong.status, StatusCode::UNAUTHORIZED);
-    assert!(wrong.json()["error"].is_string());
+    assert!(!wrong.answer::<ApiError>().error.is_empty());
 
     let token = signed_in(&app, "ann").await;
     let me = app
         .send(request("GET", "/api/me", Some(&token), None))
         .await;
     assert_eq!(me.status, StatusCode::OK, "{}", me.text());
-    let me = me.json();
-    assert_eq!(me["account"]["username"], "ann");
-    assert_eq!(me["account"]["role"], "user");
-    assert_eq!(me["limits"]["chunk"], crate::upload::CHUNK);
-    assert_eq!(me["public_url"], "http://app.test");
-    assert_eq!(me["links"]["changes"], "/api/changes");
+    let me: Me = me.answer();
+    assert_eq!(me.account.username, "ann");
+    assert_eq!(me.account.role, "user");
+    assert_eq!(me.limits.chunk, crate::upload::CHUNK);
+    assert_eq!(me.public_url, "http://app.test");
+    assert_eq!(me.links.changes, "/api/changes");
 
     let out = app
         .send(request("DELETE", "/api/session", Some(&token), None))
@@ -101,17 +102,20 @@ async fn an_app_reads_its_albums_and_their_images() {
         .send(request("GET", "/api/albums", Some(&token), None))
         .await;
     assert_eq!(albums.status, StatusCode::OK, "{}", albums.text());
-    let albums = albums.json();
-    let listed = &albums["albums"][0];
-    assert_eq!(listed["id"], album.as_str());
-    assert_eq!(listed["title"], "trip");
-    assert_eq!(listed["count"], 2);
-    assert_eq!(listed["thumb"], format!("/t/{}.webp", ids[0]));
-    assert_eq!(listed["href"], format!("/api/albums/{album}"));
-    assert_eq!(listed["uploads"], format!("/api/albums/{album}/uploads"));
-    assert_eq!(listed["reorder"], format!("/api/albums/{album}/order"));
-    assert_eq!(listed["share"], format!("http://app.test/a/{album}"));
-    assert_eq!(albums["usage"]["images"], 2);
+    let albums: Albums = albums.answer();
+    let listed = &albums.albums[0];
+    assert_eq!(listed.id, album);
+    assert_eq!(listed.title, "trip");
+    assert_eq!(listed.count, 2);
+    assert_eq!(
+        listed.thumb.as_deref(),
+        Some(format!("/t/{}.webp", ids[0]).as_str())
+    );
+    assert_eq!(listed.href, format!("/api/albums/{album}"));
+    assert_eq!(listed.uploads, format!("/api/albums/{album}/uploads"));
+    assert_eq!(listed.reorder, format!("/api/albums/{album}/order"));
+    assert_eq!(listed.share, format!("http://app.test/a/{album}"));
+    assert_eq!(albums.usage.images, 2);
 
     let one = app
         .send(request(
