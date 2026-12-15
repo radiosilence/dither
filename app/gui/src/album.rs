@@ -220,18 +220,17 @@ impl AlbumPage {
                     cx.notify();
                 })),
         );
-        let (id, name, description, has_cover) = (
+        let (id, name, description) = (
             self.id.clone(),
             album.title.clone(),
             album.description.clone(),
-            album.cover.is_some(),
         );
         header.trailing(
             div()
                 .id("album-more")
                 .koan_menu_on_press("album-more-menu", window, cx, move |menu, _, _| {
-                    let (rename, describe, clear, cover, delete) =
-                        (id.clone(), id.clone(), id.clone(), id.clone(), id.clone());
+                    let (rename, describe, clear, delete) =
+                        (id.clone(), id.clone(), id.clone(), id.clone());
                     let (name, described) = (name.clone(), description.clone());
                     let mut menu = menu
                         .item(MenuEntry::new("rename…").on_click(move |_, window, cx| {
@@ -279,13 +278,6 @@ impl AlbumPage {
                                     ..Default::default()
                                 };
                                 library(cx).update(cx, |lib, cx| lib.edit_album(&clear, edit, cx));
-                            },
-                        ));
-                    }
-                    if has_cover {
-                        menu = menu.item(MenuEntry::new("first picture as cover").on_click(
-                            move |_, _, cx| {
-                                library(cx).update(cx, |lib, cx| lib.set_cover(&cover, None, cx));
                             },
                         ));
                     }
@@ -467,7 +459,7 @@ impl AlbumPage {
                     menu = menu
                         .item(MenuEntry::new("set as cover").on_click(move |_, _, cx| {
                             let id = cover.clone();
-                            library(cx).update(cx, |lib, cx| lib.set_cover(&a1, Some(id), cx));
+                            library(cx).update(cx, |lib, cx| lib.set_cover(&a1, id, cx));
                         }))
                         .item(
                             MenuEntry::new("move to the start").on_click(move |_, _, cx| {

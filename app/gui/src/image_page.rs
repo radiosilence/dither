@@ -304,9 +304,8 @@ impl Render for ImagePage {
                                     .label("set as cover")
                                     .on_click(move |_, _, cx| {
                                         let (album, id) = (album.clone(), cover.clone());
-                                        library(cx).update(cx, |lib, cx| {
-                                            lib.set_cover(&album, Some(id), cx)
-                                        });
+                                        library(cx)
+                                            .update(cx, |lib, cx| lib.set_cover(&album, id, cx));
                                     }),
                             )
                             .child(

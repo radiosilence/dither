@@ -351,7 +351,7 @@ GET    /api/albums/{id}                                     → {album, images: 
 PATCH  /api/albums/{id}            {title?, description?, private?}
 DELETE /api/albums/{id}
 PUT    /api/albums/{id}/order      {ids}
-PUT    /api/albums/{id}/cover      {image?}
+PUT    /api/albums/{id}/cover      {image}
 GET    /api/images/{id}                                     → {image, views}
 PATCH  /api/images/{id}            {caption}
 POST   /api/images/move            {ids, to?, title?}        → {moved, album, href}

@@ -318,10 +318,10 @@ pub async fn order(
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Cover {
-    image: Option<String>,
+    image: String,
 }
 
-/// `image` as the album's cover, or its first image again with `null`.
+/// `image`, one of the album's ready images, as its cover.
 pub async fn cover(
     State(state): State<AppState>,
     Extension(session): Extension<Session>,
@@ -330,7 +330,7 @@ pub async fn cover(
 ) -> AppResult<StatusCode> {
     if state
         .db
-        .set_cover(&session.username, &id, cover.image.as_deref())
+        .set_cover(&session.username, &id, &cover.image)
         .await?
     {
         Ok(StatusCode::NO_CONTENT)

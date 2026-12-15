@@ -588,8 +588,8 @@ impl Client {
         )
     }
 
-    /// `image` as the album's cover, or its first image again with `None`.
-    pub fn set_cover(&self, album: &Album, image: Option<&str>) -> Result<()> {
+    /// `image`, one of the album's ready images, as its cover.
+    pub fn set_cover(&self, album: &Album, image: &str) -> Result<()> {
         self.act(
             reqwest::Method::PUT,
             &album.set_cover,

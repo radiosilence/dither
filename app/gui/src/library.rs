@@ -510,17 +510,13 @@ impl Library {
         );
     }
 
-    pub fn set_cover(&mut self, album: &str, image: Option<String>, cx: &mut Context<Self>) {
+    pub fn set_cover(&mut self, album: &str, image: String, cx: &mut Context<Self>) {
         let Some(album) = self.album(album).cloned() else {
             return;
         };
         self.call(
             cx,
-            move |s| {
-                s.client
-                    .set_cover(&album, image.as_deref())
-                    .map(|()| album.href)
-            },
+            move |s| s.client.set_cover(&album, &image).map(|()| album.href),
             |lib, href, cx| {
                 lib.read_album(&href, cx);
                 lib.read_albums(cx);
