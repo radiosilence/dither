@@ -1,0 +1,62 @@
+#!/usr/bin/env bash
+#MISE description="Package the app for macOS: a signed dither.app in a DMG"
+#
+# Builds the release binary and packages it as app/target/bundle/dither.app
+# and dither.dmg. Signed with DITHER_SIGN_IDENTITY when it names a Developer
+# ID (with the hardened runtime and a timestamp, as notarising needs), and
+# ad hoc otherwise, which runs on the machine that built it and, once
+# Gatekeeper is told, on others. Notarising is `mise run app:notarise`.
+#
+# GPUI compiles its Metal shaders at build time, which needs Xcode's Metal
+# toolchain; `--features runtime-shaders` builds without it.
+set -euo pipefail
+# Run from anywhere: by mise, or by CI without it.
+cd "$(dirname "$0")/../../app"
+[ "$(uname -s)" = Darwin ] || { echo "app:bundle: macOS only" >&2; exit 1; }
+export MACOSX_DEPLOYMENT_TARGET=26.0
+version=$(grep '^version' Cargo.toml | head -1 | cut -d'"' -f2)
+cargo build --release --locked -p dither-gui
+out=target/bundle
+app="$out/dither.app"
+rm -rf "$app" "$out/dither.dmg"
+mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
+cp target/release/dither "$app/Contents/MacOS/dither"
+cp gui/packaging/AppIcon.icns "$app/Contents/Resources/"
+cat > "$app/Contents/Info.plist" <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleExecutable</key><string>dither</string>
+    <key>CFBundleIdentifier</key><string>win.dither.app</string>
+    <key>CFBundleName</key><string>dither</string>
+    <key>CFBundleDisplayName</key><string>dither</string>
+    <key>CFBundlePackageType</key><string>APPL</string>
+    <key>CFBundleShortVersionString</key><string>${version}</string>
+    <key>CFBundleVersion</key><string>${version}</string>
+    <key>CFBundleIconFile</key><string>AppIcon</string>
+    <key>LSApplicationCategoryType</key><string>public.app-category.photography</string>
+    <key>LSMinimumSystemVersion</key><string>${MACOSX_DEPLOYMENT_TARGET}</string>
+    <key>NSHighResolutionCapable</key><true/>
+    <key>NSSupportsAutomaticGraphicsSwitching</key><true/>
+</dict>
+</plist>
+PLIST
+id="${DITHER_SIGN_IDENTITY:--}"
+case "$id" in
+    "Developer ID Application"*)
+        codesign --force --options runtime --timestamp --sign "$id" "$app" ;;
+    *)
+        codesign --force --sign "$id" "$app" ;;
+esac
+codesign --verify --strict --verbose=2 "$app"
+# The DMG holds the app and a link to /Applications to drag it to.
+stage=$(mktemp -d)
+trap 'rm -rf "$stage"' EXIT
+cp -R "$app" "$stage/"
+ln -s /Applications "$stage/Applications"
+hdiutil create -quiet -volname dither -srcfolder "$stage" -fs HFS+ -format UDZO "$out/dither.dmg"
+case "$id" in
+    "Developer ID Application"*) codesign --force --timestamp --sign "$id" "$out/dither.dmg" ;;
+esac
+echo "built $app and $out/dither.dmg (dither $version)"

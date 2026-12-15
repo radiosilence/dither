@@ -401,7 +401,14 @@ DITHER_PASSWORD=… cargo run -p dither-client --example send -- <server> <user>
 
 On Linux it needs the display servers' and font libraries to build
 (`libxkbcommon-dev`, `libwayland-dev`, `libfontconfig-dev` and the XCB
-headers). It has been built and drawn on Linux; macOS is untested.
+headers). On a Mac, `mise run app:bundle` makes `app/target/bundle/dither.app`
+and `dither.dmg` (it needs Xcode's Metal toolchain; `cargo run -p dither-gui
+--features runtime-shaders` needs only the Command Line Tools). CI builds the
+DMG on every change to the app, as the run's `dither-macos` artifact: signed
+with the Developer ID once `MACOS_CERTIFICATE_P12` and
+`MACOS_CERTIFICATE_PASSWORD` are secrets, and on main notarised once
+`APPLE_API_KEY_P8`, `APPLE_API_KEY_ID` and `APPLE_API_ISSUER_ID` are; ad hoc
+until then. The app finds Homebrew's ffmpeg when opened from Finder.
 
 ## The web UI
 
