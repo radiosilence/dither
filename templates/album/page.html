@@ -24,7 +24,8 @@
     an address the script writes from them as the sheet opens, and the script writes their count into the delete's
     question, shows the cover for one image only, and keeps Enter in a box from submitting the form through the
     cover, its first submit. #}
-{% filter kit::wrap(kit::Selection::new("chosen", "ids")) %}
+{#- Off, so a reload restores no ticks the script does not know of; the kit does this itself from 0.14. #}
+{% filter kit::wrap(kit::Selection::new("chosen", "ids").attr("autocomplete", "off")) %}
 <div data-order="{{ self.order_url() }}">{{ grid }}</div>
 {% filter kit::wrap(kit::SelectionBar::new(kit::SelectionCount::new(__n("%{n} selected", "%{n} selected", 1).with("n", "{}"), __n("%{n} selected", "%{n} selected", 2).with("n", "{}"))).class("compact")) %}
   <span class="flex-1"></span>

@@ -684,17 +684,14 @@ impl Db {
         .await
     }
 
-    /// `image` as the album's cover, or the first image again with `None`.
-    pub async fn set_cover(&self, owner: &str, album: &str, image: Option<&str>) -> Result<bool> {
-        let (o, album, image) = (
-            owner.to_string(),
-            album.to_string(),
-            image.map(str::to_string),
-        );
+    /// `image` as the album's cover, when it is one of the album's made
+    /// images.
+    pub async fn set_cover(&self, owner: &str, album: &str, image: &str) -> Result<bool> {
+        let (o, album, image) = (owner.to_string(), album.to_string(), image.to_string());
         self.run_as(owner, move |c| {
             c.execute(
                 "UPDATE albums SET cover = ?1, updated_at = ?2 WHERE id = ?3 AND owner = ?4 \
-                 AND (?1 IS NULL OR EXISTS (SELECT 1 FROM images WHERE id = ?1 AND album = ?3 AND state = 'ready'))",
+                 AND EXISTS (SELECT 1 FROM images WHERE id = ?1 AND album = ?3 AND state = 'ready')",
                 params![image, now(), album, o],
             )
             .map(|n| n == 1)
@@ -1766,7 +1763,7 @@ pub mod tests {
         assert!(!db.edit_album("bob", &album.id, edit).await.unwrap());
         assert!(!db.set_caption("bob", &ids[0], "hi").await.unwrap());
         assert!(!db.reorder("bob", &album.id, ids.clone()).await.unwrap());
-        assert!(!db.set_cover("bob", &album.id, Some(&ids[1])).await.unwrap());
+        assert!(!db.set_cover("bob", &album.id, &ids[1]).await.unwrap());
         assert_eq!(
             db.move_images("bob", ids.clone(), &theirs.id)
                 .await
@@ -1829,7 +1826,7 @@ pub mod tests {
         let db = Db::temp().await;
         let (from, ids) = album_with(&db, "ann", 3).await;
         let (to, theirs) = album_with(&db, "ann", 1).await;
-        assert!(db.set_cover("ann", &from.id, Some(&ids[1])).await.unwrap());
+        assert!(db.set_cover("ann", &from.id, &ids[1]).await.unwrap());
         assert_eq!(
             db.move_images("ann", vec![ids[1].clone(), ids[0].clone()], &to.id)
                 .await
@@ -1928,7 +1925,7 @@ pub mod tests {
         let card = cards.iter().find(|c| c.album.id == album.id).unwrap();
         assert_eq!((card.count, card.bytes), (3, 3 * 1234));
         assert_eq!(card.cover.as_ref().unwrap().id, ids[0]);
-        db.set_cover("ann", &album.id, Some(&ids[2])).await.unwrap();
+        db.set_cover("ann", &album.id, &ids[2]).await.unwrap();
         let cards = db.cards("ann").await.unwrap();
         let card = cards.iter().find(|c| c.album.id == album.id).unwrap();
         assert_eq!(card.cover.as_ref().unwrap().id, ids[2]);

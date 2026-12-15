@@ -390,11 +390,7 @@ pub(in crate::web) async fn cover(
             return Err(AppError::BadRequest("one image is the cover".into()));
         }
     };
-    if !state
-        .db
-        .set_cover(&session.username, &id, Some(&image))
-        .await?
-    {
+    if !state.db.set_cover(&session.username, &id, &image).await? {
         return Err(AppError::NotFound);
     }
     Ok(if chosen {

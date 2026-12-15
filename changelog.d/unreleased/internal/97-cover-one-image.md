@@ -1,0 +1,1 @@
+- **Setting a cover names one image.** The cover route refuses a request naming none, which reset the cover to the first image although no page asked for that.

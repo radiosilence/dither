@@ -1624,6 +1624,11 @@ async fn the_selection_sends_the_images_ticked() {
     let app = app().await;
     let (album, done) = app.upload(&[&jpeg(40, 30), &jpeg(30, 40)]).await;
     let (a, b) = (image_id(&done[0]), image_id(&done[1]));
+    // A reload restores no ticks behind the script's back.
+    let page = app.get(&paths::album(&album)).await.text();
+    let form = &page[page.find("<form data-kit-selection").unwrap()..];
+    let form = &form[..form.find('>').unwrap()];
+    assert!(form.contains("autocomplete=\"off\""), "{form}");
     let cover = paths::album_cover(&album);
     let two = app
         .submit(&cover, &[("ids", a.as_str()), ("ids", b.as_str())], None)
