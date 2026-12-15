@@ -6,14 +6,13 @@
 //! here asks on a timer.
 
 use std::collections::{HashMap, HashSet};
-use std::path::PathBuf;
 use std::sync::Arc;
 
 use dither_client::api::{Album, AlbumDetail, AlbumEdit, Albums, ImageDetail, Me, Status};
 use dither_client::changes::{self, Change};
 use dither_client::config::{self, Account, Config, Encoding};
 use dither_client::encode::Tools;
-use dither_client::upload::{Item, Uploads};
+use dither_client::upload::{Files, Item, Uploads};
 use dither_client::{Client, Error, Stop};
 use futures::StreamExt as _;
 use futures::channel::mpsc;
@@ -46,6 +45,9 @@ pub struct Library {
     uploads: Option<Arc<Uploads>>,
     /// The uploads as last told: what the pages draw.
     pub sending: Vec<Item>,
+    /// How many things chosen from Photos it is still handing over, which
+    /// it may be converting first (`photos`).
+    pub fetching: usize,
     /// ffmpeg, as last looked for: what Settings says of encoding here.
     pub tools: Option<Result<Tools, String>>,
     feed: Option<Stop>,
@@ -84,6 +86,7 @@ impl Library {
             uploads: None,
             sending: Vec::new(),
             tools: None,
+            fetching: 0,
             feed: None,
             demo,
         };
@@ -423,15 +426,16 @@ impl Library {
     pub fn create_album(
         &mut self,
         title: String,
-        files: Vec<PathBuf>,
+        files: impl Into<Files>,
         cx: &mut Context<Self>,
         opened: impl FnOnce(String, &mut App) + 'static,
     ) {
+        let files = files.into();
         self.call(
             cx,
             move |s| s.client.create_album(&s.me, &title),
             move |lib, made, cx| {
-                if let (Some(uploads), false) = (&lib.uploads, files.is_empty()) {
+                if let (Some(uploads), false) = (&lib.uploads, files.paths.is_empty()) {
                     let album = Album {
                         id: made.id.clone(),
                         uploads: made.uploads.clone(),
@@ -568,12 +572,12 @@ impl Library {
         );
     }
 
-    /// Sends `paths` to album `album`, in this order.
-    pub fn upload(&mut self, album: &str, paths: Vec<PathBuf>, cx: &mut Context<Self>) {
+    /// Sends `files` to album `album`, in this order.
+    pub fn upload(&mut self, album: &str, files: impl Into<Files>, cx: &mut Context<Self>) {
         let (Some(uploads), Some(album)) = (&self.uploads, self.album(album)) else {
             return;
         };
-        uploads.add(album, paths);
+        uploads.add(album, files);
         cx.notify();
     }
 

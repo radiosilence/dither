@@ -20,3 +20,8 @@ url = "2.5"
 [dev-dependencies]
 figment = { version = "0.10", features = ["test"] }
 tempfile = "3"
+
+# iOS runs no other programs, so HEIC is converted with ImageIO there.
+[target.'cfg(target_os = "ios")'.dependencies]
+objc2-core-foundation = { version = "0.3", default-features = false, features = ["std", "CFURL", "CFString", "CFDictionary", "CFNumber"] }
+objc2-image-io = { version = "0.3", default-features = false, features = ["std", "CGImageSource", "CGImageDestination", "CGImageProperties", "objc2-core-graphics"] }

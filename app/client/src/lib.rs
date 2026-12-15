@@ -17,6 +17,8 @@ pub mod api;
 pub mod changes;
 pub mod config;
 pub mod encode;
+#[cfg(target_os = "ios")]
+mod imageio;
 pub mod upload;
 
 pub use api::{Client, Error};
