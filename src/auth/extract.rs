@@ -13,8 +13,7 @@ use axum::http::{HeaderMap, Method, StatusCode, header};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Redirect, Response};
 
-use crate::auth::cookie::session_id;
-use crate::auth::session::Session;
+use crate::auth::session::{Session, secret};
 use crate::web::AppState;
 
 /// Whether an unauthenticated request should be sent to sign in or refused.
@@ -22,10 +21,12 @@ use crate::web::AppState;
 /// A page load wants the sign-in page. Anything the page issues itself wants
 /// a status: Datastar follows redirects like any fetch, so a 302 on a fragment
 /// request would swap the sign-in page into the middle of the app, and an
-/// event stream cannot be redirected at all.
+/// event stream cannot be redirected at all. An app's requests, which carry
+/// a bearer token, are never page loads.
 pub fn is_page_load(headers: &HeaderMap) -> bool {
     !askama_datastar::is_datastar(headers)
         && !headers.contains_key("x-dither")
+        && crate::auth::session::bearer(headers).is_none()
         && headers
             .get(header::ACCEPT)
             .and_then(|v| v.to_str().ok())
@@ -35,7 +36,7 @@ pub fn is_page_load(headers: &HeaderMap) -> bool {
 /// Who is asking, if anyone. `None` too when the database cannot be asked: a
 /// sign-in page is the safe answer to not knowing.
 pub async fn current(state: &AppState, headers: &HeaderMap) -> Option<Session> {
-    let secret = session_id(headers)?;
+    let secret = secret(headers)?;
     let mark = koan_auth::changes::account_mark();
     state
         .db
@@ -105,5 +106,6 @@ mod tests {
         assert!(!is_page_load(&headers(&[("x-dither", "1")])));
         assert!(!is_page_load(&headers(&[("accept", "text/event-stream")])));
         assert!(!is_page_load(&headers(&[("accept", "application/json")])));
+        assert!(!is_page_load(&headers(&[("authorization", "Bearer x")])));
     }
 }

@@ -196,6 +196,38 @@ pub fn api_finish(id: &str) -> String {
     format!("/api/uploads/{id}/finish")
 }
 
+// The app's JSON (`api::session`, `api::library`, `api::changes`).
+
+pub const API_SESSION: &str = "/api/session";
+pub const API_ME: &str = "/api/me";
+pub const API_ALBUM: &str = "/api/albums/{id}";
+pub const API_ALBUM_ORDER: &str = "/api/albums/{id}/order";
+pub const API_ALBUM_COVER: &str = "/api/albums/{id}/cover";
+pub const API_IMAGE: &str = "/api/images/{id}";
+pub const API_IMAGES_MOVE: &str = "/api/images/move";
+pub const API_IMAGES_DELETE: &str = "/api/images/delete";
+pub const API_CHANGES: &str = "/api/changes";
+
+/// An album as JSON: read, edited and deleted there.
+pub fn api_album(id: &str) -> String {
+    format!("/api/albums/{id}")
+}
+
+/// Where an album's images' order is put.
+pub fn api_album_order(id: &str) -> String {
+    format!("/api/albums/{id}/order")
+}
+
+/// Where an album's cover is put.
+pub fn api_album_cover(id: &str) -> String {
+    format!("/api/albums/{id}/cover")
+}
+
+/// An image as JSON: read, and its caption edited, there.
+pub fn api_image(id: &str) -> String {
+    format!("/api/images/{id}")
+}
+
 // The accounts page's actions.
 
 pub const ACCOUNT_PASSWORD: &str = "/account/password";
@@ -269,6 +301,10 @@ mod tests {
         assert_eq!(api_uploads("x"), filled(API_UPLOADS, "x"));
         assert_eq!(api_upload("x"), filled(API_UPLOAD, "x"));
         assert_eq!(api_finish("x"), filled(API_FINISH, "x"));
+        assert_eq!(api_album("x"), filled(API_ALBUM, "x"));
+        assert_eq!(api_image("x"), filled(API_IMAGE, "x"));
+        assert_eq!(api_album_order("x"), filled(API_ALBUM_ORDER, "x"));
+        assert_eq!(api_album_cover("x"), filled(API_ALBUM_COVER, "x"));
         assert_eq!(
             account_action(7, AccountAction::Reset),
             ACCOUNT_ACTION

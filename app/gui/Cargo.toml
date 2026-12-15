@@ -1,0 +1,12 @@
+[package]
+name = "dither-gui"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+koan-kit = { git = "https://github.com/radiosilence/koan", rev = "fee759bc4f4d2feb0b543f2aa9accb3fa4b67c63" }
+gpui = { package = "gpui-koan", git = "https://github.com/radiosilence/zed", rev = "3740917b7f12c0a0023a79c78bbe4047802b3c63" }
+gpui_platform = { package = "gpui-koan-platform", git = "https://github.com/radiosilence/zed", rev = "3740917b7f12c0a0023a79c78bbe4047802b3c63", features = ["font-kit"] }
+image = { version = "0.25.1", default-features = false, features = ["png", "jpeg", "webp", "gif"] }

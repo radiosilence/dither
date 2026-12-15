@@ -1,0 +1,21 @@
+[package]
+name = "dither-client"
+description = "dither's app without its window: the server's JSON, uploads that resume, and the encoding done here rather than on the server"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+dirs = "6"
+figment = { version = "0.10", features = ["toml", "env"] }
+fastrand = "2"
+reqwest = { version = "0.13", default-features = false, features = ["blocking", "json", "rustls"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+toml_edit = "0.23"
+url = "2.5"
+
+[dev-dependencies]
+tempfile = "3"

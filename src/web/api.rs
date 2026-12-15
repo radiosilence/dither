@@ -1,5 +1,7 @@
-//! The JSON the uploader speaks. It is also what an app would: create an
-//! album, declare a batch of files, send each in chunks, finish each. Each
+//! The JSON the uploader speaks, and the app with it: create an album,
+//! declare a batch of files, send each in chunks, finish each. What else the
+//! app does is in [`session`] (signing in, with a bearer token), [`library`]
+//! (albums and images) and [`changes`] (what it waits on). Each
 //! answer names the addresses that follow from it (`uploads`, `url`,
 //! `finish`), so a client formats none of its own.
 //!
@@ -20,6 +22,12 @@
 //! ```text
 //! DELETE /api/uploads/{id}
 //! ```
+
+#[cfg(test)]
+mod app_tests;
+pub mod changes;
+pub mod library;
+pub mod session;
 
 use axum::body::Body;
 use axum::extract::{Path, State};

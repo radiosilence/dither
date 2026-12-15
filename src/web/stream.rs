@@ -154,11 +154,12 @@ pub(super) struct Changed {
     pub(super) progress: HashMap<String, u16>,
     /// How far the owner's changes have gone, as this redraw draws them:
     /// read once whatever came in is gathered, and before anything is drawn.
-    seen: String,
+    pub(super) seen: String,
 }
 
-/// What changes the page, gathered between redraws.
-struct Sources {
+/// What changes the page, gathered between redraws. The app's change feed
+/// (`api::changes`) waits on the same.
+pub(super) struct Sources {
     state: AppState,
     owner: Arc<str>,
     changes: broadcast::Receiver<Arc<str>>,
@@ -170,9 +171,43 @@ struct Sources {
 }
 
 impl Sources {
+    /// What changes `session`'s albums, and its videos' progress when
+    /// `progress`. The first change is at once, and is the owner's when
+    /// their changes have moved since `holds` (a `Db::seen`).
+    pub(super) fn open(
+        s: &AppState,
+        session: &Session,
+        progress: bool,
+        holds: Option<&str>,
+    ) -> Self {
+        let owner: Arc<str> = session.username.as_str().into();
+        let changes = s.db.changes();
+        let ticks = progress.then(|| s.uploads.jobs.ticks());
+        // Read after subscribing, so a change landing between is seen twice
+        // rather than missed.
+        let seen = s.db.seen(&owner);
+        let first = Changed {
+            mine: stale(holds, &seen),
+            progress: HashMap::new(),
+            seen,
+        };
+        Sources {
+            owner,
+            changes,
+            ticks,
+            stopping: s.stopping.clone(),
+            account: Box::pin(koan_auth::changes::account_changed_since(
+                session.user_id,
+                session.mark,
+            )),
+            first: Some(first),
+            state: s.clone(),
+        }
+    }
+
     /// The next change, gathering whatever else came in with it; `None` once
     /// the stream should end.
-    async fn next(&mut self) -> Option<Changed> {
+    pub(super) async fn next(&mut self) -> Option<Changed> {
         if let Some(first) = self.first.take() {
             return Some(first);
         }
@@ -233,30 +268,8 @@ pub(super) async fn serve<L: Live>(
     Extension(session): Extension<Session>,
     Signals(shown): Signals<Shown>,
 ) -> impl IntoResponse {
-    let owner: Arc<str> = session.username.as_str().into();
-    let changes = s.db.changes();
-    let ticks = L::PROGRESS.then(|| s.uploads.jobs.ticks());
-    // Read after subscribing, so a change landing between is seen twice
-    // rather than missed.
-    let seen = s.db.seen(&owner);
-    let first = Changed {
-        mine: stale(shown.seen.as_deref(), &seen),
-        progress: HashMap::new(),
-        seen,
-    };
+    let sources = Sources::open(&s, &session, L::PROGRESS, shown.seen.as_deref());
     let page = L::open(&s, &session, &shown).await;
-    let sources = Sources {
-        owner,
-        changes,
-        ticks,
-        stopping: s.stopping.clone(),
-        account: Box::pin(koan_auth::changes::account_changed_since(
-            session.user_id,
-            session.mark,
-        )),
-        first: Some(first),
-        state: s.clone(),
-    };
     let changes = futures_util::stream::unfold(sources, |mut sources| async move {
         let changed = sources.next().await?;
         Some((changed, sources))
