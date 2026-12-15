@@ -52,6 +52,12 @@ msgstr ""
 msgid "%{n} of %{total}"
 msgstr ""
 
+#: templates/album/page.html
+msgid "%{n} selected"
+msgid_plural "%{n} selected"
+msgstr[0] ""
+msgstr[1] ""
+
 #: templates/layout.html
 msgid "%{rate}/s · %{left} left"
 msgstr ""
@@ -674,10 +680,6 @@ msgstr ""
 
 #: templates/layout/header.html
 msgid "your account"
-msgstr ""
-
-#: templates/album/page.html
-msgid "{} selected"
 msgstr ""
 
 #: templates/album/viewer/body.html

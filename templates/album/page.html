@@ -22,10 +22,11 @@
 </div>
 {#- The images chosen are the boxes ticked in the grid, which the bar's actions send. Moving reads the sheet's body from
     an address the script writes from them as the sheet opens, and the script writes their count into the delete's
-    question and shows the cover for one image only. #}
+    question, shows the cover for one image only, and keeps Enter in a box from submitting the form through the
+    cover, its first submit. #}
 {% filter kit::wrap(kit::Selection::new("chosen", "ids")) %}
 <div data-order="{{ self.order_url() }}">{{ grid }}</div>
-{% filter kit::wrap(kit::SelectionBar::new(kit::SelectionCount::new(__("{} selected"), __("{} selected"))).class("compact")) %}
+{% filter kit::wrap(kit::SelectionBar::new(kit::SelectionCount::new(__n("%{n} selected", "%{n} selected", 1).with("n", "{}"), __n("%{n} selected", "%{n} selected", 2).with("n", "{}"))).class("compact")) %}
   <span class="flex-1"></span>
   {{ kit::Button::standard(__p("Button: move images to another album", "move")).icon(kit::icon::ALBUM).opens("mover").data("base", self.mover_url()).data("move", "") }}
   {{ kit::Button::standard(__p("Button: make the chosen image the album's cover", "cover")).post(self.cover_url()).sends("chosen").data("cover", "") }}

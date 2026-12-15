@@ -374,7 +374,8 @@ pub(in crate::web) struct Cover {
 /// From the viewer, which names its image in the address: answered with the
 /// viewer redrawn, since its button says whether the image is the cover. From
 /// the selection, which sends the one image ticked: answered with the choice
-/// ended. The stream redraws the grid's mark either way.
+/// ended. The stream redraws the grid's mark either way. Anything else, none
+/// ticked or several, is refused and leaves the cover as it was.
 pub(in crate::web) async fn cover(
     State(state): State<AppState>,
     Extension(session): Extension<Session>,
@@ -383,26 +384,25 @@ pub(in crate::web) async fn cover(
     Ticked(ticked): Ticked,
 ) -> AppResult<Response> {
     let (image, chosen) = match (cover.image, <[String; 1]>::try_from(ticked)) {
-        (Some(image), _) => (Some(image), false),
-        (None, Ok([image])) => (Some(image), true),
-        (None, Err(ticked)) if ticked.is_empty() => (None, false),
+        (Some(image), _) => (image, false),
+        (None, Ok([image])) => (image, true),
         (None, Err(_)) => {
             return Err(AppError::BadRequest("one image is the cover".into()));
         }
     };
     if !state
         .db
-        .set_cover(&session.username, &id, image.as_deref())
+        .set_cover(&session.username, &id, Some(&image))
         .await?
     {
         return Err(AppError::NotFound);
     }
-    Ok(match image {
-        Some(_) if chosen => askama_datastar::events([done().into()]).into_response(),
-        Some(image) => viewer::region(&state, &session, &image)
+    Ok(if chosen {
+        askama_datastar::events([done().into()]).into_response()
+    } else {
+        viewer::region(&state, &session, &image)
             .await?
-            .into_response(),
-        None => StatusCode::NO_CONTENT.into_response(),
+            .into_response()
     })
 }
 

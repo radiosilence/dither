@@ -179,8 +179,9 @@ Dialogs carry ids the buttons that open and close them name (`viewer`,
 script sets its `data-url` from that button's (the images chosen, or the
 viewer's one); the kit closes it with a flash if the read fails. Its handler
 answers `kit::Sheet::fill`; a move made
-answers `kit::Sheet::dismiss` and `dither-moved`, which the script hears to end
-the viewer and the choice, so a cancel or a failed read ends neither.
+answers `kit::Sheet::dismiss` and `dither-done` (`album::done`), which the
+script hears to end the viewer and the choice, so a cancel or a failed read
+ends neither. A cover set from the selection answers `dither-done` too.
 
 Two ids are the morph's identity rather than targets: a caption's
 `caption-<id>`, so text typed into one image's caption is not carried into

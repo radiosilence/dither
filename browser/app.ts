@@ -262,6 +262,8 @@ function noteBox(ev: Event) {
   if (!(box instanceof HTMLInputElement) || box.name !== "ids" || box.form?.id !== "chosen") return;
   if (box.checked) selected.add(box.value);
   else selected.delete(box.value);
+  // The last one unticked ends the choice, as the bar it took away would.
+  if (!selected.size && body.classList.contains("selecting")) return selecting(false);
   paintSelection();
 }
 document.addEventListener("click", noteBox, true);
@@ -279,15 +281,28 @@ document.addEventListener("kit-confirmed", (ev) => {
   if (ev.target instanceof Element && ev.target.closest("[data-delete]")) selecting(false);
 });
 
+// While choosing, the toolbar's "select" reads as pressed: it ends the choice
+// too, and with nothing ticked the kit's bar, and its done, is hidden.
 function selecting(on: boolean) {
   body.classList.toggle("selecting", on);
+  const mode = $("[data-select-mode]");
+  if (mode && mode.ariaPressed !== String(on)) mode.ariaPressed = String(on);
   if (!on) selected.clear();
   paintSelection();
 }
 
+// Enter in a tile's box would submit the selection through its first submit,
+// the cover.
+document.addEventListener("keydown", (ev) => {
+  const box = ev.target;
+  if (ev.key === "Enter" && box instanceof HTMLInputElement && box.name === "ids" && box.form?.id === "chosen")
+    ev.preventDefault();
+});
+
 function toggle(id: string) {
   if (selected.has(id)) selected.delete(id);
   else selected.add(id);
+  if (!selected.size && body.classList.contains("selecting")) return selecting(false);
   paintSelection();
 }
 
