@@ -23,14 +23,14 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Encoding {
-    /// Convert videos here, as the server would, rather than send them to be
-    /// converted there.
+    /// Convert videos on this computer, as the server would, before they
+    /// are sent; off, they are sent as they are and the server converts
+    /// them. HEIC and AVIF photos are made JPEGs here either way, since the
+    /// server refuses them.
     pub convert_videos: bool,
     /// Keep videos as they were recorded: neither side converts them, so an
     /// iPhone's HEVC and HDR are kept, for browsers that can play them.
     pub keep_as_recorded: bool,
-    /// Make HEIC and AVIF photos JPEGs, which dither takes; it refuses them.
-    pub convert_heif: bool,
     /// ffmpeg and ffprobe, when they are not where they are looked for.
     pub ffmpeg: Option<PathBuf>,
     pub ffprobe: Option<PathBuf>,
@@ -41,7 +41,6 @@ impl Default for Encoding {
         Self {
             convert_videos: true,
             keep_as_recorded: false,
-            convert_heif: true,
             ffmpeg: None,
             ffprobe: None,
         }
@@ -139,7 +138,6 @@ impl Config {
                 old.keep_as_recorded,
                 encoding.keep_as_recorded,
             ),
-            ("convert_heif", old.convert_heif, encoding.convert_heif),
         ];
         for (key, was, now) in flags {
             if was != now {
@@ -277,7 +275,7 @@ mod tests {
             .unwrap();
             let mut config = Config::load(dir.path()).unwrap();
             assert!(!config.settings.encoding.convert_videos);
-            assert!(config.settings.encoding.convert_heif);
+            assert!(!config.settings.encoding.keep_as_recorded);
             assert!(config.settings.account.is_none());
 
             let mut encoding = config.settings.encoding.clone();
@@ -340,12 +338,12 @@ mod tests {
             jail.set_env("DITHER_APP_DEMO", "1");
             jail.set_env("DITHER_APP_CONFIG_DIR", dir.path().display().to_string());
             jail.set_env("DITHER_PUBLIC_URL", "https://example.test");
-            jail.set_env("DITHER_APP_ENCODING__CONVERT_HEIF", "false");
+            jail.set_env("DITHER_APP_ENCODING__CONVERT_VIDEOS", "false");
             let settings = Config::load(dir.path())
                 .map_err(|e| e.to_string())?
                 .settings;
-            assert!(!settings.encoding.convert_heif);
-            assert!(settings.encoding.convert_videos);
+            assert!(!settings.encoding.convert_videos);
+            assert!(!settings.encoding.keep_as_recorded);
             Ok(())
         });
     }

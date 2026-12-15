@@ -384,9 +384,11 @@ with ← and →), and does some of the server's work before sending:
   tone-mapped, AAC stereo, in an MP4 with nothing but the streams. The worker
   then finds the file one it can keep and only remuxes it and makes its
   poster. A video it could already keep, or one sent as recorded, goes as it
-  is. Without ffmpeg on this machine, videos go as they are and the server
-  converts them.
-- **HEIC and AVIF become JPEG**, which the server would refuse.
+  is. Without ffmpeg on this machine, or with *convert videos on this
+  computer before sending* off in Settings (`[encoding] convert_videos =
+  false`; on by default), videos go as they are and the server converts them.
+- **HEIC and AVIF become JPEG**, which the server would refuse, whatever the
+  settings say.
 
 Uploads go as the browser's do, three at once in the order picked, resumed
 from what the server holds after a dropped connection. The token is kept in
