@@ -2356,46 +2356,6 @@
     display: flex;
   }
 
-  .selectbar {
-    z-index: 10;
-    margin-inline: -22px;
-    margin-bottom: calc(var(--spacing) * 2);
-    align-items: center;
-    gap: calc(var(--spacing) * 3);
-    border-block-style: var(--tw-border-style);
-    border-block-width: 1px;
-    border-color: var(--rule);
-    background-color: var(--bg);
-    padding-inline: 22px;
-    padding-block: var(--spacing);
-    display: flex;
-    position: sticky;
-    top: 57px;
-  }
-
-  @media not all and (min-width: 721px) {
-    .selectbar {
-      inset-inline: 0;
-      border-bottom-style: var(--tw-border-style);
-      border-bottom-width: 0;
-      margin-inline: 0;
-      position: fixed;
-      top: auto;
-      bottom: 0;
-    }
-  }
-
-  @media (min-width: 721px) {
-    .selectbar {
-      margin-inline: calc(var(--spacing) * -8);
-      padding-inline: calc(var(--spacing) * 8);
-    }
-  }
-
-  .selectbar {
-    padding-bottom: max(4px, env(safe-area-inset-bottom));
-  }
-
   .tiles {
     grid-template-columns: repeat(3, minmax(0, 1fr));
     gap: 3px;
@@ -2411,28 +2371,34 @@
 
   .tile {
     aspect-ratio: 1;
-    cursor: pointer;
-    border-style: var(--tw-border-style);
     background-color: var(--surface);
-    text-transform: none;
     -webkit-user-select: none;
     user-select: none;
-    border-width: 0;
-    padding: 0;
+    -webkit-touch-callout: none;
+    touch-action: manipulation;
     display: block;
     position: relative;
     overflow: hidden;
   }
 
-  @media (hover: hover) {
-    .tile:hover {
-      background-color: var(--surface);
-    }
+  .tile-open {
+    cursor: pointer;
+    border-style: var(--tw-border-style);
+    text-transform: none;
+    background-color: #0000;
+    border-width: 0;
+    width: 100%;
+    height: 100%;
+    padding: 0;
+    display: block;
+    position: absolute;
+    inset: 0;
   }
 
-  .tile {
-    -webkit-touch-callout: none;
-    touch-action: manipulation;
+  @media (hover: hover) {
+    .tile-open:hover {
+      background-color: #0000;
+    }
   }
 
   .tile img {
@@ -2470,50 +2436,18 @@
     text-transform: lowercase;
   }
 
-  .tile .tick {
+  .tile-box {
     top: calc(var(--spacing) * 1.5);
     right: calc(var(--spacing) * 1.5);
-    width: calc(var(--spacing) * 5);
-    height: calc(var(--spacing) * 5);
-    border-style: var(--tw-border-style);
-    border-width: 1px;
-    border-color: var(--strong);
-    place-items: center;
     display: none;
     position: absolute;
   }
 
-  @supports (color: color-mix(in lab, red, red)) {
-    .tile .tick {
-      border-color: color-mix(in oklab, var(--strong) 80%, transparent);
-    }
+  .selecting .tile-box {
+    display: block;
   }
 
-  .tile .tick {
-    background-color: var(--bg);
-  }
-
-  @supports (color: color-mix(in lab, red, red)) {
-    .tile .tick {
-      background-color: color-mix(in oklab, var(--bg) 40%, transparent);
-    }
-  }
-
-  .tile .tick {
-    color: #0000;
-  }
-
-  .selecting .tile .tick {
-    display: grid;
-  }
-
-  .tile.selected .tick {
-    border-color: var(--brand);
-    background-color: var(--brand);
-    color: var(--bg);
-  }
-
-  .tile.selected:after {
+  .tile:has(.tile-box:checked):after {
     content: "";
     pointer-events: none;
     border-style: var(--tw-border-style);
@@ -2523,7 +2457,7 @@
     inset: 0;
   }
 
-  .selecting .tile:not(.selected) img {
+  .selecting .tile:not(:has(.tile-box:checked)) img {
     opacity: .8;
   }
 

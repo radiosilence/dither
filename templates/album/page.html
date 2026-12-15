@@ -20,17 +20,19 @@
   <span class="flex-1"></span>
   {{ kit::Button::quiet(__p("Button: start choosing images", "select")).icon(kit::icon::SELECT).data("select-mode", "") }}
 </div>
-{#- The script writes the images chosen into the move and delete buttons' addresses, and their count into the
-    delete's question, as the choice changes. #}
-<div class="selectbar compact" data-selectbar hidden>
-  <span class="text-meta" data-selected-count>{{ __("none selected") }}</span>
+{#- The images chosen are the boxes ticked in the grid, which the bar's actions send. Moving reads the sheet's body from
+    an address the script writes from them as the sheet opens, and the script writes their count into the delete's
+    question and shows the cover for one image only. #}
+{% filter kit::wrap(kit::Selection::new("chosen", "ids")) %}
+<div data-order="{{ self.order_url() }}">{{ grid }}</div>
+{% filter kit::wrap(kit::SelectionBar::new(kit::SelectionCount::new(__("{} selected"), __("{} selected"))).class("compact")) %}
   <span class="flex-1"></span>
   {{ kit::Button::standard(__p("Button: move images to another album", "move")).icon(kit::icon::ALBUM).opens("mover").data("base", self.mover_url()).data("move", "") }}
-  {{ kit::Button::standard(__p("Button: make the chosen image the album's cover", "cover")).data("cover", self.cover_url()) }}
-  {{ kit::Button::standard(__p("Button", "delete")).bad().icon(kit::icon::TRASH).post(self.delete_url()).confirm("", __p("Button", "delete")).data("base", self.delete_url()).data("delete", "") }}
+  {{ kit::Button::standard(__p("Button: make the chosen image the album's cover", "cover")).post(self.cover_url()).sends("chosen").data("cover", "") }}
+  {{ kit::Button::standard(__p("Button", "delete")).bad().icon(kit::icon::TRASH).post(self.delete_url()).sends("chosen").confirm("", __p("Button", "delete")).data("delete", "") }}
   {{ kit::Button::standard(__p("Button: stop choosing images", "done")).data("select-done", "") }}
-</div>
-<div data-order="{{ self.order_url() }}">{{ grid }}</div>
+{% endfilter %}
+{% endfilter %}
 {{ foot }}
 <dialog id="viewer" class="viewer" aria-label="{{ __p("Dialog name", "image") }}"><div id="viewer-body" class="viewer-body"></div></dialog>
 {#- The albums to move images to are read into it as it opens, from the address of the images chosen that the script

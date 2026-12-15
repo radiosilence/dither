@@ -1616,3 +1616,37 @@ fn moved_to(reply: &Reply) -> String {
     let at = text.find("href=\"/albums/").expect("a link to the album") + "href=\"/albums/".len();
     text[at..at + 10].to_string()
 }
+
+/// The album page's selection sends the boxes ticked as its form's `ids`
+/// fields: the cover takes one, and delete every one.
+#[tokio::test]
+async fn the_selection_sends_the_images_ticked() {
+    let app = app().await;
+    let (album, done) = app.upload(&[&jpeg(40, 30), &jpeg(30, 40)]).await;
+    let (a, b) = (image_id(&done[0]), image_id(&done[1]));
+    let cover = paths::album_cover(&album);
+    let two = app
+        .submit(&cover, &[("ids", a.as_str()), ("ids", b.as_str())], None)
+        .await;
+    assert_eq!(
+        two.status,
+        StatusCode::BAD_REQUEST,
+        "one image is the cover"
+    );
+    let one = app.submit(&cover, &[("ids", b.as_str())], None).await;
+    assert_eq!(one.status, StatusCode::OK, "{}", one.text());
+    assert!(one.text().contains("dither-done"), "the choice ends");
+    assert_eq!(
+        app.state.db.album(&album).await.unwrap().unwrap().cover,
+        Some(b.clone())
+    );
+    let deleted = app
+        .submit(
+            paths::DELETE_IMAGES,
+            &[("ids", a.as_str()), ("ids", b.as_str())],
+            None,
+        )
+        .await;
+    assert_eq!(deleted.status, StatusCode::OK, "{}", deleted.text());
+    assert!(app.state.db.images(&album).await.unwrap().is_empty());
+}
