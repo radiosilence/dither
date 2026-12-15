@@ -1,0 +1,1 @@
+- **The app stays signed in while it runs.** It renews its session twice a day, not only as it opens, so one left running for a month is not signed out.
