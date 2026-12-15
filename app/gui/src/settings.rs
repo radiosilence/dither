@@ -80,14 +80,15 @@ fn encoding_section(
     encoding: &dither_client::config::Encoding,
     tools: Option<&Result<dither_client::encode::Tools, String>>,
 ) -> FormSection {
-    let as_recorded = FormRow::new("as recorded").control(
-        Toggle::new(
-            "keep-as-recorded",
-            "keep videos as recorded",
-            encoding.keep_as_recorded,
-        )
-        .on_change(|on, _, cx| set(cx, |e| e.keep_as_recorded = *on)),
-    );
+    // A toggle is a row of its own, its words its only label, as kōan's
+    // Settings has them: a row's label beside it said the same thing twice
+    // and pushed the box off a narrow window.
+    let as_recorded = Toggle::new(
+        "keep-as-recorded",
+        "keep videos as recorded",
+        encoding.keep_as_recorded,
+    )
+    .on_change(|on, _, cx| set(cx, |e| e.keep_as_recorded = *on));
     if cfg!(target_os = "ios") {
         let _ = tools;
         return FormSection::titled("videos").row(as_recorded).footer(
@@ -99,19 +100,17 @@ fn encoding_section(
     }
     let tools = match tools {
         None => "looking for ffmpeg…".to_string(),
-        Some(Ok(tools)) => format!("ffmpeg at {}", tools.ffmpeg.display()),
+        Some(Ok(tools)) => tools.ffmpeg.display().to_string(),
         Some(Err(why)) => format!("videos are sent as they are: {why}"),
     };
     FormSection::titled("encoding here")
         .row(
-            FormRow::new("videos").control(
-                Toggle::new(
-                    "convert-videos",
-                    "convert videos on this computer before sending",
-                    encoding.convert_videos,
-                )
-                .on_change(|on, _, cx| set(cx, |e| e.convert_videos = *on)),
-            ),
+            Toggle::new(
+                "convert-videos",
+                "convert videos on this computer before sending",
+                encoding.convert_videos,
+            )
+            .on_change(|on, _, cx| set(cx, |e| e.convert_videos = *on)),
         )
         .row(as_recorded)
         .row(FormRow::new("ffmpeg").value(tools))
