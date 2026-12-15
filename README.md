@@ -474,7 +474,7 @@ startup.
 | `VIDEO` | `auto` | `auto` takes videos when ffmpeg and ffprobe run; `on` fails startup without them; `off` takes none. |
 | `FFMPEG`, `FFPROBE` | `ffmpeg`, `ffprobe` | The tools, by path or on `PATH`. The image sets both. |
 | `MAX_VIDEO_BYTES`, `MAX_VIDEO_SECONDS` | 1 000 000 000, 1800 | Per video. |
-| `VIDEO_THREADS` | one per core | Threads an ffmpeg run uses, filters included. Cores are those the process may use, so a container's CPU limit counts. A conversion also takes about 1.5 GB of memory at 4K, 2 GB from an 8K source, beside `PROCESS_MEMORY_BYTES`. |
+| `VIDEO_THREADS` | one per core | Threads an ffmpeg run uses, filters included. Cores are those the process may use, so a container's CPU limit counts. A conversion's memory grows with them, beside `PROCESS_MEMORY_BYTES`: from a 4K source about 1.5 GB on 2 threads and 3 GB on 16, from an 8K one 2 GB on 2 and 3.5 GB on 8. Raise a worker's memory limit with its cores, or set this lower. |
 | `PICTURE_WORKERS`, `VIDEO_WORKERS` | one per core, 1 | Jobs a worker makes at once. `VIDEO_WORKERS=0` leaves videos to other workers. |
 | `WORKER_ADDR` | `127.0.0.1:8081` | Where the web process serves the worker API. Anything but loopback requires `WORKER_TOKEN`. |
 | `WORKER_TOKEN` | none | What workers present to the worker API. |
