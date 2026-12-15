@@ -306,11 +306,12 @@ once. A worker reports a job's progress every second as it moves, which the
 album page shows as it happens, and each report renews the lease; a renewal
 refused (the image was deleted, or the lease lapsed and another worker took
 the job) stops it. A job that fails on this side is tried again later, three times; one
-whose file is at fault fails at once. Pictures are made several at a time
+whose file is at fault fails at once. Pictures are made one to a core
 (`PICTURE_WORKERS`) under a budget of memory (`PROCESS_MEMORY_BYTES`), each
 one's share worked out from its header in bytes rather than pixels: a 16-bit
 PNG decodes to twice an 8-bit one's size, and a photo turning upright needs a
-second copy. Videos are made one at a time (`VIDEO_WORKERS`).
+second copy. Videos are made one at a time (`VIDEO_WORKERS`), each
+on a thread per core (`VIDEO_THREADS`) at a lower priority than the pictures.
 
 The database counts the bytes that arrived and the file on disk holds them.
 Where the two disagree (a disk restored without an upload's file, or a crash
@@ -473,8 +474,8 @@ startup.
 | `VIDEO` | `auto` | `auto` takes videos when ffmpeg and ffprobe run; `on` fails startup without them; `off` takes none. |
 | `FFMPEG`, `FFPROBE` | `ffmpeg`, `ffprobe` | The tools, by path or on `PATH`. The image sets both. |
 | `MAX_VIDEO_BYTES`, `MAX_VIDEO_SECONDS` | 1 000 000 000, 1800 | Per video. |
-| `VIDEO_THREADS` | 2 | Threads an ffmpeg run uses, filters included. A conversion also takes about 1.5 GB of memory at 4K, 2 GB from an 8K source, beside `PROCESS_MEMORY_BYTES`. |
-| `PICTURE_WORKERS`, `VIDEO_WORKERS` | 4, 1 | Jobs a worker makes at once. `VIDEO_WORKERS=0` leaves videos to other workers. |
+| `VIDEO_THREADS` | one per core | Threads an ffmpeg run uses, filters included. Cores are those the process may use, so a container's CPU limit counts. A conversion also takes about 1.5 GB of memory at 4K, 2 GB from an 8K source, beside `PROCESS_MEMORY_BYTES`. |
+| `PICTURE_WORKERS`, `VIDEO_WORKERS` | one per core, 1 | Jobs a worker makes at once. `VIDEO_WORKERS=0` leaves videos to other workers. |
 | `WORKER_ADDR` | `127.0.0.1:8081` | Where the web process serves the worker API. Anything but loopback requires `WORKER_TOKEN`. |
 | `WORKER_TOKEN` | none | What workers present to the worker API. |
 | `QUEUE_URL` | `http://127.0.0.1:8081` | Where a worker reaches the worker API. |
