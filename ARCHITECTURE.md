@@ -195,7 +195,9 @@ Every control, status, meter, notice, flash, empty state, question, card and
 list, the top bar, and the rendered Markdown's `prose`, is
 koan-kit-web's; templates add layout utilities only. The upload tray's parts
 are the layout's `<template>`s drawn with the kit, which the script clones and
-fills. The layout's flash region says over the page when a request's answer is
+fills; its total is a kit `Transfer` the script feeds a reading a quarter of a
+second, which the kit's mover glides between, holding rather than stepping back
+when a reading lands behind it. The layout's flash region says over the page when a request's answer is
 an error or the server cannot be reached, and sends a 401 to sign in; a page
 loaded in place sends the region empty, which leaves its failure handlers
 (`#flash-failures`) where they are. What the kit cannot express yet (a

@@ -1,0 +1,1 @@
+- **Sizes are written to one decimal place everywhere,** in the kit's words counted in 1000s: "250.0 MB" where it said "250 MB", so the album, the viewer and the upload tray agree.

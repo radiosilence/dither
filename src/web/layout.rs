@@ -173,20 +173,10 @@ pub trait Helpers {
 
 impl<T: Template> Helpers for T {}
 
-/// `n` bytes for a person to read.
+/// `n` bytes for a person to read, in the kit's words counted in 1000s: the upload tray's transfer, which the kit
+/// draws and moves, writes its sizes so too, and the script's `human` the same, so a size reads alike wherever it is.
 pub fn human(bytes: u64) -> String {
-    const UNITS: [&str; 5] = ["B", "KB", "MB", "GB", "TB"];
-    let mut v = bytes as f64;
-    let mut u = 0;
-    while v >= 1000.0 && u < UNITS.len() - 1 {
-        v /= 1000.0;
-        u += 1;
-    }
-    match u {
-        0 => format!("{bytes} B"),
-        _ if v >= 100.0 => format!("{v:.0} {}", UNITS[u]),
-        _ => format!("{v:.1} {}", UNITS[u]),
-    }
+    koan_kit_web::Units::Decimal.size(bytes)
 }
 
 /// The paths the header names, and the version.
@@ -225,6 +215,7 @@ mod tests {
         assert_eq!(human(999), "999 B");
         assert_eq!(human(1500), "1.5 KB");
         assert_eq!(human(3_400_000), "3.4 MB");
-        assert_eq!(human(250_000_000), "250 MB");
+        assert_eq!(human(250_000_000), "250.0 MB");
+        assert_eq!(human(999_950), "1.0 MB");
     }
 }

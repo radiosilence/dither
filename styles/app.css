@@ -70,7 +70,6 @@
     @apply text-control text-strong;
   }
 
-  .tray-rate,
   .tray-foot {
     @apply text-fine text-muted tabular-nums;
   }
