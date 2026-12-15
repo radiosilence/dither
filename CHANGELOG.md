@@ -1,5 +1,52 @@
 # Changelog
 
+## 0.19.0
+
+### Added
+
+- **A JSON API for apps.** Signing in for a token (`POST /api/session`, sent as `Authorization: Bearer`), the account and the server's limits (`/api/me`), albums and images to read and change, and `/api/changes`, a stream saying when to read again and how far the server's videos have got; every write still takes the owner in the same statement.
+- **dither's app.** A window for the albums on macOS and Linux (`app/`), drawn with kōan's koan-kit: albums, uploads by picking or dropping files, share links, captions, privacy, reordering by dragging, moving and deleting. It converts a video here into what the server's worker would make of it, so the worker only checks and remuxes it, and HEIC and AVIF into JPEG, which the server refuses. On a Mac it comes as `dither.dmg`, built by CI.
+- **The app runs on iPhone and iPad.** The same window, built as a library an Xcode project links, with CI building it for the simulator on every change and sending it to TestFlight from main.
+- **TIFF uploads.** A TIFF is stored as a PNG of the same pixels, which every browser draws; its owner can also download the TIFF as it came, which nobody else can reach. One of several pages keeps its first, and camera raw files are refused.
+- **Told when a video couldn't be kept as recorded.** A video sent to be kept as recorded that is converted after all, because MP4 cannot hold its codec or its frames don't all decode, now says so beside it in the album's viewer and in the app; the app's JSON carries it as `converted_from_recorded`.
+- **The iOS app uploads from Photos.** Upload opens Apple's Photos picker, which asks for no access to the library and hands over a HEIC photo as a JPEG and a video as H.264; with videos kept as recorded it sends the originals, and a HEIC is made a JPEG with ImageIO. A row shows while Photos hands them over, what it couldn't is said, and the copies are deleted once sent. "from files" beside upload opens the Files app. The setting for converting videos on the device is no longer shown on a phone, which runs no ffmpeg.
+- **Share → dither on iOS.** Pictures and videos shared from Photos or another app become an album the next time the app is open and signed in.
+- **The app stays signed in.** It renews its session when it opens in the session's last week, so an app opened at least weekly never asks for the password again; a new password still signs it out.
+
+### Security
+
+- **A video kept without converting is kept only once every frame decodes.** A remux copies the upload's coded pictures untouched, which a probe of its headers cannot vouch for, so the worker now decodes the whole of what it kept and converts the video instead at the first error.
+
+### Changed
+
+- **The accounts are the kit's rows,** a list spaced and wrapped as kōan's other lists are, in place of a grid of the page's own.
+- **Choosing images is the kit's selection.** Each tile holds a box, ticked by choosing, a held tile or a modified click, and the bar of actions is the kit's, at the foot of the window on every screen rather than under the top bar on a wide one; the cover shows only while one image is ticked.
+- **A video's start button is the kit's button over a picture,** as the viewer's arrows are: 48px on a veil of the ground, without the border it had, and with a smaller glyph.
+- **A worker sizes itself to its cores.** `PICTURE_WORKERS` and `VIDEO_THREADS` default to one per core the process may use, a container's CPU limit included, rather than to 4 and 2; set either to override it.
+- **The app's video conversion switch says what it does, and HEIC and AVIF always convert.** *Convert videos on this computer before sending* (`[encoding] convert_videos`, on by default) says that, off, videos go as they are and the server converts them. The switch for HEIC and AVIF is gone, since the server refuses both; a `convert_heif` an earlier version wrote to `config.toml` is read and ignored.
+- **Sizes are written to one decimal place everywhere,** in the kit's words counted in 1000s: "250.0 MB" where it said "250 MB", so the album, the viewer and the upload tray agree.
+- **The upload tray's progress is the kit's transfer:** its meter glides between readings, and holds rather than steps back when one lands behind it, and its line says what is done, the rate and the time left in one place, the totals in the same units as the album's.
+- **The app says "albums" and "caption" once.** The albums grid is headed by its order, and an image's caption is one labelled row.
+- **The app's server field opens the address keyboard.** On iOS, signing in offers `.com` and `/` instead of spaces and capitals.
+
+### Fixed
+
+- **The top bar's wordmark sits flush again.** The badges on an album's tiles were styled as `.mark`, the class the kit gives the wordmark and the version beneath it, so since 0.18.7 the wordmark took the badges' translucent ground, padding and tight leading. The badges are `.tile-mark` now.
+- **The app stays signed in while it runs.** It renews its session twice a day, not only as it opens, so one left running for a month is not signed out.
+- **The app's Settings shows every toggle's box on a narrow window.** Each toggle is a row of its own, its words its only label.
+
+### Internal
+
+- **koan-kit-web 0.13.0.** It adds `Card`, which dither does not use yet; nothing dither draws changes.
+- **Setting a cover names one image.** The cover route refuses a request naming none, which reset the cover to the first image although no page asked for that.
+- **koan-kit-web 0.14.1.** The album's title, description and an image's caption are the kit's fields edited in place, the viewer's arrows and a video's start its buttons over a picture, and the copy fields that share a row or a narrow column grow with it, so `styles/app.css` no longer restyles them; the selection's form is off for autocomplete and refuses Enter in its boxes by itself.
+- **koan-kit-web 0.16.0.** The upload tray draws its total with `Transfer` in decimal units, fed by the script and moved by the kit's mover (`server_clock` on the body), in place of its own meter, easing and rate line.
+- **The API's answers are types.** Every JSON answer under `/api` is a struct the handlers write and the tests read back, so a field cannot change on one side alone.
+- **The app and the server agree on every answer.** A sample of each API answer is checked against the server's types and read by the app's, so a field renamed on either side fails a test instead of reading as empty.
+- **The uploader checks the server's answers.** A malformed answer fails the upload as a refused one would, rather than leaving a file with no address to send to.
+- **The data layer is a module per table.** `src/db/` replaces `src/db.rs`, each module with its tests.
+- **An image's failure and status are types.** A failed image carries why as `jobs::Failure`, read from its row, rather than a key each page reads again.
+
 ## 0.18.7
 
 ### Changed
