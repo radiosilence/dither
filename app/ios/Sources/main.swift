@@ -10,15 +10,29 @@ import PhotosUI
 import UIKit
 import UniformTypeIdentifiers
 
-/// The paths copied out of Photos, from the item providers' queues.
+/// The paths copied out of Photos, and how many could not be, from the item
+/// providers' queues.
 private final class Copies: @unchecked Sendable {
     private let lock = NSLock()
     private var paths: [(Int, String)] = []
+    private var failures: UInt32 = 0
 
     func add(_ index: Int, _ path: String) {
         lock.lock()
         paths.append((index, path))
         lock.unlock()
+    }
+
+    func fail() {
+        lock.lock()
+        failures += 1
+        lock.unlock()
+    }
+
+    var failed: UInt32 {
+        lock.lock()
+        defer { lock.unlock() }
+        return failures
     }
 
     /// One a line, in the order they were chosen.
@@ -48,7 +62,7 @@ private final class PhotoPicker: NSObject {
         let picker = PHPickerViewController(configuration: configuration)
         picker.delegate = self
         guard let top = Self.top() else {
-            dither_photos_picked(nil)
+            dither_photos_picked(nil, 0)
             return
         }
         top.present(picker, animated: true)
@@ -83,16 +97,25 @@ extension PhotoPicker: @preconcurrency PHPickerViewControllerDelegate {
     ) {
         let providers = results.map(\.itemProvider)
         picker.dismiss(animated: true)
+        if !providers.isEmpty {
+            dither_photos_loading(UInt32(providers.count))
+        }
         let folder = FileManager.default.temporaryDirectory
             .appendingPathComponent("dither-picked", isDirectory: true)
         let copies = Copies()
         let group = DispatchGroup()
         for (index, provider) in providers.enumerated() {
-            guard let type = Self.type(of: provider) else { continue }
+            guard let type = Self.type(of: provider) else {
+                copies.fail()
+                continue
+            }
             group.enter()
             provider.loadFileRepresentation(forTypeIdentifier: type.identifier) { url, _ in
                 defer { group.leave() }
-                guard let url else { return }
+                guard let url else {
+                    copies.fail()
+                    return
+                }
                 let into = folder.appendingPathComponent(UUID().uuidString, isDirectory: true)
                 let name = url.lastPathComponent
                     .replacingOccurrences(of: "\n", with: " ")
@@ -104,12 +127,13 @@ extension PhotoPicker: @preconcurrency PHPickerViewControllerDelegate {
                     try FileManager.default.copyItem(at: url, to: to)
                     copies.add(index, to.path)
                 } catch {
+                    copies.fail()
                     NSLog("dither: couldn't copy a chosen item: \(error)")
                 }
             }
         }
         group.notify(queue: .main) {
-            copies.joined().withCString { dither_photos_picked($0) }
+            copies.joined().withCString { dither_photos_picked($0, copies.failed) }
         }
     }
 }

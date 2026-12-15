@@ -445,8 +445,11 @@ through Apple's picker, which runs outside the app and so asks for no access
 to the library. It hands over Photos' compatible copies, a HEIC photo as a
 JPEG and an HEVC video as H.264, which the server only checks; with videos
 kept as recorded it hands over the originals instead, and the app makes a
-HEIC a JPEG with ImageIO. The app runs no ffmpeg there, so the setting for
-converting videos here is not offered.
+HEIC a JPEG with ImageIO. The copies are the app's, deleted once each is sent
+or put away, and what Photos could not hand over (an iCloud original while
+offline) is said. "from files" beside upload opens the Files app. The app
+runs no ffmpeg there, so the setting for converting videos here is not
+offered.
 
 ## The web UI
 

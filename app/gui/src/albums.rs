@@ -55,20 +55,21 @@ pub fn new_album(window: &mut Window, cx: &mut App) {
     );
 }
 
-/// Asks for files, then makes an album of them and opens it.
+/// Asks for pictures and videos (Photos on a phone), then makes an album of
+/// them and opens it.
 pub fn upload_new(cx: &mut App) {
-    let picked = crate::photos::choose(cx);
-    cx.spawn(async move |cx| {
-        let Some(paths) = picked.await else {
-            return;
-        };
-        cx.update(|cx| {
-            library(cx).update(cx, |lib, cx| {
-                lib.create_album(String::new(), paths, cx, |id, cx| go(Route::Album(id), cx))
-            })
-        });
-    })
-    .detach();
+    crate::photos::choose(cx, into_new_album);
+}
+
+/// Asks for files (the Files app on a phone), then makes an album of them.
+fn upload_files_new(cx: &mut App) {
+    crate::photos::files(cx, into_new_album);
+}
+
+fn into_new_album(files: dither_client::upload::Files, cx: &mut App) {
+    library(cx).update(cx, |lib, cx| {
+        lib.create_album(String::new(), files, cx, |id, cx| go(Route::Album(id), cx))
+    });
 }
 
 /// A picture's art at `side` points, fetched for the window's scale; cut
@@ -159,18 +160,24 @@ impl Render for AlbumsPage {
             );
         }
         if writes {
-            header = header
-                .action(
-                    Button::new("upload", ButtonKind::Prominent)
-                        .icon(Icon::Add)
-                        .label("upload")
-                        .on_click(|_, _, cx| upload_new(cx)),
-                )
-                .action(
-                    Button::new("new-album", ButtonKind::Bordered)
-                        .label("new album")
-                        .on_click(|_, window, cx| new_album(window, cx)),
+            header = header.action(
+                Button::new("upload", ButtonKind::Prominent)
+                    .icon(Icon::Add)
+                    .label("upload")
+                    .on_click(|_, _, cx| upload_new(cx)),
+            );
+            if crate::photos::FROM_PHOTOS {
+                header = header.action(
+                    Button::new("upload-files", ButtonKind::Bordered)
+                        .label("from files")
+                        .on_click(|_, _, cx| upload_files_new(cx)),
                 );
+            }
+            header = header.action(
+                Button::new("new-album", ButtonKind::Bordered)
+                    .label("new album")
+                    .on_click(|_, window, cx| new_album(window, cx)),
+            );
         }
         let mut collection = Collection::new("albums", &self.width).header(header);
         let rows = sending::rows(None, cx);

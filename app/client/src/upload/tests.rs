@@ -312,6 +312,58 @@ fn a_finish_the_server_never_takes_ends_in_a_failure() {
 }
 
 #[test]
+fn an_owned_copy_goes_once_sent_or_cancelled_and_anyone_elses_stays() {
+    let dir = tempfile::tempdir().unwrap();
+    let png = [b"\x89PNG\r\n\x1a\n".as_slice(), &[7; 7]].concat();
+    let file = |name: &str| {
+        let folder = dir.path().join(name);
+        std::fs::create_dir_all(&folder).unwrap();
+        let p = folder.join("a.png");
+        std::fs::write(&p, &png).unwrap();
+        p
+    };
+    let (sent, cancelled, theirs) = (file("sent"), file("cancelled"), file("theirs"));
+    let fake = Arc::new(Mutex::new(Fake::default()));
+    let client = Client::new(&serve(fake), Some("token".into())).unwrap();
+    let (tx, rx) = mpsc::channel();
+    let tx = Mutex::new(tx);
+    let uploads = Uploads::new(
+        client,
+        me(64),
+        Encoding::default(),
+        dir.path().join("scratch"),
+        move || {
+            let _ = tx.lock().unwrap().send(());
+        },
+    );
+    let owned = |paths| Files {
+        paths,
+        as_recorded: None,
+        owned: true,
+    };
+    uploads.add(&album(), owned(vec![sent.clone()]));
+    uploads.add(&album(), vec![theirs.clone()]);
+    let items = settle(&uploads, &rx);
+    assert!(items.iter().all(|i| matches!(i.phase, Phase::Done { .. })));
+    // The copy and the folder made for it, and nothing that wasn't ours.
+    assert!(!sent.exists() && !sent.parent().unwrap().exists());
+    assert!(theirs.exists());
+
+    // A server that is never reached: the copy waits on its retries.
+    let client = Client::new("http://127.0.0.1:9", Some("token".into())).unwrap();
+    let uploads = Uploads::new(
+        client,
+        me(64),
+        Encoding::default(),
+        dir.path().join("s"),
+        || {},
+    );
+    uploads.add(&album(), owned(vec![cancelled.clone()]));
+    uploads.cancel(uploads.items()[0].id);
+    assert!(!cancelled.exists());
+}
+
+#[test]
 fn a_cancelled_file_stays_cancelled() {
     let dir = tempfile::tempdir().unwrap();
     let p = dir.path().join("a.png");

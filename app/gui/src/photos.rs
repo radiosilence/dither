@@ -4,42 +4,40 @@
 //! as recorded it hands over Photos' compatible copies, a HEIC photo as a
 //! JPEG and an HEVC video as H.264, the conversions the phone cannot run
 //! ffmpeg for; kept as recorded, it hands over the originals, and a HEIC is
-//! made a JPEG here (`client::encode::heif_to_jpeg`). Elsewhere it is the
-//! system's file dialog.
+//! made a JPEG here (`client::encode::heif_to_jpeg`). Its copies are the
+//! uploader's to delete. Files, from the Files app on a phone, are the
+//! system's file dialog everywhere.
 
-use std::future::Future;
-use std::path::PathBuf;
-use std::pin::Pin;
+use dither_client::upload::Files;
+use koan_kit::app::{App, PathPromptOptions};
 
-use koan_kit::app::App;
-
-/// What the person chose to upload, or `None` when they chose nothing.
-pub type Chosen = Pin<Box<dyn Future<Output = Option<Vec<PathBuf>>>>>;
-
-/// Asks for pictures and videos to upload.
-pub fn choose(cx: &mut App) -> Chosen {
-    #[cfg(target_os = "ios")]
-    {
-        let originals = crate::library::library(cx)
-            .read(cx)
-            .config
-            .settings
-            .encoding
-            .keep_as_recorded;
-        let picked = ios::pick(originals);
-        Box::pin(async move { picked.await.ok().filter(|paths| !paths.is_empty()) })
-    }
-    #[cfg(not(target_os = "ios"))]
-    {
-        let picked = cx.prompt_for_paths(koan_kit::app::PathPromptOptions {
-            files: true,
-            directories: false,
-            multiple: true,
-            prompt: Some("upload".into()),
-        });
-        Box::pin(async move { picked.await.ok()?.ok()? })
-    }
+/// Asks for files, and hands what was chosen to `then`.
+pub fn files(cx: &mut App, then: impl FnOnce(Files, &mut App) + 'static) {
+    let picked = cx.prompt_for_paths(PathPromptOptions {
+        files: true,
+        directories: false,
+        multiple: true,
+        prompt: Some("upload".into()),
+    });
+    cx.spawn(async move |cx| {
+        if let Ok(Ok(Some(paths))) = picked.await {
+            cx.update(|cx| then(paths.into(), cx));
+        }
+    })
+    .detach();
 }
+
+/// Asks for pictures and videos to upload, from Photos on a phone and as
+/// files elsewhere, and hands what was chosen to `then`.
+pub fn choose(cx: &mut App, then: impl FnOnce(Files, &mut App) + 'static) {
+    #[cfg(target_os = "ios")]
+    ios::choose(cx, then);
+    #[cfg(not(target_os = "ios"))]
+    files(cx, then);
+}
+
+/// Whether `choose` is Photos, beside which `files` is offered.
+pub const FROM_PHOTOS: bool = cfg!(target_os = "ios");
 
 /// Deletes what an earlier run copied out of Photos. Uploads are not kept
 /// across runs, so nothing still needs them.
@@ -54,16 +52,32 @@ mod ios {
     use std::path::PathBuf;
     use std::sync::Mutex;
 
+    use dither_client::upload::Files;
     use futures::channel::oneshot;
+    use koan_kit::app::{App, AppContext as _};
 
-    /// The one choice waiting on the picker. A second `pick` drops the
-    /// first's sender, which ends its wait with nothing.
-    static WAITING: Mutex<Option<oneshot::Sender<Vec<PathBuf>>>> = Mutex::new(None);
+    use crate::library::library;
+
+    /// What the picker answered: the copies, and how many chosen it could
+    /// not hand over.
+    struct Picked {
+        paths: Vec<PathBuf>,
+        failed: u32,
+    }
+
+    /// The one choice waiting on the picker: told how many are coming once
+    /// the picker closes, then what arrived.
+    struct Waiting {
+        loading: Option<oneshot::Sender<usize>>,
+        picked: oneshot::Sender<Picked>,
+    }
+
+    static WAITING: Mutex<Option<Waiting>> = Mutex::new(None);
 
     unsafe extern "C" {
         /// Shows the picker, handing over the originals with `originals` and
-        /// Photos' compatible copies otherwise; it answers through
-        /// `dither_photos_picked`.
+        /// Photos' compatible copies otherwise. It answers through
+        /// `dither_photos_loading` and `dither_photos_picked`.
         fn dither_pick_photos(originals: bool);
     }
 
@@ -73,20 +87,80 @@ mod ios {
         std::env::temp_dir().join("dither-picked")
     }
 
-    pub fn pick(originals: bool) -> oneshot::Receiver<Vec<PathBuf>> {
-        let (tx, rx) = oneshot::channel();
-        *WAITING.lock().unwrap_or_else(|e| e.into_inner()) = Some(tx);
+    pub fn choose(cx: &mut App, then: impl FnOnce(Files, &mut App) + 'static) {
+        let lib = library(cx);
+        let originals = lib.read(cx).config.settings.encoding.keep_as_recorded;
+        let (loading_tx, loading) = oneshot::channel();
+        let (picked_tx, picked) = oneshot::channel();
+        {
+            let mut waiting = WAITING.lock().unwrap_or_else(|e| e.into_inner());
+            // One picker at a time: a second ask while one is up is let go.
+            if waiting.is_some() {
+                return;
+            }
+            *waiting = Some(Waiting {
+                loading: Some(loading_tx),
+                picked: picked_tx,
+            });
+        }
         // SAFETY: defined by the app's Swift, which GPUI's main thread, the
         // one this runs on, may call.
         unsafe { dither_pick_photos(originals) };
-        rx
+        cx.spawn(async move |cx| {
+            if let Ok(count) = loading.await {
+                cx.update(|cx| {
+                    lib.update(cx, |l, cx| {
+                        l.fetching = count;
+                        cx.notify();
+                    })
+                });
+            }
+            let picked = picked.await;
+            cx.update(|cx| {
+                lib.update(cx, |l, cx| {
+                    l.fetching = 0;
+                    if let Ok(Picked { failed, .. }) = &picked
+                        && *failed > 0
+                    {
+                        l.problem = Some(if *failed == 1 {
+                            "one of those couldn't be had from photos".into()
+                        } else {
+                            format!("{failed} of those couldn't be had from photos")
+                        });
+                    }
+                    cx.notify();
+                });
+                if let Ok(Picked { paths, .. }) = picked
+                    && !paths.is_empty()
+                {
+                    let files = Files {
+                        paths,
+                        as_recorded: Some(originals),
+                        owned: true,
+                    };
+                    then(files, cx);
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// The picker has closed with `count` chosen, which it is now handing
+    /// over.
+    #[unsafe(no_mangle)]
+    pub extern "C" fn dither_photos_loading(count: u32) {
+        let mut waiting = WAITING.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(tx) = waiting.as_mut().and_then(|w| w.loading.take()) {
+            let _ = tx.send(count as usize);
+        }
     }
 
     /// The picker's answer: the copies' paths, one a line, in the order they
-    /// were chosen; null or empty for none.
+    /// were chosen (null or empty for none), and how many it could not hand
+    /// over.
     #[unsafe(no_mangle)]
-    pub extern "C" fn dither_photos_picked(paths: *const c_char) {
-        let chosen = if paths.is_null() {
+    pub extern "C" fn dither_photos_picked(paths: *const c_char, failed: u32) {
+        let paths = if paths.is_null() {
             Vec::new()
         } else {
             // SAFETY: the Swift passes a NUL-terminated string that lives
@@ -98,8 +172,9 @@ mod ios {
                 .map(PathBuf::from)
                 .collect()
         };
-        if let Some(tx) = WAITING.lock().unwrap_or_else(|e| e.into_inner()).take() {
-            let _ = tx.send(chosen);
+        let waiting = WAITING.lock().unwrap_or_else(|e| e.into_inner()).take();
+        if let Some(waiting) = waiting {
+            let _ = waiting.picked.send(Picked { paths, failed });
         }
     }
 }
