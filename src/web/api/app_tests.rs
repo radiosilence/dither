@@ -609,4 +609,23 @@ async fn an_app_renews_its_session_only_in_its_last_week() {
         )
         .await;
     assert_eq!(cookie.status, StatusCode::BAD_REQUEST);
+
+    // Nor is one sent beside a token: the session would be the cookie's.
+    let both = app
+        .send(
+            Request::builder()
+                .method("POST")
+                .uri("/api/session/renew")
+                .header(header::HOST, "app.test")
+                .header("x-dither", "1")
+                .header(header::AUTHORIZATION, format!("Bearer {ending}"))
+                .header(
+                    header::COOKIE,
+                    format!("{}={}", crate::auth::cookie::SESSION_COOKIE, app.cookie),
+                )
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+    assert_eq!(both.status, StatusCode::BAD_REQUEST);
 }

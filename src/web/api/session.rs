@@ -112,8 +112,12 @@ pub async fn renew(
     Extension(session): Extension<Session>,
     headers: HeaderMap,
 ) -> Response {
-    let Some(secret) = crate::auth::session::bearer(&headers) else {
-        return error(StatusCode::BAD_REQUEST, "only an app's session is renewed");
+    // The session this request was signed in by must be the bearer token's:
+    // with a cookie as well, the session would be the cookie's, and its
+    // account would be given a token.
+    let secret = match crate::auth::session::bearer(&headers) {
+        Some(bearer) if crate::auth::session::secret(&headers) == Some(bearer) => bearer,
+        _ => return error(StatusCode::BAD_REQUEST, "only an app's session is renewed"),
     };
     let expires = match state.db.session_expires(secret).await {
         Ok(Some(expires)) => expires,
