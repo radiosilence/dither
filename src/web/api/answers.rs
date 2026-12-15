@@ -284,3 +284,258 @@ pub struct Change {
     /// Videos' progress, in thousandths, by image.
     pub progress: std::collections::HashMap<String, u16>,
 }
+
+/// One of each answer the app reads, written to `app/client/answers/`, where
+/// the app's tests read each into its own types and check that every field
+/// it reads is there. A change here fails this test until the samples are
+/// written again (`DITHER_WRITE_ANSWERS=1 cargo test answers::`), and the
+/// new samples then fail the app's tests if the app reads them wrong. Every
+/// value differs from its type's default, so a field the app reads under
+/// another name cannot pass by being empty on both sides.
+#[cfg(test)]
+mod samples {
+    use std::collections::HashMap;
+    use std::path::PathBuf;
+
+    use serde::Serialize;
+
+    use super::*;
+
+    fn album() -> AlbumOut {
+        AlbumOut {
+            id: "a1b2c3d4".into(),
+            title: "a trip".into(),
+            description: "by the sea".into(),
+            private: true,
+            cover: Some("i1b2c3d4".into()),
+            thumb: Some("/t/i1b2c3d4.webp".into()),
+            count: 2,
+            bytes: 4096,
+            created_at: 1_700_000_000,
+            updated_at: 1_700_000_100,
+            href: "/api/albums/a1b2c3d4".into(),
+            uploads: "/api/albums/a1b2c3d4/uploads".into(),
+            reorder: "/api/albums/a1b2c3d4/order".into(),
+            set_cover: "/api/albums/a1b2c3d4/cover".into(),
+            share: "https://dither.test/a/a1b2c3d4".into(),
+        }
+    }
+
+    fn image() -> ImageOut {
+        ImageOut {
+            id: "i1b2c3d4".into(),
+            album: "a1b2c3d4".into(),
+            kind: "video".into(),
+            ext: "mp4".into(),
+            name: "clip.mov".into(),
+            caption: "waves".into(),
+            width: 1920,
+            height: 1080,
+            bytes: 2048,
+            animated: true,
+            duration_ms: Some(4500),
+            audio: true,
+            as_recorded: true,
+            converted_from_recorded: true,
+            created_at: 1_700_000_050,
+            status: "processing".into(),
+            progress: Some(250),
+            failure: Some("too-long".into()),
+            href: "/api/images/i1b2c3d4".into(),
+            thumb: "/t/i1b2c3d4.webp".into(),
+            display: "/v/i1b2c3d4.mp4".into(),
+            poster: Some("/p/i1b2c3d4.webp".into()),
+            file: "/i1b2c3d4.mp4".into(),
+            share: Links {
+                page: "https://dither.test/i1b2c3d4".into(),
+                file: "https://dither.test/i1b2c3d4.mp4".into(),
+                markdown: "[waves](https://dither.test/i1b2c3d4)".into(),
+                bbcode: "[url]https://dither.test/i1b2c3d4[/url]".into(),
+                html: "<video src=\"https://dither.test/i1b2c3d4.mp4\"></video>".into(),
+            },
+        }
+    }
+
+    fn views() -> ViewsOut {
+        ViewsOut {
+            recent: TotalsOut {
+                views: 3,
+                visitors: 2,
+                bytes: 300,
+            },
+            all: TotalsOut {
+                views: 30,
+                visitors: 20,
+                bytes: 3000,
+            },
+            shared: vec![("Discord".into(), 4)],
+            referrers: vec![("example.org".into(), 5)],
+        }
+    }
+
+    fn account() -> Account {
+        Account {
+            username: "ann".into(),
+            role: "readonly".into(),
+        }
+    }
+
+    /// Each sample, by the name of its file.
+    fn all() -> Vec<(&'static str, serde_json::Value)> {
+        fn value(answer: impl Serialize) -> serde_json::Value {
+            serde_json::to_value(answer).expect("an answer is plain data")
+        }
+        vec![
+            (
+                "error",
+                value(ApiError {
+                    error: "no such album".into(),
+                }),
+            ),
+            (
+                "signed-in",
+                value(SignedIn {
+                    token: "a-session-secret".into(),
+                    expires: 1_702_592_000,
+                    account: account(),
+                }),
+            ),
+            (
+                "me",
+                value(Me {
+                    account: account(),
+                    version: "9.8.7".into(),
+                    public_url: "https://dither.test".into(),
+                    links: MeLinks {
+                        albums: "/api/albums".into(),
+                        move_images: "/api/images/move".into(),
+                        delete: "/api/images/delete".into(),
+                        changes: "/api/changes".into(),
+                        session: "/api/session".into(),
+                    },
+                    limits: Limits {
+                        picture_bytes: 52_428_800,
+                        pixels: 100_000_000,
+                        video_bytes: Some(1_073_741_824),
+                        video_seconds: Some(600),
+                        chunk: 8_388_608,
+                    },
+                }),
+            ),
+            (
+                "albums",
+                value(Albums {
+                    albums: vec![album()],
+                    usage: Usage {
+                        images: 2,
+                        bytes: 4096,
+                    },
+                }),
+            ),
+            (
+                "album",
+                value(AlbumAnswer {
+                    album: album(),
+                    images: vec![image()],
+                    views: views(),
+                }),
+            ),
+            (
+                "image",
+                value(ImageAnswer {
+                    image: image(),
+                    views: views(),
+                }),
+            ),
+            (
+                "made-album",
+                value(MadeAlbum {
+                    id: "a1b2c3d4".into(),
+                    href: "/albums/a1b2c3d4".into(),
+                    api: "/api/albums/a1b2c3d4".into(),
+                    uploads: "/api/albums/a1b2c3d4/uploads".into(),
+                }),
+            ),
+            (
+                "moved",
+                value(Moved {
+                    moved: 3,
+                    album: "a5b6c7d8".into(),
+                    href: "/api/albums/a5b6c7d8".into(),
+                }),
+            ),
+            (
+                "begun",
+                value(Begun {
+                    uploads: vec![Begin {
+                        id: "u1b2c3d4".into(),
+                        url: "/api/uploads/u1b2c3d4".into(),
+                        finish: "/api/uploads/u1b2c3d4/finish".into(),
+                    }],
+                    chunk: 8_388_608,
+                }),
+            ),
+            (
+                "upload-status",
+                value(UploadStatus {
+                    received: 100,
+                    size: 200,
+                    image: Some("i1b2c3d4".into()),
+                    error: Some("unreadable".into()),
+                }),
+            ),
+            (
+                "finished",
+                value(Finished {
+                    image: FinishedImage {
+                        id: "i1b2c3d4".into(),
+                        page: "https://dither.test/i1b2c3d4".into(),
+                        file: "https://dither.test/i1b2c3d4.jpg".into(),
+                        thumb: "/t/i1b2c3d4.webp".into(),
+                        width: 3000,
+                        height: 2000,
+                        bytes: 4096,
+                        processing: true,
+                    },
+                }),
+            ),
+            (
+                "incomplete",
+                value(Incomplete {
+                    received: 100,
+                    error: "the upload is incomplete".into(),
+                }),
+            ),
+            (
+                "change",
+                value(Change {
+                    seen: "17".into(),
+                    mine: true,
+                    progress: HashMap::from([("i1b2c3d4".to_string(), 250)]),
+                }),
+            ),
+        ]
+    }
+
+    #[test]
+    fn the_apps_samples_are_these_answers() {
+        let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("app/client/answers");
+        let write = std::env::var_os("DITHER_WRITE_ANSWERS").is_some();
+        let mut stale = Vec::new();
+        for (name, answer) in all() {
+            let path = dir.join(format!("{name}.json"));
+            let text = serde_json::to_string_pretty(&answer).unwrap() + "\n";
+            if write {
+                std::fs::create_dir_all(&dir).unwrap();
+                std::fs::write(&path, &text).unwrap();
+            } else if std::fs::read_to_string(&path).ok().as_deref() != Some(text.as_str()) {
+                stale.push(name);
+            }
+        }
+        assert!(
+            stale.is_empty(),
+            "app/client/answers is stale for {stale:?}: run \
+             DITHER_WRITE_ANSWERS=1 cargo test answers:: and check the app's tests"
+        );
+    }
+}
