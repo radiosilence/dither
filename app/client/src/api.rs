@@ -587,6 +587,13 @@ impl Client {
                     message: "wrong username or password".into(),
                     retry: false,
                 },
+                // No session route at all: not dither, or one older than its
+                // app API (0.19).
+                Error::NotFound => Error::Refused {
+                    status: 404,
+                    message: "this server has no app sign-in: it isn't dither, or needs dither 0.19 or later".into(),
+                    retry: false,
+                },
                 e => e,
             })?;
         if signed.token.is_empty() {
@@ -965,6 +972,34 @@ mod tests {
         for s in [400, 401, 404, 409, 413, 415, 422, 507] {
             assert!(!retryable(s), "{s}");
         }
+    }
+
+    /// A server answering every request with `status` and nothing else, on
+    /// loopback, for as many requests as `n`.
+    fn answering(status: u16, n: usize) -> String {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        std::thread::spawn(move || {
+            for stream in listener.incoming().take(n) {
+                let mut stream = stream.unwrap();
+                let mut buf = [0; 4096];
+                let _ = stream.read(&mut buf);
+                let _ = write!(
+                    stream,
+                    "HTTP/1.1 {status} X\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                );
+            }
+        });
+        format!("http://{addr}")
+    }
+
+    #[test]
+    fn signing_in_where_there_is_no_app_api_says_so() {
+        let mut c = Client::new(&answering(404, 1), None).unwrap();
+        let e = c.sign_in("someone", "secret").unwrap_err();
+        assert!(e.to_string().contains("dither 0.19"), "{e}");
+        assert!(!e.retry());
     }
 
     #[test]
