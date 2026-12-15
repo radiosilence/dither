@@ -2264,7 +2264,7 @@
     color: var(--strong);
   }
 
-  .tray-rate, .tray-foot {
+  .tray-foot {
     font-size: var(--text-fine);
     line-height: var(--tw-leading, var(--text-fine--line-height));
     color: var(--muted);

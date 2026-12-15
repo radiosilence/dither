@@ -83,23 +83,14 @@ function sayN(key: string, n: number, values: Record<string, string | number> = 
   return fill(forms?.get(plural.select(n)) ?? forms?.get("other") ?? key, { ...values, n });
 }
 
-/** Bytes as the server words them (`web::human`), so a size reads the same wherever it is shown. */
+/**
+ * Bytes as the server words them (`web::human`, the kit's `Units::Decimal`), so a size reads the same wherever it
+ * is shown: a unit is taken once the size rounds to one of it, to one decimal place.
+ */
 function human(bytes: number) {
   const units = ["B", "KB", "MB", "GB", "TB"];
-  let u = 0;
-  while (bytes >= 1000 && u < units.length - 1) {
-    bytes /= 1000;
-    u++;
-  }
-  return `${u === 0 || bytes >= 100 ? bytes.toFixed(0) : bytes.toFixed(1)} ${units[u]}`;
-}
-
-function span(seconds: number) {
-  const s = Math.max(0, Math.round(seconds));
-  if (s < 60) return `${s}s`;
-  const m = Math.floor(s / 60);
-  if (m < 60) return `${m}m ${String(s % 60).padStart(2, "0")}s`;
-  return `${Math.floor(m / 60)}h ${String(m % 60).padStart(2, "0")}m`;
+  const u = [1, 2, 3, 4].filter((u) => bytes >= 1000 ** u - 1000 ** (u - 1) / 20).length;
+  return u ? `${(Math.round((bytes / 1000 ** u) * 10) / 10).toFixed(1)} ${units[u]}` : `${Math.floor(bytes)} B`;
 }
 
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
@@ -896,12 +887,12 @@ interface Tray {
 const tray: Tray = (() => {
   const root = $("#tray");
   let built = false;
-  let shown = 0;
   let last = 0;
   let frame = 0;
   let textAt = 0;
   let expanded = matchMedia("(min-width: 721px)").matches;
-  let target = { sent: 0, total: 0, live: 0 };
+  let uploading = 0;
+  let reading = "";
 
   // The tray's parts are the layout's (`<template id="tray-head">` and
   // `"tray-row"`), drawn by the kit; this fills them in.
@@ -909,11 +900,10 @@ const tray: Tray = (() => {
   const part = <T extends Element = HTMLElement>(name: string) =>
     head instanceof DocumentFragment ? head.querySelector<T>(`[data-tray="${name}"]`) : null;
   const title = part("title");
-  const rate = part("rate");
   const toggleButton = part<HTMLButtonElement>("toggle");
   const cancel = part<HTMLButtonElement>("cancel");
   const close = part<HTMLButtonElement>("close");
-  const meter = part<HTMLProgressElement>("meter");
+  const transfer = part("transfer");
   const foot = part("foot");
   const list = part("list");
   const label = (b: HTMLButtonElement | null, text: string) => {
@@ -975,7 +965,8 @@ const tray: Tray = (() => {
     cancelled: say("cancelled"),
   };
 
-  // Text changes four times a second at most; bars move every frame.
+  // Text and the transfer's reading change four times a second at most; the kit's mover and the rows' bars move
+  // every frame between.
   const drawText = (now: number) => {
     const items = queue.items.filter((i) => i.state !== "cancelled");
     const live = pending();
@@ -992,27 +983,32 @@ const tray: Tray = (() => {
     const [t0, b0] = queue.samples[0] ?? [now, sent];
     const bps = now - t0 > 400 ? ((sent - b0) * 1000) / (now - t0) : 0;
 
-    if (!title || !rate || !foot || !list || !cancel || !close) return { sent, total, live: live.length };
+    // A new reading only when one of its figures moved, so a still tray is not read again and again.
+    const next = [Math.min(sent, total), total, live.length && sent < total ? Math.round(bps) : 0];
+    if (transfer && next.join() !== reading) {
+      reading = next.join();
+      const [b, t, r] = next;
+      Object.assign(transfer.dataset, { bytes: String(b), total: String(t), rate: String(r), at: String(Date.now()) });
+    }
+    if (!title || !foot || !list || !cancel || !close) return live.length;
     if (live.length) {
       title.textContent =
         processing && sent >= total
           ? sayN("processing n", processing)
           : say("uploaded of", { done, total: items.length - failed });
-      rate.textContent =
-        bps > 0 && sent < total ? say("rate", { rate: human(bps), left: span((total - sent) / bps) }) : "";
     } else {
       title.textContent = failed
         ? say("uploaded failed", { done, failed })
         : say("uploaded of", { done, total: done });
-      rate.textContent = "";
     }
-    foot.replaceChildren(say("bytes of", { sent: human(Math.min(sent, total)), total: human(total) }));
+    foot.replaceChildren();
     if (!live.length && queue.albumHref && done) {
       const a = document.createElement("a");
       a.textContent = say("open the album");
       a.href = queue.albumHref;
-      foot.append(" · ", a);
+      foot.append(a);
     }
+    foot.hidden = !foot.childElementCount;
     cancel.hidden = !live.some((i) => i.state !== "processing");
     close.hidden = live.length > 0;
     label(toggleButton, expanded ? say("hide") : say("details"));
@@ -1031,7 +1027,7 @@ const tray: Tray = (() => {
         list.replaceChildren(...rows);
       }
     }
-    return { sent, total, live: live.length };
+    return live.length;
   };
 
   const draw = () => {
@@ -1043,20 +1039,15 @@ const tray: Tray = (() => {
   const tick = (now: number) => {
     frame = 0;
     if (now - textAt > 250) {
-      target = drawText(now);
+      uploading = drawText(now);
       textAt = now;
     }
-    const goal = target.total ? Math.min(1, target.sent / target.total) : 0;
     const dt = last ? Math.min(100, now - last) : 16;
     last = now;
-    // Ease toward the measurement: fast enough to keep up, slow enough that
-    // a chunk's progress events read as one motion.
+    // Each row eases toward its measurement: fast enough to keep up, slow enough that a chunk's progress events
+    // read as one motion. The tray's own transfer is the kit's to move.
     const ease = 1 - Math.exp(-dt / 140);
-    shown += (goal - shown) * ease;
-    // Close enough, or nothing on its way and the goal behind what is shown
-    // (a file failed or was cancelled): settle, rather than run backwards.
-    if (Math.abs(goal - shown) < 0.0005 || (!target.live && shown > goal)) shown = goal;
-    if (meter) meter.value = shown;
+    let easing = false;
     for (const i of queue.items) {
       if (!i.row || !expanded) continue;
       const m = i.row.meter;
@@ -1065,10 +1056,12 @@ const tray: Tray = (() => {
       } else {
         const g = i.size ? Math.min(1, (i.acked + i.flight) / i.size) : 0;
         const v = Number(m.getAttribute("value") ?? 0);
-        m.value = i.state === "done" ? 1 : v + (g - v) * ease;
+        const to = i.state === "done" ? 1 : Math.abs(g - v) < 0.0005 ? g : v + (g - v) * ease;
+        if (to !== g && i.state !== "done") easing = true;
+        m.value = to;
       }
     }
-    if (target.live || Math.abs(goal - shown) > 0.0005) wake();
+    if (uploading || easing) wake();
     else last = 0;
   };
 
