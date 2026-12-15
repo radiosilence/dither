@@ -505,6 +505,11 @@ name out of public repositories, closes both.
   at a lower priority, with a time limit, and confined by Landlock, seccomp
   and resource limits to the files it was given (see *Videos*).
 - The web process decodes nothing: every picture is made by the worker.
+- A video is kept without converting (already H.264 that plays everywhere,
+  converted by the app, or sent as recorded) only once ffmpeg has decoded
+  every frame and its sound without a single error; otherwise it is
+  converted, so what is served is always either pictures that decode or
+  ffmpeg's own encoding of them. Nothing but the streams survives a remux.
 - Sign-in forms prove they came from this origin the way a browser does
   (`Sec-Fetch-Site`, or an `Origin` naming the host), and every password check
   is limited per address and per account (see *Signing in*).
