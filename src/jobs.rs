@@ -35,7 +35,9 @@ pub const FAILED_TOO_LARGE: &str = "too-large";
 pub const FAILED_UNSUPPORTED: &str = "unsupported";
 pub const FAILED: &str = "failed";
 
-/// A failure key as the pages word it.
+/// Why a job failed, as its row holds it (by its key) and the pages word it.
+/// A worker sends the key; one this side does not know reads as `Other`, so
+/// what a worker sends never reaches a page or the API as it came.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Failure {
     Unreadable,
@@ -58,7 +60,7 @@ impl Failure {
         }
     }
 
-    /// Its key, as the app's JSON names it: one of the `FAILED_*`.
+    /// Its key, as the row and the app's JSON name it: one of the `FAILED_*`.
     pub fn key(self) -> &'static str {
         match self {
             Failure::Unreadable => FAILED_UNREADABLE,
@@ -67,6 +69,37 @@ impl Failure {
             Failure::Unsupported => FAILED_UNSUPPORTED,
             Failure::Other => FAILED,
         }
+    }
+
+    /// The words the API gives for it, which the pages word through gettext
+    /// instead (`templates/macros.html`).
+    pub fn reason(self) -> &'static str {
+        match self {
+            Failure::Unreadable => {
+                "it can't be read: it may be damaged, or of a kind this server doesn't take"
+            }
+            Failure::TooLong => "it's longer than this server takes",
+            Failure::TooLarge => "it's larger than this server takes",
+            Failure::Unsupported => "this server can't process videos",
+            Failure::Other => "it couldn't be processed",
+        }
+    }
+
+    /// The file was at fault, rather than this side.
+    pub fn refused(self) -> bool {
+        self != Failure::Other
+    }
+}
+
+impl rusqlite::types::ToSql for Failure {
+    fn to_sql(&self) -> rusqlite::Result<rusqlite::types::ToSqlOutput<'_>> {
+        Ok(self.key().into())
+    }
+}
+
+impl rusqlite::types::FromSql for Failure {
+    fn column_result(value: rusqlite::types::ValueRef<'_>) -> rusqlite::types::FromSqlResult<Self> {
+        value.as_str().map(Failure::of)
     }
 }
 
@@ -217,33 +250,6 @@ pub struct Hub {
     adopted: tokio::sync::watch::Sender<bool>,
     /// Each worker heard from: when, and what it makes.
     workers: parking_lot::Mutex<HashMap<String, Seen>>,
-}
-
-/// The words the API gives for a failure key, which the pages word through
-/// gettext instead.
-pub fn reason(key: &str) -> &'static str {
-    match key {
-        FAILED_UNREADABLE => {
-            "it can't be read: it may be damaged, or of a kind this server doesn't take"
-        }
-        FAILED_TOO_LONG => "it's longer than this server takes",
-        FAILED_TOO_LARGE => "it's larger than this server takes",
-        FAILED_UNSUPPORTED => "this server can't process videos",
-        _ => "it couldn't be processed",
-    }
-}
-
-/// A key a worker gave, held to the ones the pages word.
-fn known(key: &str) -> &'static str {
-    [
-        FAILED_UNREADABLE,
-        FAILED_TOO_LONG,
-        FAILED_TOO_LARGE,
-        FAILED_UNSUPPORTED,
-    ]
-    .into_iter()
-    .find(|k| *k == key)
-    .unwrap_or(FAILED)
 }
 
 fn now() -> i64 {
@@ -631,16 +637,16 @@ impl Hub {
             }
             outcome => outcome,
         };
-        let (recorded, made, key) = match outcome {
+        let (recorded, made, failure) = match outcome {
             Outcome::Made { made } => {
                 let bytes = made.bytes;
                 let recorded = self.db.finish_job(&owner, name, id, made).await?;
                 if recorded {
                     tracing::info!(job = %id, video, ms, "made");
                 }
-                (recorded, Some(bytes), "")
+                (recorded, Some(bytes), None)
             }
-            Outcome::Stopped => (false, None, ""),
+            Outcome::Stopped => (false, None, None),
             Outcome::Failed { why } if image.attempts < ATTEMPTS => {
                 tracing::warn!(job = %id, worker = %name, attempt = image.attempts, error = %why, "a job failed; it will be tried again");
                 self.later(name, id, &owner, image.attempts).await?;
@@ -649,15 +655,19 @@ impl Hub {
             Outcome::Failed { why } => {
                 tracing::error!(job = %id, worker = %name, error = %why, "a job failed for good");
                 (
-                    self.db.fail_job(&owner, name, id, FAILED).await?,
+                    self.db.fail_job(&owner, name, id, Failure::Other).await?,
                     None,
-                    FAILED,
+                    Some(Failure::Other),
                 )
             }
             Outcome::Refused { key, detail } => {
-                let key = known(&key);
+                let failure = Failure::of(&key);
                 tracing::info!(job = %id, worker = %name, reason = %detail, "a job's file was refused");
-                (self.db.fail_job(&owner, name, id, key).await?, None, key)
+                (
+                    self.db.fail_job(&owner, name, id, failure).await?,
+                    None,
+                    Some(failure),
+                )
             }
         };
         if recorded {
@@ -665,7 +675,7 @@ impl Hub {
             // A refusal is the file's; a failure on this side is not.
             crate::metrics::processed(
                 made.is_some(),
-                made.is_none() && key != FAILED,
+                failure.is_some_and(Failure::refused),
                 video,
                 Duration::from_millis(ms),
                 made.unwrap_or(0),
@@ -958,7 +968,9 @@ mod tests {
 
     #[test]
     fn a_workers_key_is_held_to_the_known_ones() {
-        assert_eq!(known(FAILED_TOO_LARGE), FAILED_TOO_LARGE);
-        assert_eq!(known("<script>"), FAILED);
+        assert_eq!(Failure::of(FAILED_TOO_LARGE), Failure::TooLarge);
+        assert_eq!(Failure::of(FAILED_TOO_LARGE).key(), FAILED_TOO_LARGE);
+        assert_eq!(Failure::of("<script>"), Failure::Other);
+        assert_eq!(Failure::of("<script>").key(), FAILED);
     }
 }

@@ -233,7 +233,9 @@ impl Render for AlbumsPage {
             .collect();
         collection
             .section(CollectionSection::tiles(
-                SectionHeading::new("albums").count(albums.albums.len().to_string()),
+                // The header says what these are and how many; the heading
+                // says only their order, so "albums" is not said three times.
+                SectionHeading::new("newest first"),
                 grid,
                 tiles,
             ))

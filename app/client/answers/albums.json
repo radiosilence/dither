@@ -1,0 +1,25 @@
+{
+  "albums": [
+    {
+      "bytes": 4096,
+      "count": 2,
+      "cover": "i1b2c3d4",
+      "created_at": 1700000000,
+      "description": "by the sea",
+      "href": "/api/albums/a1b2c3d4",
+      "id": "a1b2c3d4",
+      "private": true,
+      "reorder": "/api/albums/a1b2c3d4/order",
+      "set_cover": "/api/albums/a1b2c3d4/cover",
+      "share": "https://dither.test/a/a1b2c3d4",
+      "thumb": "/t/i1b2c3d4.webp",
+      "title": "a trip",
+      "updated_at": 1700000100,
+      "uploads": "/api/albums/a1b2c3d4/uploads"
+    }
+  ],
+  "usage": {
+    "bytes": 4096,
+    "images": 2
+  }
+}

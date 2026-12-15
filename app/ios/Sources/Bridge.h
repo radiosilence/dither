@@ -10,3 +10,7 @@ void dither_photos_loading(unsigned int count);
 /// The Photos picker's answer: the chosen items' paths, one a line, or NULL
 /// for none, and how many chosen it could not hand over (`gui::photos`).
 void dither_photos_picked(const char *paths, unsigned int failed);
+
+/// The share extension has left a share in the app group, on whatever
+/// thread its notification came (`gui::shared`).
+void dither_share_arrived(void);

@@ -1,0 +1,1 @@
+- **An image's failure and status are types.** A failed image carries why as `jobs::Failure`, read from its row, rather than a key each page reads again.

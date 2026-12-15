@@ -362,6 +362,7 @@ with a token rather than a cookie:
 
 ```text
 POST   /api/session                {username, password}     → {token, expires, account}
+POST   /api/session/renew                                   → {token, expires, account}
 DELETE /api/session                                         ends the session
 GET    /api/me                                              → {account, version, public_url, links, limits}
 GET    /api/albums                                          → {albums: [{id, title, thumb, href, uploads, share, …}], usage}
@@ -379,6 +380,14 @@ GET    /api/changes                                         event: change {seen,
 
 The token is a session like a browser's: thirty days, ended by signing out,
 a new password or the account's deletion, and sent as `Authorization: Bearer`.
+In its last week `/api/session/renew` gives a new one of thirty days (before
+then it answers with the token it was sent); the old one is left to run out,
+so an answer lost on the way signs nothing out. The app asks as it opens and
+twice a day while it runs, so one opened or left running stays signed in.
+Renewed as it opens, it ends the old session once the new token is kept;
+renewed while running, it leaves the old one to run out within the week, so
+an upload or the change feed already using it is not cut off. Only a token is
+renewed, never a browser's cookie.
 A request with a token is never a page load, so it needs the `X-Dither` header
 to write as any other. `/api/changes` is a stream that says when something of
 the account's changed and how far each video being made has got, so an app
@@ -449,7 +458,17 @@ HEIC a JPEG with ImageIO. The copies are the app's, deleted once each is sent
 or put away, and what Photos could not hand over (an iCloud original while
 offline) is said. "from files" beside upload opens the Files app. The app
 runs no ffmpeg there, so the setting for converting videos here is not
-offered.
+offered. "Share → dither" from Photos or another app (`app/ios/Share`) copies
+what it is handed into the `group.cc.blit.dither` app group and says to open
+dither, since an extension can neither sign in nor open its app. Once the app
+is in front (or already open beside it, which the extension tells) and signed
+in to an account that writes, it makes an album of each share and opens the
+last. A share stays in the app group until every file is sent, marked with
+the album it goes into, so one iOS stopped halfway is finished into the same
+album at the next launch, and one whose album could not be made is tried
+again. A share is sent as it came: a
+HEIC is made a JPEG with ImageIO, and a video goes to the server as any
+video from a phone does.
 
 ## The web UI
 

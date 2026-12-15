@@ -27,41 +27,19 @@ use axum::Json;
 use axum::extract::{Extension, Path, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 
 use crate::auth::session::Session;
 use crate::db::{AlbumEdit, Image, Status, TEXT_MAX, TITLE_MAX, cut};
 use crate::error::{AppError, AppResult};
-use crate::jobs::Failure;
 use crate::views::{Stats, Totals};
 use crate::web::page::album::{owned, viewer};
 use crate::web::{AppState, paths};
 
-#[derive(Serialize)]
-struct AlbumOut {
-    id: String,
-    title: String,
-    description: String,
-    private: bool,
-    /// The image chosen as its cover, if one was: otherwise its first is.
-    cover: Option<String>,
-    /// The cover's thumbnail, if it has one to show.
-    thumb: Option<String>,
-    count: u64,
-    bytes: u64,
-    created_at: i64,
-    updated_at: i64,
-    /// This album as JSON, where it is edited and deleted.
-    href: String,
-    /// Where its uploads are declared (`api::begin`).
-    uploads: String,
-    /// Where its images' order is put.
-    reorder: String,
-    /// Where its cover is put.
-    set_cover: String,
-    /// Its public page, to share.
-    share: String,
-}
+use super::answers::{
+    AlbumAnswer, AlbumOut, Albums, Deleted, ImageAnswer, ImageOut, Moved, TotalsOut, Usage,
+    ViewsOut,
+};
 
 impl AlbumOut {
     fn new(
@@ -91,49 +69,6 @@ impl AlbumOut {
     }
 }
 
-#[derive(Serialize)]
-struct ImageOut {
-    id: String,
-    album: String,
-    /// `picture` or `video`.
-    kind: &'static str,
-    /// The file's extension, which names its type.
-    ext: &'static str,
-    /// The name it was uploaded under.
-    name: String,
-    caption: String,
-    width: u32,
-    height: u32,
-    bytes: u64,
-    animated: bool,
-    duration_ms: Option<u64>,
-    audio: bool,
-    as_recorded: bool,
-    /// A video asked to be kept as recorded and converted instead, since
-    /// the original could not be kept (MP4 cannot hold it, or it did not decode cleanly): its owner is told.
-    converted_from_recorded: bool,
-    created_at: i64,
-    /// `ready`, `processing` or `failed`.
-    status: &'static str,
-    /// A video being made: thousandths done.
-    progress: Option<u16>,
-    /// Why it could not be made: `unreadable`, `too-long`, `too-large`,
-    /// `unsupported` or `failed`.
-    failure: Option<&'static str>,
-    /// This image as JSON, where its caption is edited.
-    href: String,
-    thumb: String,
-    /// What to show it large by: a picture's display copy where it has one,
-    /// a video's playing copy, otherwise the file.
-    display: String,
-    /// A video's still, as large as a picture's display copy: what to draw
-    /// it by where it cannot play.
-    poster: Option<String>,
-    /// The file as kept.
-    file: String,
-    share: viewer::Links,
-}
-
 impl ImageOut {
     fn new(state: &AppState, i: Image) -> Self {
         let file = paths::original(&i.id, i.kind.ext());
@@ -151,16 +86,17 @@ impl ImageOut {
             poster: i.is_video().then(|| paths::preview(&i.id)),
             display,
             file,
-            kind: if i.is_video() { "video" } else { "picture" },
-            ext: i.kind.ext(),
+            kind: if i.is_video() { "video" } else { "picture" }.into(),
+            ext: i.kind.ext().into(),
             progress: (i.status == Status::Processing)
                 .then(|| state.uploads.jobs.progress(&i.id).unwrap_or(0)),
-            failure: (i.status == Status::Failed).then(|| Failure::of(&i.failure).key()),
+            failure: i.failure.map(|f| f.key().into()),
             status: match i.status {
                 Status::Ready => "ready",
                 Status::Processing => "processing",
                 Status::Failed => "failed",
-            },
+            }
+            .into(),
             id: i.id,
             album: i.album,
             name: i.name,
@@ -178,13 +114,6 @@ impl ImageOut {
     }
 }
 
-#[derive(Serialize)]
-struct TotalsOut {
-    views: u64,
-    visitors: u64,
-    bytes: u64,
-}
-
 impl From<Totals> for TotalsOut {
     fn from(t: Totals) -> Self {
         Self {
@@ -193,18 +122,6 @@ impl From<Totals> for TotalsOut {
             bytes: t.bytes,
         }
     }
-}
-
-/// An image's or album's view counts, as the web UI's owner sees them.
-#[derive(Serialize)]
-struct ViewsOut {
-    /// The last [`crate::views::RECENT_DAYS`] days, today included.
-    recent: TotalsOut,
-    all: TotalsOut,
-    /// Link previews' fetchers by name, most first.
-    shared: Vec<(String, u64)>,
-    /// Sites that linked here, most first; an empty host is other sites.
-    referrers: Vec<(String, u64)>,
 }
 
 impl From<Stats> for ViewsOut {
@@ -226,24 +143,24 @@ async fn views(state: &AppState, target: &str) -> AppResult<ViewsOut> {
 pub async fn albums(
     State(state): State<AppState>,
     Extension(session): Extension<Session>,
-) -> AppResult<Json<serde_json::Value>> {
+) -> AppResult<Json<Albums>> {
     let cards = state.db.cards(&session.username).await?;
     let (images, bytes) = state.db.usage(&session.username).await?;
     let albums: Vec<AlbumOut> = cards
         .into_iter()
         .map(|c| AlbumOut::new(&state, c.album, c.count, c.bytes, c.cover.as_ref()))
         .collect();
-    Ok(Json(serde_json::json!({
-        "albums": albums,
-        "usage": { "images": images, "bytes": bytes },
-    })))
+    Ok(Json(Albums {
+        albums,
+        usage: Usage { images, bytes },
+    }))
 }
 
 pub async fn album(
     State(state): State<AppState>,
     Extension(session): Extension<Session>,
     Path(id): Path<String>,
-) -> AppResult<Json<serde_json::Value>> {
+) -> AppResult<Json<AlbumAnswer>> {
     let album = owned(&state, &session.username, &id).await?;
     let images = state.db.images(&album.id).await?;
     let bytes = images.iter().map(|i| i.stored()).sum();
@@ -259,11 +176,11 @@ pub async fn album(
         .into_iter()
         .map(|i| ImageOut::new(&state, i))
         .collect();
-    Ok(Json(serde_json::json!({
-        "album": out,
-        "images": images,
-        "views": views,
-    })))
+    Ok(Json(AlbumAnswer {
+        album: out,
+        images,
+        views,
+    }))
 }
 
 pub async fn edit_album(
@@ -347,7 +264,7 @@ pub async fn image(
     State(state): State<AppState>,
     Extension(session): Extension<Session>,
     Path(id): Path<String>,
-) -> AppResult<Json<serde_json::Value>> {
+) -> AppResult<Json<ImageAnswer>> {
     if !crate::id::valid(&id) {
         return Err(AppError::NotFound);
     }
@@ -356,10 +273,10 @@ pub async fn image(
         return Err(AppError::NotFound);
     }
     let views = views(&state, &image.id).await?;
-    Ok(Json(serde_json::json!({
-        "image": ImageOut::new(&state, image),
-        "views": views,
-    })))
+    Ok(Json(ImageAnswer {
+        image: ImageOut::new(&state, image),
+        views,
+    }))
 }
 
 #[derive(Deserialize)]
@@ -424,10 +341,12 @@ pub async fn move_images(
         }
     };
     let moved = state.db.move_images(&session.username, m.ids, &to).await?;
-    Ok(
-        Json(serde_json::json!({ "moved": moved, "album": to, "href": paths::api_album(&to) }))
-            .into_response(),
-    )
+    Ok(Json(Moved {
+        moved,
+        href: paths::api_album(&to),
+        album: to,
+    })
+    .into_response())
 }
 
 #[derive(Deserialize)]
@@ -451,5 +370,5 @@ pub async fn delete_images(
     let deleted = state.db.delete_images(&session.username, ids).await?;
     state.uploads.jobs.forget(&deleted).await;
     crate::store::discard(&state.store, &state.db, deleted.clone()).await;
-    Ok(Json(serde_json::json!({ "deleted": deleted })).into_response())
+    Ok(Json(Deleted { deleted }).into_response())
 }

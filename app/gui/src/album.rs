@@ -225,7 +225,9 @@ impl AlbumPage {
             album.title.clone(),
             album.description.clone(),
         );
-        header.trailing(
+        // With the other verbs, not trailing: on a phone the header stacks,
+        // and a trailing menu sat alone on a row of its own.
+        header.action(
             div()
                 .id("album-more")
                 .koan_menu_on_press("album-more-menu", window, cx, move |menu, _, _| {

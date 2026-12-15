@@ -205,6 +205,7 @@ pub fn api_finish(id: &str) -> String {
 // The app's JSON (`api::session`, `api::library`, `api::changes`).
 
 pub const API_SESSION: &str = "/api/session";
+pub const API_SESSION_RENEW: &str = "/api/session/renew";
 pub const API_ME: &str = "/api/me";
 pub const API_ALBUM: &str = "/api/albums/{id}";
 pub const API_ALBUM_ORDER: &str = "/api/albums/{id}/order";

@@ -7,17 +7,19 @@
 //!
 //! ```text
 //! POST   /api/session   {username, password} → {token, expires, account: {username, role}}
+//! POST   /api/session/renew                   → {token, expires, account}: the same token, or a new one in its last week
 //! DELETE /api/session                         → 204
 //! GET    /api/me                              → {account, version, public_url, links, limits}
 //! ```
 
+use axum::Json;
 use axum::extract::{Extension, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
-use axum::{Json, extract};
 use koan_auth::password::Refused;
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 
+use super::answers::{Account, Limits, Me, MeLinks, SignedIn};
 use super::error;
 use crate::auth::session::{SESSION_TTL, Session};
 use crate::error::AppError;
@@ -31,13 +33,6 @@ pub struct SignIn {
     password: String,
 }
 
-#[derive(Serialize)]
-pub(super) struct Account {
-    username: String,
-    /// `admin`, `user` or `readonly`: a readonly account's writes are refused.
-    role: &'static str,
-}
-
 impl Account {
     pub(super) fn of(session: &Session) -> Self {
         Self::named(&session.username, session.role)
@@ -46,7 +41,7 @@ impl Account {
     fn named(username: &str, role: koan_auth::Role) -> Self {
         Self {
             username: username.to_string(),
-            role: role.as_str(),
+            role: role.as_str().to_string(),
         }
     }
 }
@@ -86,11 +81,11 @@ pub async fn sign_in(
                 Err(e) => return AppError::from(e).into_response(),
             };
             tracing::info!(username = %user.username, "an app signed in");
-            Json(serde_json::json!({
-                "token": token,
-                "expires": crate::db::now() / 1000 + SESSION_TTL.as_secs() as i64,
-                "account": Account::named(&user.username, user.role),
-            }))
+            Json(SignedIn {
+                token,
+                expires: crate::db::now() / 1000 + SESSION_TTL.as_secs() as i64,
+                account: Account::named(&user.username, user.role),
+            })
             .into_response()
         }
         Ok(Err(Refused::Wrong)) => {
@@ -105,6 +100,55 @@ pub async fn sign_in(
     }
 }
 
+/// An app's session with at least [`RENEW_WITHIN`] still to run: the one it
+/// sent while that holds, so asking often makes nothing, and otherwise a new
+/// one of [`SESSION_TTL`]. The old one is left to run out rather than ended
+/// here, so an answer lost on the way cannot sign the app out; the app ends
+/// it once the new one is kept. Only a bearer token is renewed: a browser's
+/// cookie session is not traded for a token. A new password still ends
+/// every session, renewed ones too.
+pub async fn renew(
+    State(state): State<AppState>,
+    Extension(session): Extension<Session>,
+    headers: HeaderMap,
+) -> Response {
+    // The session this request was signed in by must be the bearer token's:
+    // with a cookie as well, the session would be the cookie's, and its
+    // account would be given a token.
+    let secret = match crate::auth::session::bearer(&headers) {
+        Some(bearer) if crate::auth::session::secret(&headers) == Some(bearer) => bearer,
+        _ => return error(StatusCode::BAD_REQUEST, "only an app's session is renewed"),
+    };
+    let expires = match state.db.session_expires(secret).await {
+        Ok(Some(expires)) => expires,
+        // Ended between reading it and now.
+        Ok(None) => return error(StatusCode::UNAUTHORIZED, "signed out"),
+        Err(e) => return AppError::from(e).into_response(),
+    };
+    let now = crate::db::now() / 1000;
+    if expires - now > RENEW_WITHIN.as_secs() as i64 {
+        return Json(SignedIn {
+            token: secret.to_string(),
+            expires,
+            account: Account::of(&session),
+        })
+        .into_response();
+    }
+    match state.db.open_session(session.user_id, SESSION_TTL).await {
+        Ok(token) => Json(SignedIn {
+            token,
+            expires: now + SESSION_TTL.as_secs() as i64,
+            account: Account::of(&session),
+        })
+        .into_response(),
+        Err(e) => AppError::from(e).into_response(),
+    }
+}
+
+/// How near its end a session is renewed: a week, so an app opened weekly
+/// never has to sign in again.
+pub const RENEW_WITHIN: std::time::Duration = std::time::Duration::from_secs(7 * 24 * 3600);
+
 /// Ends the session the request carries: what signing out of an app does.
 pub async fn sign_out(State(state): State<AppState>, headers: HeaderMap) -> Response {
     if let Some(secret) = crate::auth::session::secret(&headers)
@@ -115,45 +159,30 @@ pub async fn sign_out(State(state): State<AppState>, headers: HeaderMap) -> Resp
     StatusCode::NO_CONTENT.into_response()
 }
 
-#[derive(Serialize)]
-struct Limits {
-    /// The largest picture taken, in bytes, and in pixels.
-    picture_bytes: u64,
-    pixels: u64,
-    /// The largest video taken, and the longest; `null` when this server
-    /// takes none.
-    video_bytes: Option<u64>,
-    video_seconds: Option<u64>,
-    /// What a chunk of an upload is sent in.
-    chunk: u64,
-}
-
 /// Who the app is signed in as, and what this server takes, so an app can
 /// refuse a file before sending it and know where share links point. `links`
 /// names the addresses no album or image does, so an app knows only this
 /// one and `/api/session`.
-pub async fn me(
-    State(state): State<AppState>,
-    Extension(session): Extension<Session>,
-) -> extract::Json<serde_json::Value> {
+pub async fn me(State(state): State<AppState>, Extension(session): Extension<Session>) -> Json<Me> {
     let videos = state.uploads.max_video_bytes();
-    Json(serde_json::json!({
-        "account": Account::of(&session),
-        "version": env!("CARGO_PKG_VERSION"),
-        "public_url": state.config.public_url,
-        "links": {
-            "albums": paths::API_ALBUMS,
-            "move": paths::API_IMAGES_MOVE,
-            "delete": paths::API_IMAGES_DELETE,
-            "changes": paths::API_CHANGES,
-            "session": paths::API_SESSION,
+    Json(Me {
+        account: Account::of(&session),
+        version: env!("CARGO_PKG_VERSION").to_string(),
+        public_url: state.config.public_url.clone(),
+        links: MeLinks {
+            albums: paths::API_ALBUMS.to_string(),
+            move_images: paths::API_IMAGES_MOVE.to_string(),
+            delete: paths::API_IMAGES_DELETE.to_string(),
+            changes: paths::API_CHANGES.to_string(),
+            session: paths::API_SESSION.to_string(),
+            renew: paths::API_SESSION_RENEW.to_string(),
         },
-        "limits": Limits {
+        limits: Limits {
             picture_bytes: state.config.max_upload_bytes,
             pixels: state.config.max_pixels,
             video_bytes: videos,
             video_seconds: videos.map(|_| state.config.video.max_seconds),
             chunk: CHUNK,
         },
-    }))
+    })
 }

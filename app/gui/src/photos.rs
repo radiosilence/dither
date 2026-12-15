@@ -61,7 +61,7 @@ mod ios {
 
     use dither_client::upload::Files;
     use futures::channel::oneshot;
-    use koan_kit::app::{App, AppContext as _};
+    use koan_kit::app::App;
 
     use crate::library::library;
 

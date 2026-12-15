@@ -21,6 +21,7 @@ use axum::response::IntoResponse;
 use axum::response::sse::Event;
 use futures_util::StreamExt as _;
 
+use super::answers::Change;
 use crate::auth::session::Session;
 use crate::web::AppState;
 use crate::web::stream::Sources;
@@ -41,12 +42,15 @@ pub async fn changes(
         Some((changed, sources))
     });
     let events = paced(changes, Pace::default()).map(|c| {
-        let data = serde_json::json!({
-            "seen": c.seen,
-            "mine": c.mine,
-            "progress": c.progress,
-        });
-        Event::default().event("change").data(data.to_string())
+        let data = Change {
+            seen: c.seen,
+            mine: c.mine,
+            progress: c.progress,
+        };
+        Event::default()
+            .event("change")
+            .json_data(data)
+            .expect("a change is plain data")
     });
     askama_datastar::stream(events)
 }

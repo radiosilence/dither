@@ -1,0 +1,12 @@
+{
+  "image": {
+    "bytes": 4096,
+    "file": "https://dither.test/i1b2c3d4.jpg",
+    "height": 2000,
+    "id": "i1b2c3d4",
+    "page": "https://dither.test/i1b2c3d4",
+    "processing": true,
+    "thumb": "/t/i1b2c3d4.webp",
+    "width": 3000
+  }
+}

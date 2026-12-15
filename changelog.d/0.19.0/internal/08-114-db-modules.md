@@ -1,0 +1,1 @@
+- **The data layer is a module per table.** `src/db/` replaces `src/db.rs`, each module with its tests.

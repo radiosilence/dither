@@ -23,6 +23,7 @@
 //! DELETE /api/uploads/{id}
 //! ```
 
+pub mod answers;
 #[cfg(test)]
 mod app_tests;
 pub mod changes;
@@ -34,20 +35,25 @@ use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::{Extension, Json};
-use serde_json::json;
 
 use crate::auth::session::Session;
 use crate::db::{TITLE_MAX, Upload, cut};
 use crate::error::{AppError, AppResult};
 use crate::upload::{CHUNK, ChunkError, Outcome};
 use crate::web::{AppState, human, paths};
+use answers::{
+    ApiError, Begin, Begun, Finished, FinishedImage, Incomplete, MadeAlbum, Received, UploadStatus,
+};
 
 /// More files than this in one batch is refused: a client can send several.
 const BATCH_MAX: usize = 1000;
 const NAME_MAX: usize = 200;
 
 fn error(status: StatusCode, message: impl Into<String>) -> Response {
-    (status, Json(json!({ "error": message.into() }))).into_response()
+    let error = ApiError {
+        error: message.into(),
+    };
+    (status, Json(error)).into_response()
 }
 
 #[derive(serde::Deserialize, Default)]
@@ -60,18 +66,18 @@ pub async fn create_album(
     State(state): State<AppState>,
     Extension(session): Extension<Session>,
     body: Option<Json<NewAlbum>>,
-) -> AppResult<Json<serde_json::Value>> {
+) -> AppResult<Json<MadeAlbum>> {
     let title = body.map(|b| b.0.title).unwrap_or_default();
     let album = state
         .db
         .create_album(&session.username, &cut(&title, TITLE_MAX))
         .await?;
-    Ok(Json(json!({
-        "id": album.id,
-        "href": paths::album(&album.id),
-        "api": paths::api_album(&album.id),
-        "uploads": paths::api_uploads(&album.id),
-    })))
+    Ok(Json(MadeAlbum {
+        href: paths::album(&album.id),
+        api: paths::api_album(&album.id),
+        uploads: paths::api_uploads(&album.id),
+        id: album.id,
+    }))
 }
 
 #[derive(serde::Deserialize)]
@@ -181,17 +187,17 @@ pub async fn begin(
         .begin_uploads(&session.username, &album, files, batch.as_recorded)
         .await
     {
-        Ok(Some(uploads)) => Json(json!({
-            "uploads": uploads
+        Ok(Some(uploads)) => Json(Begun {
+            uploads: uploads
                 .iter()
-                .map(|u| json!({
-                    "id": u.id,
-                    "url": paths::api_upload(&u.id),
-                    "finish": paths::api_finish(&u.id),
-                }))
-                .collect::<Vec<_>>(),
-            "chunk": CHUNK,
-        }))
+                .map(|u| Begin {
+                    id: u.id.clone(),
+                    url: paths::api_upload(&u.id),
+                    finish: paths::api_finish(&u.id),
+                })
+                .collect(),
+            chunk: CHUNK,
+        })
         .into_response(),
         Ok(None) => error(StatusCode::NOT_FOUND, "no such album"),
         Err(e) => AppError::from(e).into_response(),
@@ -250,9 +256,9 @@ pub async fn chunk(
         .append(&upload, start, len, body.into_data_stream())
         .await
     {
-        Ok(received) => Json(json!({ "received": received })).into_response(),
+        Ok(received) => Json(Received { received }).into_response(),
         Err(ChunkError::Conflict(received)) => {
-            (StatusCode::CONFLICT, Json(json!({ "received": received }))).into_response()
+            (StatusCode::CONFLICT, Json(Received { received })).into_response()
         }
         Err(ChunkError::TooLong) => error(
             StatusCode::PAYLOAD_TOO_LARGE,
@@ -286,14 +292,14 @@ pub async fn status(
     State(state): State<AppState>,
     Extension(session): Extension<Session>,
     Path(id): Path<String>,
-) -> AppResult<Json<serde_json::Value>> {
+) -> AppResult<Json<UploadStatus>> {
     let u = mine(&state, &session, &id).await?;
-    Ok(Json(json!({
-        "received": u.received,
-        "size": u.size,
-        "image": u.image,
-        "error": u.error,
-    })))
+    Ok(Json(UploadStatus {
+        received: u.received,
+        size: u.size,
+        image: u.image,
+        error: u.error,
+    }))
 }
 
 pub async fn finish(
@@ -308,7 +314,10 @@ pub async fn finish(
     if upload.image.is_none() && upload.error.is_none() && upload.received < upload.size {
         return (
             StatusCode::CONFLICT,
-            Json(json!({ "received": upload.received, "error": "the upload is incomplete" })),
+            Json(Incomplete {
+                received: upload.received,
+                error: "the upload is incomplete".into(),
+            }),
         )
             .into_response();
     }
@@ -316,16 +325,18 @@ pub async fn finish(
         Outcome::Done(image) => match state.db.image(&image).await {
             Ok(Some((i, _))) => {
                 let public = &state.config.public_url;
-                Json(json!({ "image": {
-                    "id": i.id,
-                    "page": paths::absolute(public, &paths::image_page(&i.id)),
-                    "file": paths::absolute(public, &paths::original(&i.id, i.kind.ext())),
-                    "thumb": paths::thumb(&i.id),
-                    "width": i.width,
-                    "height": i.height,
-                    "bytes": i.bytes,
-                    "processing": !i.ready(),
-                }}))
+                Json(Finished {
+                    image: FinishedImage {
+                        page: paths::absolute(public, &paths::image_page(&i.id)),
+                        file: paths::absolute(public, &paths::original(&i.id, i.kind.ext())),
+                        thumb: paths::thumb(&i.id),
+                        width: i.width,
+                        height: i.height,
+                        bytes: i.bytes,
+                        processing: !i.ready(),
+                        id: i.id,
+                    },
+                })
                 .into_response()
             }
             // Deleted between finishing and answering.
