@@ -1,0 +1,1 @@
+- **The app stays signed in.** It renews its session when it opens in the session's last week, so an app opened at least weekly never asks for the password again; a new password still signs it out.
