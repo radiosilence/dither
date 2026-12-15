@@ -1,0 +1,1 @@
+- **koan-kit-web 0.13.0.** It adds `Card`, which dither does not use yet; nothing dither draws changes.
