@@ -258,6 +258,8 @@ pub struct MeLinks {
     pub delete: String,
     pub changes: String,
     pub session: String,
+    /// Where an app's session is renewed (`api::session::renew`).
+    pub renew: String,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -412,6 +414,7 @@ mod samples {
                         delete: "/api/images/delete".into(),
                         changes: "/api/changes".into(),
                         session: "/api/session".into(),
+                        renew: "/api/session/renew".into(),
                     },
                     limits: Limits {
                         picture_bytes: 52_428_800,

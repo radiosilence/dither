@@ -126,7 +126,8 @@ pub fn router(state: AppState) -> Router {
         .route(
             paths::API_SESSION,
             axum::routing::delete(api::session::sign_out),
-        );
+        )
+        .route(paths::API_SESSION_RENEW, post(api::session::renew));
     let protected = Router::new()
         .merge(streams)
         .merge(actions)
