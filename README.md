@@ -62,7 +62,9 @@ Safari is the only browser that draws a TIFF, so one is stored as a PNG of the
 same pixels, 16-bit channels included; CMYK becomes RGB and floating-point
 channels become 16-bit, since PNG has neither. A TIFF of several pages keeps
 its first. Camera raw files (DNG, NEF, ARW) are TIFFs too, but their first image
-is usually a small preview, so they are refused.
+is usually a small preview, so they are refused. So are TIFFs with a palette,
+JPEG compression, YCbCr or Lab colour, or grey with transparency, which the
+decoder cannot read or cannot be trusted with.
 
 ### Videos
 

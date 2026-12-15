@@ -168,7 +168,8 @@ msgid "HEIC isn't supported yet: export it as JPEG"
 msgstr ""
 
 #: templates/macros.html
-msgid "It can't be read: it may be damaged."
+msgid ""
+"It can't be read: it may be damaged, or of a kind this server doesn't take."
 msgstr ""
 
 #: templates/macros.html

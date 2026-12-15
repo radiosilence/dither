@@ -62,36 +62,76 @@ pub enum Reject {
 
 fn decoder(bytes: &[u8], source: Source) -> Result<impl ImageDecoder + '_, Reject> {
     if source == Source::Tiff {
-        refuse_raw(bytes)?;
+        open_tiff(bytes)?;
     }
     let mut reader = ImageReader::with_format(Cursor::new(bytes), source.image_format());
     let mut limits = image::Limits::default();
     // A 100-megapixel picture at 16 bits a channel, and a little over.
     limits.max_alloc = Some(1 << 30);
     reader.limits(limits);
-    reader
-        .into_decoder()
-        .map_err(|e| Reject::Broken(format!("the image can't be read: {e}")))
+    reader.into_decoder().map_err(|e| match e {
+        image::ImageError::Unsupported(_) if source == Source::Tiff => {
+            Reject::Unsupported(TIFF_KIND)
+        }
+        e => Reject::Broken(format!("the image can't be read: {e}")),
+    })
 }
 
-/// Refuses a camera's raw file. Most are TIFFs whose first image is a small
-/// preview, which would otherwise be taken for the photo.
-fn refuse_raw(bytes: &[u8]) -> Result<(), Reject> {
-    use tiff::tags::Tag;
+const TIFF_KIND: &str =
+    "this kind of TIFF isn't supported: save it as RGB, without JPEG compression";
+
+/// A TIFF opened at its first image, once it is one `image` decodes rightly
+/// and within its limits.
+fn open_tiff(bytes: &[u8]) -> Result<tiff::decoder::Decoder<Cursor<&[u8]>>, Reject> {
+    use tiff::tags::{CompressionMethod, Predictor, Tag};
     const DNG_VERSION: Tag = Tag::Unknown(50706);
-    let broken = |e| Reject::Broken(format!("the image can't be read: {e}"));
-    let mut tiff = tiff::decoder::Decoder::new(Cursor::new(bytes)).map_err(broken)?;
-    // Bit 0 marks a reduced copy of another image in the file.
+    let refused = |e| match e {
+        tiff::TiffError::UnsupportedError(_) => Reject::Unsupported(TIFF_KIND),
+        e => Reject::Broken(format!("the image can't be read: {e}")),
+    };
+    let mut tiff = tiff::decoder::Decoder::new(Cursor::new(bytes)).map_err(refused)?;
+
+    // A camera's raw file is mostly a TIFF whose first image is a small
+    // preview, marked by bit 0 as a reduced copy of another in the file.
     let reduced = tiff
         .find_tag_unsigned::<u32>(Tag::NewSubfileType)
-        .map_err(broken)?
+        .map_err(refused)?
         .is_some_and(|t| t & 1 == 1);
-    if reduced || tiff.find_tag(DNG_VERSION).map_err(broken)?.is_some() {
+    if reduced || tiff.find_tag(DNG_VERSION).map_err(refused)?.is_some() {
         return Err(Reject::Unsupported(
             "camera raw files aren't supported: export it as JPEG or TIFF",
         ));
     }
-    Ok(())
+
+    // Each JPEG strip has a size of its own, which the decoder allocates
+    // whatever the limits say.
+    let compression = tiff
+        .find_tag_unsigned::<u16>(Tag::Compression)
+        .map_err(refused)?;
+    if compression == Some(CompressionMethod::ModernJPEG.to_u16()) {
+        return Err(Reject::Unsupported(TIFF_KIND));
+    }
+    // The decoder drops channels it has no use for before it undoes the
+    // predictor, which counts them.
+    let predicted = tiff
+        .find_tag_unsigned::<u16>(Tag::Predictor)
+        .map_err(refused)?
+        .is_some_and(|p| p != Predictor::None.to_u16());
+    let samples = tiff
+        .find_tag_unsigned::<u16>(Tag::SamplesPerPixel)
+        .map_err(refused)?
+        .unwrap_or(1);
+    if predicted && samples > tiff.colortype().map_err(refused)?.num_samples() {
+        return Err(Reject::Unsupported(
+            "this TIFF has extra channels dither can't read: save it without them",
+        ));
+    }
+    // A tile may be wider than the image, and its rows are allocated whole.
+    let (width, _) = tiff.dimensions().map_err(refused)?;
+    if tiff.chunk_dimensions().0 > width.max(1 << 16) {
+        return Err(Reject::Broken("the image's tiles are too wide".into()));
+    }
+    Ok(tiff)
 }
 
 fn check_size(w: u32, h: u32, max_pixels: u64) -> Result<(), Reject> {
@@ -246,9 +286,17 @@ pub fn process(bytes: &[u8], max_pixels: u64) -> Result<Processed, Reject> {
 
 /// A TIFF's first image as a PNG, at its own depth up to the 16 bits a
 /// channel PNG holds, with its colour profile when that still describes the
-/// pixels: CMYK ones have been converted to RGB.
+/// pixels: CMYK ones have been converted to RGB. Colours multiplied by their
+/// alpha, which a TIFF may hold and a PNG may not, are divided by it again.
 fn tiff_to_png(bytes: &[u8], max_pixels: u64) -> Result<Vec<u8>, Reject> {
-    let mut decoder = decoder(bytes, Source::Tiff)?;
+    use tiff::tags::{ExtraSamples, Tag};
+    let mut tags = open_tiff(bytes)?;
+    let premultiplied = tags
+        .find_tag_unsigned_vec::<u16>(Tag::ExtraSamples)
+        .ok()
+        .flatten()
+        .is_some_and(|e| e.first() == Some(&ExtraSamples::AssociatedAlpha.to_u16()));
+    let decoder = decoder(bytes, Source::Tiff)?;
     let (w, h) = decoder.dimensions();
     check_size(w, h, max_pixels)?;
     let model: &[u8] = if decoder.color_type().has_color() {
@@ -256,13 +304,15 @@ fn tiff_to_png(bytes: &[u8], max_pixels: u64) -> Result<Vec<u8>, Reject> {
     } else {
         b"GRAY"
     };
-    let icc = decoder
-        .icc_profile()
+    // Not from `decoder`, which holds a profile to the size of the pixels and
+    // so loses a small picture's.
+    let icc = tags
+        .get_tag_u8_vec(Tag::IccProfile)
         .ok()
-        .flatten()
         .filter(|p| p.get(16..20) == Some(model));
     let img = DynamicImage::from_decoder(decoder)
         .map_err(|e| Reject::Broken(format!("the image can't be decoded: {e}")))?;
+    let img = if premultiplied { straight(img) } else { img };
     let img = match img {
         DynamicImage::ImageRgb32F(_) => DynamicImage::ImageRgb16(img.into_rgb16()),
         DynamicImage::ImageRgba32F(_) => DynamicImage::ImageRgba16(img.into_rgba16()),
@@ -276,6 +326,35 @@ fn tiff_to_png(bytes: &[u8], max_pixels: u64) -> Result<Vec<u8>, Reject> {
     img.write_with_encoder(encoder)
         .map_err(|e| Reject::Broken(format!("the image can't be converted: {e}")))?;
     Ok(out)
+}
+
+/// `img` with its colours divided by the alpha they were multiplied by.
+fn straight(mut img: DynamicImage) -> DynamicImage {
+    fn divide(c: u32, a: u32, max: u32) -> u32 {
+        (c * max + a / 2).checked_div(a).unwrap_or(0).min(max)
+    }
+    match &mut img {
+        DynamicImage::ImageRgba8(b) => b.pixels_mut().for_each(|p| {
+            let [colour @ .., a] = &mut p.0;
+            for c in colour {
+                *c = divide((*c).into(), (*a).into(), u8::MAX.into()) as u8;
+            }
+        }),
+        DynamicImage::ImageRgba16(b) => b.pixels_mut().for_each(|p| {
+            let [colour @ .., a] = &mut p.0;
+            for c in colour {
+                *c = divide((*c).into(), (*a).into(), u16::MAX.into()) as u16;
+            }
+        }),
+        DynamicImage::ImageRgba32F(b) => b.pixels_mut().for_each(|p| {
+            let [colour @ .., a] = &mut p.0;
+            for c in colour {
+                *c = if *a > 0.0 { *c / *a } else { 0.0 };
+            }
+        }),
+        _ => {}
+    }
+    img
 }
 
 /// A link preview's size for a `w`×`h` image. An animated one's is made from
@@ -781,6 +860,66 @@ mod tests {
         let p = process(&tiff(8, 8, &[(34675, &profile)], 1, 0), 1_000_000).unwrap();
         let mut decoder = decoder(&p.original, Source::Png).unwrap();
         assert_eq!(decoder.icc_profile().unwrap(), None);
+    }
+
+    #[test]
+    fn a_small_tiff_keeps_a_profile_larger_than_its_pixels() {
+        let mut profile = vec![0u8; 3000];
+        profile[16..20].copy_from_slice(b"RGB ");
+        let p = process(&tiff(8, 8, &[(34675, &profile)], 1, 0), 1_000_000).unwrap();
+        let mut decoder = decoder(&p.original, Source::Png).unwrap();
+        assert_eq!(decoder.icc_profile().unwrap(), Some(profile));
+    }
+
+    /// An 8×8 TIFF of one colour in four channels, with `tags` set over the
+    /// encoder's own.
+    fn four_channels(colour: [u8; 4], tags: &[(tiff::tags::Tag, u16)]) -> Vec<u8> {
+        let mut out = Cursor::new(Vec::new());
+        let mut encoder = tiff::encoder::TiffEncoder::new(&mut out).unwrap();
+        let mut image = encoder
+            .new_image::<tiff::encoder::colortype::RGBA8>(8, 8)
+            .unwrap();
+        for (tag, value) in tags {
+            image.encoder().write_tag(*tag, *value).unwrap();
+        }
+        image.write_data(&colour.repeat(64)).unwrap();
+        out.into_inner()
+    }
+
+    #[test]
+    fn a_tiff_premultiplied_by_its_alpha_is_stored_straight() {
+        use tiff::tags::Tag;
+        for (extra, colour) in [(1, [255, 128, 0, 128]), (2, [128, 64, 0, 128])] {
+            let input = four_channels([128, 64, 0, 128], &[(Tag::ExtraSamples, extra)]);
+            let p = process(&input, 1_000_000).unwrap();
+            let stored = image::load_from_memory(&p.original).unwrap().into_rgba8();
+            assert_eq!(stored.get_pixel(3, 3).0, colour, "ExtraSamples {extra}");
+        }
+        let clear = four_channels([0; 4], &[(Tag::ExtraSamples, 1)]);
+        assert!(process(&clear, 1_000_000).is_ok());
+    }
+
+    #[test]
+    fn a_tiff_the_decoder_would_misread_is_refused_as_unsupported() {
+        use tiff::tags::Tag;
+        let refused: [&[(Tag, u16)]; 3] = [
+            // A channel that is no alpha, under a predictor.
+            &[(Tag::ExtraSamples, 0), (Tag::Predictor, 2)],
+            // JPEG strips, then YCbCr.
+            &[(Tag::Compression, 7)],
+            &[(Tag::ExtraSamples, 0), (Tag::PhotometricInterpretation, 6)],
+        ];
+        for tags in refused {
+            let err = process(&four_channels([9; 4], tags), 1_000_000)
+                .err()
+                .unwrap();
+            assert!(matches!(err, Reject::Unsupported(_)), "{tags:?}: {err}");
+        }
+        // The same channel with no predictor is only left out.
+        let plain = four_channels([9, 8, 7, 6], &[(Tag::ExtraSamples, 0)]);
+        let p = process(&plain, 1_000_000).unwrap();
+        let stored = image::load_from_memory(&p.original).unwrap().into_rgb8();
+        assert_eq!(stored.get_pixel(3, 3).0, [9, 8, 7]);
     }
 
     #[test]

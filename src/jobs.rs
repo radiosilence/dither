@@ -206,7 +206,9 @@ pub struct Hub {
 /// gettext instead.
 pub fn reason(key: &str) -> &'static str {
     match key {
-        FAILED_UNREADABLE => "it can't be read: it may be damaged",
+        FAILED_UNREADABLE => {
+            "it can't be read: it may be damaged, or of a kind this server doesn't take"
+        }
         FAILED_TOO_LONG => "it's longer than this server takes",
         FAILED_TOO_LARGE => "it's larger than this server takes",
         FAILED_UNSUPPORTED => "this server can't process videos",
