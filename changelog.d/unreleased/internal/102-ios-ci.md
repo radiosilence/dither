@@ -1,1 +1,0 @@
-- **TestFlight from main only, and the whole Xcode log kept when a build fails.** The app's pull request uploaded too while it was open; a failed simulator build, archive or export now keeps xcodebuild's full log as an artifact.
