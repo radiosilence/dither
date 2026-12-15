@@ -292,14 +292,6 @@ function selecting(on: boolean) {
   paintSelection();
 }
 
-// Enter in a tile's box would submit the selection through its first submit,
-// the cover.
-document.addEventListener("keydown", (ev) => {
-  const box = ev.target;
-  if (ev.key === "Enter" && box instanceof HTMLInputElement && box.name === "ids" && box.form?.id === "chosen")
-    ev.preventDefault();
-});
-
 function toggle(id: string) {
   if (selected.has(id)) selected.delete(id);
   else selected.add(id);

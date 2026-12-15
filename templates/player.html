@@ -4,7 +4,7 @@
    keeps it from being reshaped into another video's. #}
 {% macro clip(c) %}<div id="player-{{ c.id }}" class="player{% if c.looping %} looping{% endif %}" data-player data-ignore-morph data-length="{{ c.seconds }}" data-title="{% if c.title.is_empty() %}{{ __("a video") }}{% else %}{{ c.title }}{% endif %}">
   <video src="{{ c.src }}" poster="{{ c.poster }}" width="{{ c.width }}" height="{{ c.height }}" preload="metadata" playsinline controls{% if c.looping %} muted loop{% endif %}></video>
-  {{ kit::Button::quiet(__p("Button: start a video", "play")).icon_only(kit::icon::PLAY).class("player-start").data("act", "play").attr("hidden", "") }}
+  {{ kit::Button::over(__p("Button: start a video", "play")).icon_only(kit::icon::PLAY).class("player-start").data("act", "play").attr("hidden", "") }}
   {{ kit::Spinner::new().large().over().class("player-busy") }}
   <span class="player-jump" aria-hidden="true"></span>
   <p class="player-failed" hidden>{{ __("This video can't play here.") }} <a href="{{ c.file }}" download>{{ __("Download it") }}</a></p>
