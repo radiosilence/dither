@@ -33,6 +33,8 @@ targets:
         TARGETED_DEVICE_FAMILY: "1,2"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         INFOPLIST_FILE: Info.plist
+        # The Rust functions the Swift calls, declared as C.
+        SWIFT_OBJC_BRIDGING_HEADER: Sources/Bridge.h
         # `app:ios-lib <platform>` stages the Rust archive per SDK.
         LIBRARY_SEARCH_PATHS: $(SRCROOT)/../target/gui-link/$(PLATFORM_NAME)
         # A static library carries none of the frameworks its Rust links
@@ -44,3 +46,4 @@ targets:
           -framework CoreFoundation -framework CoreGraphics
           -framework Security -framework SystemConfiguration
           -framework SafariServices -framework UniformTypeIdentifiers
+          -framework ImageIO

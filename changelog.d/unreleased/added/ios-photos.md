@@ -1,0 +1,1 @@
+- **The iOS app uploads from Photos.** Upload opens Apple's Photos picker, which asks for no access to the library and hands over a HEIC photo as a JPEG and a video as H.264; with videos kept as recorded it sends the originals, and a HEIC is made a JPEG with ImageIO. The setting for converting videos on the device is no longer shown on a phone, which runs no ffmpeg.

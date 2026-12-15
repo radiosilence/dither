@@ -1,8 +1,126 @@
 // dither's iOS entry: GPUI owns the application delegate and the run loop,
 // so all there is to do is hand over to the Rust library
-// (`dither_gui_main` in app/gui/src/lib.rs), which does not return.
+// (`dither_gui_main` in app/gui/src/lib.rs), which does not return. The Rust
+// functions called here are declared in Bridge.h.
+//
+// It also holds what Rust asks of UIKit that GPUI does not offer: Apple's
+// Photos picker, for choosing what to upload (`gui::photos`).
 
-@_silgen_name("dither_gui_main")
-private func ditherGuiMain()
+import PhotosUI
+import UIKit
+import UniformTypeIdentifiers
 
-ditherGuiMain()
+/// The paths copied out of Photos, from the item providers' queues.
+private final class Copies: @unchecked Sendable {
+    private let lock = NSLock()
+    private var paths: [(Int, String)] = []
+
+    func add(_ index: Int, _ path: String) {
+        lock.lock()
+        paths.append((index, path))
+        lock.unlock()
+    }
+
+    /// One a line, in the order they were chosen.
+    func joined() -> String {
+        lock.lock()
+        defer { lock.unlock() }
+        return paths.sorted { $0.0 < $1.0 }.map(\.1).joined(separator: "\n")
+    }
+}
+
+/// Apple's Photos picker. It runs outside the app, so it asks for no access
+/// to the library. In its compatible mode it hands over a HEIC photo as a
+/// JPEG and an HEVC video as H.264; asked for originals, it hands over what
+/// was recorded. Each choice is copied into
+/// `tmp/dither-picked`, since the system deletes its own file when the
+/// handler returns, and the paths go back to Rust in one call.
+@MainActor
+private final class PhotoPicker: NSObject {
+    static let shared = PhotoPicker()
+
+    func present(originals: Bool) {
+        var configuration = PHPickerConfiguration()
+        configuration.selectionLimit = 0
+        configuration.filter = .any(of: [.images, .videos])
+        configuration.preferredAssetRepresentationMode = originals ? .current : .compatible
+        configuration.selection = .ordered
+        let picker = PHPickerViewController(configuration: configuration)
+        picker.delegate = self
+        guard let top = Self.top() else {
+            dither_photos_picked(nil)
+            return
+        }
+        top.present(picker, animated: true)
+    }
+
+    /// The controller in front, to present over.
+    private static func top() -> UIViewController? {
+        let windows = UIApplication.shared.connectedScenes
+            .compactMap { $0 as? UIWindowScene }
+            .flatMap(\.windows)
+        var top = (windows.first { $0.isKeyWindow } ?? windows.first)?.rootViewController
+        while let presented = top?.presentedViewController {
+            top = presented
+        }
+        return top
+    }
+
+    /// What to ask a provider for: a video as a movie, a picture as a JPEG
+    /// where it has one, else as whatever image it is, which Rust converts.
+    private static func type(of provider: NSItemProvider) -> UTType? {
+        [UTType.movie, .jpeg, .image].first {
+            provider.hasItemConformingToTypeIdentifier($0.identifier)
+        }
+    }
+}
+
+// UIKit calls the delegate on the main thread.
+extension PhotoPicker: @preconcurrency PHPickerViewControllerDelegate {
+    func picker(
+        _ picker: PHPickerViewController,
+        didFinishPicking results: [PHPickerResult]
+    ) {
+        let providers = results.map(\.itemProvider)
+        picker.dismiss(animated: true)
+        let folder = FileManager.default.temporaryDirectory
+            .appendingPathComponent("dither-picked", isDirectory: true)
+        let copies = Copies()
+        let group = DispatchGroup()
+        for (index, provider) in providers.enumerated() {
+            guard let type = Self.type(of: provider) else { continue }
+            group.enter()
+            provider.loadFileRepresentation(forTypeIdentifier: type.identifier) { url, _ in
+                defer { group.leave() }
+                guard let url else { return }
+                let into = folder.appendingPathComponent(UUID().uuidString, isDirectory: true)
+                let name = url.lastPathComponent
+                    .replacingOccurrences(of: "\n", with: " ")
+                    .replacingOccurrences(of: "\r", with: " ")
+                let to = into.appendingPathComponent(name)
+                do {
+                    try FileManager.default.createDirectory(
+                        at: into, withIntermediateDirectories: true)
+                    try FileManager.default.copyItem(at: url, to: to)
+                    copies.add(index, to.path)
+                } catch {
+                    NSLog("dither: couldn't copy a chosen item: \(error)")
+                }
+            }
+        }
+        group.notify(queue: .main) {
+            copies.joined().withCString { dither_photos_picked($0) }
+        }
+    }
+}
+
+/// Shows the Photos picker, handing over originals with `originals`; called
+/// by Rust on the main thread.
+@_cdecl("dither_pick_photos")
+func ditherPickPhotos(_ originals: Bool) {
+    MainActor.assumeIsolated {
+        PhotoPicker.shared.present(originals: originals)
+    }
+}
+
+dither_gui_main()

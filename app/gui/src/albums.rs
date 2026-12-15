@@ -57,14 +57,9 @@ pub fn new_album(window: &mut Window, cx: &mut App) {
 
 /// Asks for files, then makes an album of them and opens it.
 pub fn upload_new(cx: &mut App) {
-    let picked = cx.prompt_for_paths(PathPromptOptions {
-        files: true,
-        directories: false,
-        multiple: true,
-        prompt: Some("upload".into()),
-    });
+    let picked = crate::photos::choose(cx);
     cx.spawn(async move |cx| {
-        let Ok(Ok(Some(paths))) = picked.await else {
+        let Some(paths) = picked.await else {
             return;
         };
         cx.update(|cx| {

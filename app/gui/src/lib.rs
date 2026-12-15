@@ -11,6 +11,7 @@ pub mod albums;
 pub mod demo;
 pub mod image_page;
 pub mod library;
+pub mod photos;
 pub mod pictures;
 pub mod sending;
 pub mod settings;
@@ -54,6 +55,7 @@ pub extern "C" fn dither_gui_main() {
 /// Runs the app until its window closes.
 pub fn run() {
     let application = koan_kit::app::platform::application().with_assets(theme::icons::Assets);
+    photos::sweep();
     application.run(|cx: &mut App| {
         theme::init(cx);
         install(cx);

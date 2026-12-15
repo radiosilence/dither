@@ -558,6 +558,11 @@ pub fn heif_to_jpeg(from: &Path, to: &Path, tools: Option<&Tools>) -> Result<(),
         to.to_str().ok_or("its path isn't text")?,
     );
     let mut tried = Vec::new();
+    #[cfg(target_os = "ios")]
+    match crate::imageio::to_jpeg(from, to) {
+        Ok(()) => return Ok(()),
+        Err(e) => tried.push(e),
+    }
     if let Some(sips) = locate("sips", None) {
         match output(
             &sips,

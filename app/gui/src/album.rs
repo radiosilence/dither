@@ -135,15 +135,10 @@ impl AlbumPage {
     }
 
     fn upload(&self, cx: &mut Context<Self>) {
-        let picked = cx.prompt_for_paths(PathPromptOptions {
-            files: true,
-            directories: false,
-            multiple: true,
-            prompt: Some("upload".into()),
-        });
+        let picked = crate::photos::choose(cx);
         let id = self.id.clone();
         cx.spawn(async move |this, cx| {
-            let Ok(Ok(Some(paths))) = picked.await else {
+            let Some(paths) = picked.await else {
                 return;
             };
             this.update(cx, |page, cx| {

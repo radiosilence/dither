@@ -440,9 +440,13 @@ of the demo albums (`dither-ios-shots`); on main it sends a build to
 TestFlight once the App Store Connect key's three secrets and the
 `APPLE_TEAM_ID` variable are set, signing as kōan's CI does
 (`IOS_CERTIFICATE_P12` and `IOS_CERTIFICATE_PASSWORD`, when set, keep it from
-making a certificate each run). On a phone the app cannot run ffmpeg or
-convert HEIC, so videos go as they are for the server to convert, and its file
-picker is the Files app's.
+making a certificate each run). On a phone, upload chooses from Photos
+through Apple's picker, which runs outside the app and so asks for no access
+to the library. It hands over Photos' compatible copies, a HEIC photo as a
+JPEG and an HEVC video as H.264, which the server only checks; with videos
+kept as recorded it hands over the originals instead, and the app makes a
+HEIC a JPEG with ImageIO. The app runs no ffmpeg there, so the setting for
+converting videos here is not offered.
 
 ## The web UI
 
