@@ -3,7 +3,8 @@
 //! send whole to a phone, and a JPEG for link previews.
 //!
 //! A TIFF becomes a PNG of the same pixels first, since most browsers cannot
-//! draw one, and is a PNG from there on.
+//! draw one, and is a PNG from there on. The TIFF itself is kept too, as it
+//! came, for its owner alone (`jobs::Hub::end`).
 //!
 //! Derived copies are lossy WebP: a third smaller than JPEG at the same
 //! quality, and they keep transparency. They carry the original's colour

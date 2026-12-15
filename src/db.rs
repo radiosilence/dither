@@ -39,6 +39,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0004_sessions.sql"),
     include_str!("../migrations/0005_views.sql"),
     include_str!("../migrations/0006_accounts.sql"),
+    include_str!("../migrations/0007_tiff.sql"),
 ];
 
 /// Idle connections kept: more than the service's usual concurrency, so the
@@ -330,6 +331,8 @@ pub struct Image {
     pub attempts: u32,
     /// A video kept as recorded, rather than converted to H.264.
     pub as_recorded: bool,
+    /// Uploaded as a TIFF, kept for its owner beside the PNG made of it.
+    pub tiff: bool,
 }
 
 /// Whether an image's copies are there to serve. A picture is ready when its
@@ -401,6 +404,7 @@ impl Image {
             failure: r.get("failure")?,
             attempts: r.get("attempts")?,
             as_recorded: r.get("as_recorded")?,
+            tiff: r.get("tiff")?,
         })
     }
 
@@ -462,6 +466,7 @@ pub struct NewJob {
     pub id: String,
     pub kind: Kind,
     pub bytes: u64,
+    pub tiff: bool,
 }
 
 /// What a worker made of a job: what its row records once it is ready.
@@ -916,8 +921,8 @@ impl Db {
                 return Ok(false);
             };
             tx.execute(
-                "INSERT INTO images (id, album, position, kind, width, height, bytes, sha256, name, created_at, state, as_recorded) \
-                 VALUES (?1, ?2, ?3, ?4, 0, 0, ?5, X'', ?6, ?7, 'processing', ?8)",
+                "INSERT INTO images (id, album, position, kind, width, height, bytes, sha256, name, created_at, state, as_recorded, tiff) \
+                 VALUES (?1, ?2, ?3, ?4, 0, 0, ?5, X'', ?6, ?7, 'processing', ?8, ?9)",
                 params![
                     job.id,
                     album,
@@ -927,6 +932,7 @@ impl Db {
                     name,
                     now(),
                     as_recorded,
+                    job.tiff,
                 ],
             )?;
             tx.execute(
@@ -1678,6 +1684,7 @@ pub mod tests {
             id: image.to_string(),
             kind: Kind::Jpeg,
             bytes: 1234,
+            tiff: false,
         };
         if !db.begin_job(owner, upload, job).await.unwrap() {
             return false;
@@ -1988,6 +1995,7 @@ pub mod tests {
             id: "MAKING0000".into(),
             kind: Kind::Jpeg,
             bytes: 1,
+            tiff: false,
         };
         assert!(db.begin_job("ann", &uploads[0].id, job).await.unwrap());
         // Recorded before they are written, and the row stands: the sweep
@@ -2027,6 +2035,7 @@ pub mod tests {
                 id: id.into(),
                 kind,
                 bytes: 1,
+                tiff: false,
             };
             assert!(db.begin_job("ann", &upload.id, job).await.unwrap());
         }

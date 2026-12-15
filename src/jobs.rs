@@ -644,7 +644,11 @@ impl Hub {
                 Duration::from_millis(ms),
                 made.unwrap_or(0),
             );
-            self.gone(id, made.is_some()).await;
+            if made.is_some() && image.tiff {
+                self.keep_tiff(id).await;
+            } else {
+                self.gone(id, made.is_some()).await;
+            }
             let _ = self.ended.send((id.to_string(), made.is_some()));
             return Ok(());
         }
@@ -700,6 +704,19 @@ impl Hub {
         let _ = self.store.delete(&upload(id)).await;
         if !kept {
             store::discard(&self.store, &self.db, vec![id.to_string()]).await;
+        }
+    }
+
+    /// Move made image `id`'s upload, a TIFF, to where it is kept. One that
+    /// cannot be moved stays an upload, which the sweep tries again.
+    async fn keep_tiff(&self, id: &str) {
+        if let Err(e) = self.store.rename(&upload(id), &store::tiff(id)).await {
+            tracing::warn!(image = %id, error = %e, "keeping a TIFF failed; the sweep will retry");
+            return;
+        }
+        // Deleted meanwhile: its copies may have gone before this arrived.
+        if matches!(self.db.image(id).await, Ok(None)) {
+            self.gone(id, false).await;
         }
     }
 
@@ -790,6 +807,10 @@ impl Hub {
             for key in uploads {
                 let id = key.filename().unwrap_or_default().to_string();
                 let waiting = match self.db.image(&id).await {
+                    Ok(Some((image, _))) if image.ready() && image.tiff => {
+                        self.keep_tiff(&id).await;
+                        continue;
+                    }
                     Ok(Some((image, _))) => image.status == crate::db::Status::Processing,
                     Ok(None) => false,
                     Err(_) => true,

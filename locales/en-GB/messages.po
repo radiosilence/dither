@@ -188,13 +188,14 @@ msgstr ""
 msgid ""
 "JPEG, PNG, GIF, WebP or TIFF up to %{max} each, and videos up to %{video}. "
 "Where a photo or video was taken and what took it are removed before "
-"anything is stored."
+"anything is stored, except in a TIFF itself, which only you can download."
 msgstr ""
 
 #: templates/albums/page.html
 msgid ""
 "JPEG, PNG, GIF, WebP or TIFF, up to %{max} each. Where a photo was taken and "
-"what took it are removed before anything is stored."
+"what took it are removed before anything is stored, except in a TIFF itself, "
+"which only you can download."
 msgstr ""
 
 #: templates/album/moved.html
@@ -425,6 +426,10 @@ msgstr ""
 
 #: templates/album/viewer/body.html
 msgid "download"
+msgstr ""
+
+#: templates/album/viewer/body.html
+msgid "download TIFF"
 msgstr ""
 
 #: templates/layout.html

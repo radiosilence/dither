@@ -116,6 +116,7 @@ pub const ALBUM_COVER: &str = "/albums/{id}/cover";
 pub const ALBUM_DELETE: &str = "/albums/{id}/delete";
 pub const ALBUM_MOVER: &str = "/albums/{id}/mover";
 pub const VIEWER: &str = "/images/{id}/view";
+pub const TIFF: &str = "/images/{id}/tiff";
 pub const CAPTION: &str = "/images/{id}/caption";
 pub const MOVE: &str = "/images/move";
 pub const DELETE_IMAGES: &str = "/images/delete";
@@ -162,6 +163,11 @@ pub fn album_mover_base(album: &str) -> String {
 /// An image in the album page's viewer.
 pub fn viewer(image: &str) -> String {
     format!("/images/{image}/view")
+}
+
+/// The TIFF an image was uploaded as, for its owner.
+pub fn tiff(image: &str) -> String {
+    format!("/images/{image}/tiff")
 }
 
 pub fn caption(image: &str) -> String {
@@ -264,6 +270,7 @@ mod tests {
         assert_eq!(album_cover("x"), filled(ALBUM_COVER, "x"));
         assert_eq!(album_mover_base("x"), filled(ALBUM_MOVER, "x"));
         assert_eq!(viewer("x"), filled(VIEWER, "x"));
+        assert_eq!(tiff("x"), filled(TIFF, "x"));
         assert_eq!(caption("x"), filled(CAPTION, "x"));
         assert_eq!(public_album("x"), filled(PUBLIC_ALBUM, "x"));
         assert_eq!(api_uploads("x"), filled(API_UPLOADS, "x"));

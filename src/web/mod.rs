@@ -74,6 +74,7 @@ pub fn router(state: AppState) -> Router {
         .route(paths::ALBUM_DELETE, post(album::delete))
         .route(paths::ALBUM_MOVER, get(album::mover::mover))
         .route(paths::VIEWER, get(album::viewer::view))
+        .route(paths::TIFF, get(album::viewer::tiff))
         .route(paths::CAPTION, post(album::caption))
         .route(paths::MOVE, post(album::mover::move_images))
         .route(paths::DELETE_IMAGES, post(album::delete_images))

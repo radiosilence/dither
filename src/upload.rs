@@ -35,7 +35,7 @@ use tokio::sync::{Mutex, OwnedMutexGuard, watch};
 use crate::db::{Db, NewJob, Upload};
 use crate::jobs::{self, Hub};
 use crate::media;
-use crate::sanitize::Kind;
+use crate::sanitize::{Kind, Source};
 use crate::store::{self, Store};
 
 use crate::media::HEAD;
@@ -377,7 +377,7 @@ impl Uploads {
             _ => return self.recount(&upload).await,
         }
         let video = crate::sanitize::sniff_video(&head).is_some();
-        let kind = if video {
+        let (kind, tiff) = if video {
             let Some(max) = self.max_video_bytes() else {
                 return self
                     .reject(&upload, "this server doesn't take videos".into())
@@ -391,7 +391,7 @@ impl Uploads {
                 );
                 return self.reject(&upload, why).await;
             }
-            Kind::Mp4
+            (Kind::Mp4, false)
         } else {
             // Begun as a video, perhaps, but not one: held to the image limit.
             if upload.size > self.max_image_bytes {
@@ -418,7 +418,7 @@ impl Uploads {
                 return self.reject(&upload, why).await;
             }
             match crate::sanitize::sniff(&head) {
-                Ok(source) => source.kind(),
+                Ok(source) => (source.kind(), source == Source::Tiff),
                 Err(why) => return self.reject(&upload, why.into()).await,
             }
         };
@@ -434,6 +434,7 @@ impl Uploads {
             id: id.clone(),
             kind,
             bytes: upload.size,
+            tiff,
         };
         // Not recorded: the stored copy goes, and the file stays to try again.
         let put_back = || async {
