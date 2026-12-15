@@ -106,9 +106,52 @@ function api(method: string, url: string, data?: unknown) {
   return fetch(url, init);
 }
 
-/** A JSON answer's fields, or none when it carried no JSON. */
-async function json<T>(res: Response) {
-  return (await res.json().catch(() => ({}))) as Partial<T>;
+/**
+ * A JSON answer as an object whose fields are read through `text` and
+ * `count`, which give a field only when it has the type the script needs. An
+ * answer that is not JSON, or not an object, reads as one with no fields, so a
+ * malformed answer takes the same path as a refused request rather than
+ * reaching the script as a value of the wrong type. The answers are the
+ * server's `web::api::answers`.
+ */
+async function answer(res: Response): Promise<Record<string, unknown>> {
+  return fields(await res.json().catch(() => null));
+}
+
+/** Parsed JSON as an object's fields, or none when it is not an object. */
+function fields(body: unknown): Record<string, unknown> {
+  return typeof body === "object" && body !== null && !Array.isArray(body) ? { ...body } : {};
+}
+
+/** A field of an answer, if it is a string. */
+function text(of: Record<string, unknown>, key: string): string | undefined {
+  const v = of[key];
+  return typeof v === "string" ? v : undefined;
+}
+
+/** A field of an answer, if it is a whole number of zero or more. */
+function count(of: Record<string, unknown>, key: string): number | undefined {
+  const v = of[key];
+  return typeof v === "number" && Number.isSafeInteger(v) && v >= 0 ? v : undefined;
+}
+
+/**
+ * `Begun`'s uploads, one address and finish address per file, or nothing
+ * unless every entry has both and there is one per file sent.
+ */
+function begun(of: Record<string, unknown>, files: number): { url: string; finish: string }[] | undefined {
+  const list = of["uploads"];
+  if (!Array.isArray(list) || list.length !== files) return undefined;
+  const out: { url: string; finish: string }[] = [];
+  for (const entry of list) {
+    if (typeof entry !== "object" || entry === null) return undefined;
+    const fields: Record<string, unknown> = { ...entry };
+    const url = text(fields, "url");
+    const finish = text(fields, "finish");
+    if (url === undefined || finish === undefined) return undefined;
+    out.push({ url, finish });
+  }
+  return out;
 }
 
 // ── Messages over the page ───────────────────────────────────────────────
@@ -360,8 +403,8 @@ document.addEventListener("click", async (ev) => {
   else if (t.closest("[data-select-done]")) selecting(false);
   else if (t.closest("[data-new-album]")) {
     const res = await api("POST", albumsApi(), {});
-    const answer = await json<{ href: string }>(res);
-    if (res.ok && answer.href) location.href = answer.href;
+    const href = text(await answer(res), "href");
+    if (res.ok && href) location.href = href;
     else flash(say("album failed"), true);
   } else if (t.closest("[data-pick]")) {
     $<HTMLInputElement>("#pick")?.click();
@@ -673,11 +716,12 @@ async function target(running: boolean) {
   if (running && queue.album) return queue.album;
   making = (async () => {
     const res = await api("POST", albumsApi(), {});
-    const answer = await json<{ uploads: string; href: string }>(res);
-    if (!res.ok || !answer.uploads) throw new Failure(say("album failed"), false);
-    queue.album = answer.uploads;
-    queue.albumHref = answer.href ?? null;
-    return answer.uploads;
+    const made = await answer(res);
+    const uploads = text(made, "uploads");
+    if (!res.ok || !uploads) throw new Failure(say("album failed"), false);
+    queue.album = uploads;
+    queue.albumHref = text(made, "href") ?? null;
+    return uploads;
   })();
   try {
     return await making;
@@ -734,9 +778,10 @@ async function add(list: FileList | File[]) {
       files: go.map((i) => ({ name: i.name, size: i.size, type: i.file.type })),
       as_recorded: $<HTMLInputElement>("[data-as-recorded] input")?.checked ?? false,
     });
-    const answer = await json<{ uploads: { url: string; finish: string }[]; error: string }>(res);
-    if (!res.ok || !answer.uploads) throw new Failure(answer.error || say("refused", { status: res.status }), false);
-    answer.uploads.forEach((u, n) => {
+    const said = await answer(res);
+    const each = res.ok ? begun(said, go.length) : undefined;
+    if (!each) throw new Failure(text(said, "error") || say("refused", { status: res.status }), false);
+    each.forEach((u, n) => {
       const item = go[n];
       if (item) {
         item.url = u.url;
@@ -776,18 +821,20 @@ function put(item: Item, start: number, end: number) {
     };
     xhr.onload = () => {
       item.flight = 0;
-      let answer: { received?: number; error?: string } = {};
+      let said: Record<string, unknown> = {};
       try {
-        answer = JSON.parse(xhr.responseText) as typeof answer;
+        said = fields(JSON.parse(xhr.responseText));
       } catch {}
+      const received = count(said, "received");
+      const error = text(said, "error");
       // A 409 says where the server got to; anything without a place to
       // resume from is an answer, not a resume point.
-      if (xhr.status === 200 || (xhr.status === 409 && typeof answer.received === "number")) {
-        resolve(answer.received ?? start);
+      if (xhr.status === 200 || (xhr.status === 409 && received !== undefined)) {
+        resolve(received ?? start);
       } else if (xhr.status === 401) reject(new Failure(say("signed out"), false));
       else if (retryable(xhr.status))
-        reject(new Failure(answer.error || say("server failed", { status: xhr.status }), true));
-      else reject(new Failure(answer.error || say("refused", { status: xhr.status }), false));
+        reject(new Failure(error || say("server failed", { status: xhr.status }), true));
+      else reject(new Failure(error || say("refused", { status: xhr.status }), false));
     };
     xhr.onerror = () => {
       item.flight = 0;
@@ -823,17 +870,18 @@ async function send(item: Item) {
         const res = await api("POST", item.finish ?? "").catch(() => {
           throw new Failure(say("dropped"), true);
         });
-        const answer = await json<{ received: number; error: string }>(res);
+        const said = await answer(res);
         if (res.ok) {
           item.state = "done";
           break;
         }
-        if (res.status === 409 && typeof answer.received === "number") {
-          item.acked = answer.received;
+        const received = count(said, "received");
+        if (res.status === 409 && received !== undefined) {
+          item.acked = received;
           item.state = "sending";
           continue;
         }
-        throw new Failure(answer.error || say("processing failed", { status: res.status }), retryable(res.status));
+        throw new Failure(text(said, "error") || say("processing failed", { status: res.status }), retryable(res.status));
       } catch (e) {
         if (!(e instanceof Failure) || !e.retry || tries >= RETRIES || cancelled(item)) throw e;
         tries++;
@@ -843,7 +891,7 @@ async function send(item: Item) {
         await sleep(1000 * 2 ** (tries - 1));
         // Resume from what the server has, whatever the last answer said.
         const res = await api("GET", item.url ?? "").catch(() => null);
-        if (res?.ok) item.acked = (await json<{ received: number }>(res)).received ?? item.acked;
+        if (res?.ok) item.acked = count(await answer(res), "received") ?? item.acked;
         item.error = "";
       }
     }
