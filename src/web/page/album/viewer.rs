@@ -62,6 +62,9 @@ pub(in crate::web) struct Viewer {
     progress: Option<u16>,
     /// Why a video could not be made.
     failure: Option<Failure>,
+    /// A video asked to be kept as recorded and converted instead, since the
+    /// original could not be kept (MP4 cannot hold it, or it did not decode cleanly).
+    converted: bool,
     views: askama_datastar::Html,
 }
 
@@ -99,13 +102,13 @@ impl Viewer {
 
 /// The ways the viewer offers to share an image, each as text to copy. The
 /// app's JSON (`api::library`) offers the same.
-#[derive(serde::Serialize)]
-pub(in crate::web) struct Links {
-    pub(in crate::web) page: String,
-    pub(in crate::web) file: String,
-    pub(in crate::web) markdown: String,
-    pub(in crate::web) bbcode: String,
-    pub(in crate::web) html: String,
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
+pub(crate) struct Links {
+    pub(crate) page: String,
+    pub(crate) file: String,
+    pub(crate) markdown: String,
+    pub(crate) bbcode: String,
+    pub(crate) html: String,
 }
 
 /// An image's share links, on the public address `public`.
@@ -250,7 +253,8 @@ pub(in crate::web) async fn region(
         length: (video && image.ready()).then(|| crate::video::clock(image.seconds())),
         progress: (image.status == Status::Processing)
             .then(|| state.uploads.jobs.progress(&image.id).unwrap_or(0)),
-        failure: (image.status == Status::Failed).then(|| Failure::of(&image.failure)),
+        failure: image.failure,
+        converted: image.converted_from_recorded,
         views: view_counts(state, &image.id).await?.draw(),
         id: image.id,
     };

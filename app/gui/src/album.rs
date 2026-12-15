@@ -134,25 +134,18 @@ impl AlbumPage {
         }
     }
 
-    fn upload(&self, cx: &mut Context<Self>) {
-        let picked = cx.prompt_for_paths(PathPromptOptions {
-            files: true,
-            directories: false,
-            multiple: true,
-            prompt: Some("upload".into()),
-        });
+    /// Asks for pictures and videos (Photos on a phone), or with `files`
+    /// for files, and sends them here.
+    fn upload(&self, files: bool, cx: &mut Context<Self>) {
         let id = self.id.clone();
-        cx.spawn(async move |this, cx| {
-            let Ok(Ok(Some(paths))) = picked.await else {
-                return;
-            };
-            this.update(cx, |page, cx| {
-                page.library
-                    .update(cx, |lib, cx| lib.upload(&id, paths, cx))
-            })
-            .ok();
-        })
-        .detach();
+        let then = move |files, cx: &mut App| {
+            library(cx).update(cx, |lib, cx| lib.upload(&id, files, cx));
+        };
+        if files {
+            crate::photos::files(cx, then);
+        } else {
+            crate::photos::choose(cx, then);
+        }
     }
 
     fn header(
@@ -182,8 +175,15 @@ impl AlbumPage {
                 Button::new("upload", ButtonKind::Prominent)
                     .icon(Icon::Add)
                     .label("upload")
-                    .on_click(cx.listener(|page, _, _, cx| page.upload(cx))),
+                    .on_click(cx.listener(|page, _, _, cx| page.upload(false, cx))),
             );
+            if crate::photos::FROM_PHOTOS {
+                header = header.action(
+                    Button::new("upload-files", ButtonKind::Bordered)
+                        .label("from files")
+                        .on_click(cx.listener(|page, _, _, cx| page.upload(true, cx))),
+                );
+            }
         }
         if !album.private {
             header = header.action(CopyButton::new(
@@ -225,7 +225,9 @@ impl AlbumPage {
             album.title.clone(),
             album.description.clone(),
         );
-        header.trailing(
+        // With the other verbs, not trailing: on a phone the header stacks,
+        // and a trailing menu sat alone on a row of its own.
+        header.action(
             div()
                 .id("album-more")
                 .koan_menu_on_press("album-more-menu", window, cx, move |menu, _, _| {

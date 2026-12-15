@@ -7,6 +7,7 @@ use http_body_util::BodyExt;
 use serde_json::{Value, json};
 use tower::ServiceExt;
 
+use super::answers::{AlbumAnswer, Albums, ApiError, ImageAnswer, Me, SignedIn};
 use crate::web::fixture::*;
 
 /// A request as the app sends one: its token, the marker header every write
@@ -39,7 +40,7 @@ async fn signed_in(app: &App, username: &str) -> String {
         ))
         .await;
     assert_eq!(reply.status, StatusCode::OK, "{}", reply.text());
-    reply.json()["token"].as_str().unwrap().to_string()
+    reply.answer::<SignedIn>().token
 }
 
 #[tokio::test]
@@ -54,19 +55,19 @@ async fn an_app_signs_in_with_a_password_and_out_with_its_token() {
         ))
         .await;
     assert_eq!(wrong.status, StatusCode::UNAUTHORIZED);
-    assert!(wrong.json()["error"].is_string());
+    assert!(!wrong.answer::<ApiError>().error.is_empty());
 
     let token = signed_in(&app, "ann").await;
     let me = app
         .send(request("GET", "/api/me", Some(&token), None))
         .await;
     assert_eq!(me.status, StatusCode::OK, "{}", me.text());
-    let me = me.json();
-    assert_eq!(me["account"]["username"], "ann");
-    assert_eq!(me["account"]["role"], "user");
-    assert_eq!(me["limits"]["chunk"], crate::upload::CHUNK);
-    assert_eq!(me["public_url"], "http://app.test");
-    assert_eq!(me["links"]["changes"], "/api/changes");
+    let me: Me = me.answer();
+    assert_eq!(me.account.username, "ann");
+    assert_eq!(me.account.role, "user");
+    assert_eq!(me.limits.chunk, crate::upload::CHUNK);
+    assert_eq!(me.public_url, "http://app.test");
+    assert_eq!(me.links.changes, "/api/changes");
 
     let out = app
         .send(request("DELETE", "/api/session", Some(&token), None))
@@ -101,17 +102,20 @@ async fn an_app_reads_its_albums_and_their_images() {
         .send(request("GET", "/api/albums", Some(&token), None))
         .await;
     assert_eq!(albums.status, StatusCode::OK, "{}", albums.text());
-    let albums = albums.json();
-    let listed = &albums["albums"][0];
-    assert_eq!(listed["id"], album.as_str());
-    assert_eq!(listed["title"], "trip");
-    assert_eq!(listed["count"], 2);
-    assert_eq!(listed["thumb"], format!("/t/{}.webp", ids[0]));
-    assert_eq!(listed["href"], format!("/api/albums/{album}"));
-    assert_eq!(listed["uploads"], format!("/api/albums/{album}/uploads"));
-    assert_eq!(listed["reorder"], format!("/api/albums/{album}/order"));
-    assert_eq!(listed["share"], format!("http://app.test/a/{album}"));
-    assert_eq!(albums["usage"]["images"], 2);
+    let albums: Albums = albums.answer();
+    let listed = &albums.albums[0];
+    assert_eq!(listed.id, album);
+    assert_eq!(listed.title, "trip");
+    assert_eq!(listed.count, 2);
+    assert_eq!(
+        listed.thumb.as_deref(),
+        Some(format!("/t/{}.webp", ids[0]).as_str())
+    );
+    assert_eq!(listed.href, format!("/api/albums/{album}"));
+    assert_eq!(listed.uploads, format!("/api/albums/{album}/uploads"));
+    assert_eq!(listed.reorder, format!("/api/albums/{album}/order"));
+    assert_eq!(listed.share, format!("http://app.test/a/{album}"));
+    assert_eq!(albums.usage.images, 2);
 
     let one = app
         .send(request(
@@ -122,25 +126,22 @@ async fn an_app_reads_its_albums_and_their_images() {
         ))
         .await;
     assert_eq!(one.status, StatusCode::OK, "{}", one.text());
-    let one = one.json();
-    let first = &one["images"][0];
-    assert_eq!(first["id"], ids[0].as_str());
-    assert_eq!(first["kind"], "picture");
-    assert_eq!(first["status"], "ready");
-    assert_eq!(first["width"], 3000);
-    assert_eq!(first["display"], format!("/d/{}.webp", ids[0]));
-    assert_eq!(first["file"], format!("/{}.jpg", ids[0]));
+    let one: AlbumAnswer = one.answer();
+    let first = &one.images[0];
+    assert_eq!(first.id, ids[0]);
+    assert_eq!(first.kind, "picture");
+    assert_eq!(first.status, "ready");
+    assert_eq!(first.width, 3000);
+    assert_eq!(first.display, format!("/d/{}.webp", ids[0]));
+    assert_eq!(first.file, format!("/{}.jpg", ids[0]));
+    assert_eq!(first.share.page, format!("http://app.test/{}", ids[0]));
     assert_eq!(
-        first["share"]["page"],
-        format!("http://app.test/{}", ids[0])
-    );
-    assert_eq!(
-        first["share"]["bbcode"].as_str().unwrap().trim(),
+        first.share.bbcode.trim(),
         format!("[img]http://app.test/{}.jpg[/img]", ids[0])
     );
     // A picture with no display copy is shown by its file.
-    assert_eq!(one["images"][1]["display"], format!("/{}.jpg", ids[1]));
-    assert_eq!(one["views"]["all"]["views"], 0);
+    assert_eq!(one.images[1].display, format!("/{}.jpg", ids[1]));
+    assert_eq!(one.views.all.views, 0);
 
     let image = app
         .send(request(
@@ -150,7 +151,7 @@ async fn an_app_reads_its_albums_and_their_images() {
             None,
         ))
         .await;
-    assert_eq!(image.json()["image"]["album"], album.as_str());
+    assert_eq!(image.answer::<ImageAnswer>().image.album, album);
 }
 
 #[tokio::test]
@@ -517,4 +518,114 @@ async fn a_video_is_shown_by_its_poster_and_played_by_its_file() {
         StatusCode::OK
     );
     assert!(one["images"][1]["poster"].is_null(), "a picture has none");
+}
+
+#[tokio::test]
+async fn a_video_converted_though_kept_as_recorded_says_so() {
+    let Some(_) = crate::video::tests::tools().await else {
+        return;
+    };
+    let app = app().await;
+    let dir = tempfile::tempdir().unwrap();
+    let clean = crate::video::tests::clip(
+        dir.path(),
+        "clean.mp4",
+        2,
+        "320x240",
+        &["-c:v", "libx264", "-c:a", "aac"],
+    );
+    let spoiled = std::fs::read(crate::video::tests::spoiled(
+        &clean,
+        &dir.path().join("bad.mp4"),
+    ))
+    .unwrap();
+    let (album, _) = app.upload_video(&spoiled, true).await;
+    let token = signed_in(&app, "dev").await;
+    let one = app
+        .send(request(
+            "GET",
+            &format!("/api/albums/{album}"),
+            Some(&token),
+            None,
+        ))
+        .await
+        .json();
+    let video = &one["images"][0];
+    assert_eq!(video["status"], "ready");
+    assert_eq!(video["as_recorded"], true);
+    assert_eq!(video["converted_from_recorded"], true);
+}
+
+#[tokio::test]
+async fn an_app_renews_its_session_only_in_its_last_week() {
+    let app = app().await;
+    let token = signed_in(&app, "ann").await;
+    let renew = |token: &str| request("POST", "/api/session/renew", Some(token), None);
+
+    // Weeks to run: the same session back, so asking often makes nothing.
+    let same = app.send(renew(&token)).await;
+    assert_eq!(same.status, StatusCode::OK, "{}", same.text());
+    assert_eq!(same.answer::<SignedIn>().token, token);
+
+    // In its last week: a new one of thirty days, and the old one left to
+    // run out rather than ended, so a lost answer signs nobody out.
+    let ann = app.state.db.account_named("ann").await.unwrap().unwrap().id;
+    let ending = app
+        .state
+        .db
+        .open_session(ann, std::time::Duration::from_secs(3 * 24 * 3600))
+        .await
+        .unwrap();
+    let renewed = app.send(renew(&ending)).await;
+    assert_eq!(renewed.status, StatusCode::OK, "{}", renewed.text());
+    let renewed: SignedIn = renewed.answer();
+    assert_ne!(renewed.token, ending);
+    assert_eq!(renewed.account.username, "ann");
+    let month = crate::db::now() / 1000 + 29 * 24 * 3600;
+    assert!(
+        renewed.expires > month,
+        "{} is not a month away",
+        renewed.expires
+    );
+    for token in [&renewed.token, &ending] {
+        let me = app.send(request("GET", "/api/me", Some(token), None)).await;
+        assert_eq!(me.status, StatusCode::OK);
+    }
+
+    // A browser's cookie is not traded for a token.
+    let cookie = app
+        .send(
+            Request::builder()
+                .method("POST")
+                .uri("/api/session/renew")
+                .header(header::HOST, "app.test")
+                .header("x-dither", "1")
+                .header(
+                    header::COOKIE,
+                    format!("{}={}", crate::auth::cookie::SESSION_COOKIE, app.cookie),
+                )
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+    assert_eq!(cookie.status, StatusCode::BAD_REQUEST);
+
+    // Nor is one sent beside a token: the session would be the cookie's.
+    let both = app
+        .send(
+            Request::builder()
+                .method("POST")
+                .uri("/api/session/renew")
+                .header(header::HOST, "app.test")
+                .header("x-dither", "1")
+                .header(header::AUTHORIZATION, format!("Bearer {ending}"))
+                .header(
+                    header::COOKIE,
+                    format!("{}={}", crate::auth::cookie::SESSION_COOKIE, app.cookie),
+                )
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+    assert_eq!(both.status, StatusCode::BAD_REQUEST);
 }

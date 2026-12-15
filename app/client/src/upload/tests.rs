@@ -26,6 +26,8 @@ struct Fake {
     /// Answer every finish as though bytes were missing, though none are.
     never_finish: bool,
     finishes: u32,
+    /// The chunk size it names; five bytes when none.
+    chunk: u64,
 }
 
 fn proxy_page(stream: &mut std::net::TcpStream) {
@@ -90,12 +92,13 @@ fn serve(fake: Arc<Mutex<Fake>>) -> String {
                         bytes: Vec::new(),
                     });
                     let n = fake.uploads.len() - 1;
+                    let chunk = if fake.chunk == 0 { 5 } else { fake.chunk };
                     answer(
                         &mut stream,
                         200,
                         serde_json::json!({"uploads": [{"id": format!("u{n}"),
                             "url": format!("/api/uploads/u{n}"),
-                            "finish": format!("/api/uploads/u{n}/finish")}], "chunk": 5}),
+                            "finish": format!("/api/uploads/u{n}/finish")}], "chunk": chunk}),
                     );
                 }
                 ("PUT", p) => {
@@ -309,6 +312,58 @@ fn a_finish_the_server_never_takes_ends_in_a_failure() {
 }
 
 #[test]
+fn an_owned_copy_goes_once_sent_or_cancelled_and_anyone_elses_stays() {
+    let dir = tempfile::tempdir().unwrap();
+    let png = [b"\x89PNG\r\n\x1a\n".as_slice(), &[7; 7]].concat();
+    let file = |name: &str| {
+        let folder = dir.path().join(name);
+        std::fs::create_dir_all(&folder).unwrap();
+        let p = folder.join("a.png");
+        std::fs::write(&p, &png).unwrap();
+        p
+    };
+    let (sent, cancelled, theirs) = (file("sent"), file("cancelled"), file("theirs"));
+    let fake = Arc::new(Mutex::new(Fake::default()));
+    let client = Client::new(&serve(fake), Some("token".into())).unwrap();
+    let (tx, rx) = mpsc::channel();
+    let tx = Mutex::new(tx);
+    let uploads = Uploads::new(
+        client,
+        me(64),
+        Encoding::default(),
+        dir.path().join("scratch"),
+        move || {
+            let _ = tx.lock().unwrap().send(());
+        },
+    );
+    let owned = |paths| Files {
+        paths,
+        as_recorded: None,
+        owned: true,
+    };
+    uploads.add(&album(), owned(vec![sent.clone()]));
+    uploads.add(&album(), vec![theirs.clone()]);
+    let items = settle(&uploads, &rx);
+    assert!(items.iter().all(|i| matches!(i.phase, Phase::Done { .. })));
+    // The copy and the folder made for it, and nothing that wasn't ours.
+    assert!(!sent.exists() && !sent.parent().unwrap().exists());
+    assert!(theirs.exists());
+
+    // A server that is never reached: the copy waits on its retries.
+    let client = Client::new("http://127.0.0.1:9", Some("token".into())).unwrap();
+    let uploads = Uploads::new(
+        client,
+        me(64),
+        Encoding::default(),
+        dir.path().join("s"),
+        || {},
+    );
+    uploads.add(&album(), owned(vec![cancelled.clone()]));
+    uploads.cancel(uploads.items()[0].id);
+    assert!(!cancelled.exists());
+}
+
+#[test]
 fn a_cancelled_file_stays_cancelled() {
     let dir = tempfile::tempdir().unwrap();
     let p = dir.path().join("a.png");
@@ -337,4 +392,77 @@ fn sizes_and_lengths_read_as_dither_writes_them() {
     assert_eq!(human(250 << 20), "250 MB");
     assert_eq!(clock(42.0), "0:42");
     assert_eq!(clock(3723.0), "1:02:03");
+}
+
+/// A clip the server would convert (H.264 in 4:4:4, in Matroska), made by
+/// this machine's ffmpeg; `None` where it has none that can.
+fn unplayable_clip(dir: &Path) -> Option<PathBuf> {
+    let tools = encode::Tools::find(None, None).ok()?;
+    let path = dir.join("clip.mkv");
+    let made = std::process::Command::new(&tools.ffmpeg)
+        .args(["-nostdin", "-v", "error", "-f", "lavfi", "-i"])
+        .arg("testsrc2=size=160x120:rate=10:duration=1")
+        .args(["-c:v", "libx264", "-pix_fmt", "yuv444p"])
+        .arg(&path)
+        .status();
+    made.is_ok_and(|s| s.success()).then_some(path)
+}
+
+/// `clip` sent with videos converted here when `convert_videos`: what the
+/// server got, and the item's end.
+fn send_video(clip: &Path, convert_videos: bool) -> (Item, Upload) {
+    let fake = Arc::new(Mutex::new(Fake {
+        chunk: 1 << 20,
+        ..Default::default()
+    }));
+    let client = Client::new(&serve(fake.clone()), Some("token".into())).unwrap();
+    let me: Me = serde_json::from_value(serde_json::json!({
+        "limits": {"picture_bytes": 1 << 20, "pixels": 1_000_000,
+                   "video_bytes": 1 << 30, "video_seconds": 60, "chunk": 1 << 20}
+    }))
+    .unwrap();
+    let (tx, rx) = mpsc::channel();
+    let tx = Mutex::new(tx);
+    let scratch = tempfile::tempdir().unwrap();
+    let uploads = Uploads::new(
+        client,
+        me,
+        Encoding {
+            convert_videos,
+            ..Encoding::default()
+        },
+        scratch.path().to_path_buf(),
+        move || {
+            let _ = tx.lock().unwrap().send(());
+        },
+    );
+    uploads.add(&album(), vec![clip.to_path_buf()]);
+    let item = settle(&uploads, &rx).remove(0);
+    let upload = fake.lock().unwrap().uploads.remove(0);
+    (item, upload)
+}
+
+#[test]
+fn a_video_is_converted_here_only_while_the_setting_is_on() {
+    let dir = tempfile::tempdir().unwrap();
+    let Some(clip) = unplayable_clip(dir.path()) else {
+        eprintln!("no usable ffmpeg here: skipped");
+        return;
+    };
+    let original = std::fs::read(&clip).unwrap();
+
+    let (item, upload) = send_video(&clip, true);
+    assert!(matches!(item.phase, Phase::Done { .. }), "{item:?}");
+    assert_eq!(item.note.as_deref(), Some("converted here"));
+    assert_eq!(upload.name, "clip.mp4");
+    assert_ne!(upload.bytes, original);
+
+    let (item, upload) = send_video(&clip, false);
+    assert!(matches!(item.phase, Phase::Done { .. }), "{item:?}");
+    assert_eq!(item.note, None);
+    assert_eq!(upload.name, "clip.mkv");
+    assert_eq!(
+        upload.bytes, original,
+        "sent as it is, for the server to convert"
+    );
 }

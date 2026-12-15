@@ -1,0 +1,1 @@
+- **The app's server field opens the address keyboard.** On iOS, signing in offers `.com` and `/` instead of spaces and capitals.

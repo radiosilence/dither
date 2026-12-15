@@ -1,0 +1,1 @@
+- **The app's Settings shows every toggle's box on a narrow window.** Each toggle is a row of its own, its words its only label.

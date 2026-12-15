@@ -85,7 +85,10 @@ SDR tone-mapped from HDR (PQ or HLG), at most 60 frames a second, with stereo
 AAC. That also makes dither a way to turn a phone's HEVC into something
 anything plays. A video that is already all of that is not re-encoded,
 whatever its bitrate. With *keep videos as recorded* ticked when it is uploaded, it is
-kept exactly as recorded instead, and plays where the browser can.
+kept exactly as recorded instead, and plays where the browser can. A video is
+kept without converting only once every frame of it decodes cleanly; one that
+does not is converted after all, and when it was sent as recorded its owner
+is told so beside it in the album and in the app.
 
 Either way it goes into MP4 with its first video and sound streams and
 nothing else: phones write where a video was taken into the container's
@@ -116,7 +119,8 @@ disk's room above `MIN_FREE_BYTES` and dumps no core, and the worker that
 starts it keeps its own memory and environment out of `/proc`. Landlock
 applies as far as the kernel has it, which the worker logs at startup; the
 rest applies on any Linux. A video whose codec MP4 cannot hold (VP8, Theora,
-ProRes) is converted even when it is to be kept as recorded.
+ProRes) is converted even when it is to be kept as recorded, and its owner
+is told so, as for one that does not decode.
 
 Every file is served with byte ranges, which seeking needs and Safari requires
 before it plays a video at all; video is never compressed again on the way
@@ -358,6 +362,7 @@ with a token rather than a cookie:
 
 ```text
 POST   /api/session                {username, password}     → {token, expires, account}
+POST   /api/session/renew                                   → {token, expires, account}
 DELETE /api/session                                         ends the session
 GET    /api/me                                              → {account, version, public_url, links, limits}
 GET    /api/albums                                          → {albums: [{id, title, thumb, href, uploads, share, …}], usage}
@@ -375,6 +380,14 @@ GET    /api/changes                                         event: change {seen,
 
 The token is a session like a browser's: thirty days, ended by signing out,
 a new password or the account's deletion, and sent as `Authorization: Bearer`.
+In its last week `/api/session/renew` gives a new one of thirty days (before
+then it answers with the token it was sent); the old one is left to run out,
+so an answer lost on the way signs nothing out. The app asks as it opens and
+twice a day while it runs, so one opened or left running stays signed in.
+Renewed as it opens, it ends the old session once the new token is kept;
+renewed while running, it leaves the old one to run out within the week, so
+an upload or the change feed already using it is not cut off. Only a token is
+renewed, never a browser's cookie.
 A request with a token is never a page load, so it needs the `X-Dither` header
 to write as any other. `/api/changes` is a stream that says when something of
 the account's changed and how far each video being made has got, so an app
@@ -395,9 +408,11 @@ with ← and →), and does some of the server's work before sending:
   tone-mapped, AAC stereo, in an MP4 with nothing but the streams. The worker
   then finds the file one it can keep and only remuxes it and makes its
   poster. A video it could already keep, or one sent as recorded, goes as it
-  is. Without ffmpeg on this machine, videos go as they are and the server
-  converts them.
-- **HEIC and AVIF become JPEG**, which the server would refuse.
+  is. Without ffmpeg on this machine, or with *convert videos on this
+  computer before sending* off in Settings (`[encoding] convert_videos =
+  false`; on by default), videos go as they are and the server converts them.
+- **HEIC and AVIF become JPEG**, which the server would refuse, whatever the
+  settings say.
 
 Uploads go as the browser's do, three at once in the order picked, resumed
 from what the server holds after a dropped connection. The token is kept in
@@ -426,18 +441,34 @@ until then. The app finds Homebrew's ffmpeg when opened from Finder.
 
 The same app runs on iOS 26 and iPadOS 26 (`app/ios`): a Swift `main` that
 hands over to the Rust library, linked as a static library. On a Mac with
-Xcode and XcodeGen, `mise run app:ios-lib iphonesimulator`, then
-`mise run app:ios-project`, makes `app/ios/Dither.xcodeproj` to build and run;
-`mise run app:testflight <build>` archives and uploads with an App Store
-Connect key. CI builds it for the simulator on every change to the app and
-keeps screenshots of the demo albums (`dither-ios-shots`); on main, and on the
-app's pull request while it is open, it sends a build to TestFlight once
-the App Store Connect key's three secrets and the `APPLE_TEAM_ID` variable
-are set, signing as kōan's CI does (`IOS_CERTIFICATE_P12` and
-`IOS_CERTIFICATE_PASSWORD`, when set, keep it from making a certificate each
-run). On a phone the app cannot run ffmpeg or
-convert HEIC, so videos go as they are for the server to convert, and its
-file picker is the Files app's.
+Xcode and XcodeGen, `mise run app:ios-lib iphonesimulator`, then `mise run
+app:ios-project`, makes `app/ios/Dither.xcodeproj` to build and run; `mise run
+app:testflight <build>` archives and uploads with an App Store Connect key. CI
+builds it for the simulator on every change to the app and keeps screenshots
+of the demo albums (`dither-ios-shots`); on main it sends a build to
+TestFlight once the App Store Connect key's three secrets and the
+`APPLE_TEAM_ID` variable are set, signing as kōan's CI does
+(`IOS_CERTIFICATE_P12` and `IOS_CERTIFICATE_PASSWORD`, when set, keep it from
+making a certificate each run). On a phone, upload chooses from Photos
+through Apple's picker, which runs outside the app and so asks for no access
+to the library. It hands over Photos' compatible copies, a HEIC photo as a
+JPEG and an HEVC video as H.264, which the server only checks; with videos
+kept as recorded it hands over the originals instead, and the app makes a
+HEIC a JPEG with ImageIO. The copies are the app's, deleted once each is sent
+or put away, and what Photos could not hand over (an iCloud original while
+offline) is said. "from files" beside upload opens the Files app. The app
+runs no ffmpeg there, so the setting for converting videos here is not
+offered. "Share → dither" from Photos or another app (`app/ios/Share`) copies
+what it is handed into the `group.cc.blit.dither` app group and says to open
+dither, since an extension can neither sign in nor open its app. Once the app
+is in front (or already open beside it, which the extension tells) and signed
+in to an account that writes, it makes an album of each share and opens the
+last. A share stays in the app group until every file is sent, marked with
+the album it goes into, so one iOS stopped halfway is finished into the same
+album at the next launch, and one whose album could not be made is tried
+again. A share is sent as it came: a
+HEIC is made a JPEG with ImageIO, and a video goes to the server as any
+video from a phone does.
 
 ## The web UI
 
@@ -539,7 +570,8 @@ name out of public repositories, closes both.
   converted by the app, or sent as recorded) only once ffmpeg has decoded
   every frame and its sound without a single error; otherwise it is
   converted, so what is served is always either pictures that decode or
-  ffmpeg's own encoding of them. Nothing but the streams survives a remux.
+  ffmpeg's own encoding of them, and the owner of one sent as recorded is
+  told. Nothing but the streams survives a remux.
 - Sign-in forms prove they came from this origin the way a browser does
   (`Sec-Fetch-Site`, or an `Origin` naming the host), and every password check
   is limited per address and per account (see *Signing in*).

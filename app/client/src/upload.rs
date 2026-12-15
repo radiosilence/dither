@@ -80,6 +80,37 @@ pub struct Item {
     pub note: Option<String>,
 }
 
+/// Files to send, and how.
+#[derive(Debug, Default, Clone)]
+pub struct Files {
+    pub paths: Vec<PathBuf>,
+    /// Whether videos are kept as recorded, when that was settled as they
+    /// were chosen: the iOS picker hands over originals or Photos' copies by
+    /// it. `None` takes the setting as it is when they are added.
+    pub as_recorded: Option<bool>,
+    /// The files are copies made to be sent, which the uploader deletes once
+    /// each is sent, cancelled or put away.
+    pub owned: bool,
+}
+
+impl From<Vec<PathBuf>> for Files {
+    fn from(paths: Vec<PathBuf>) -> Self {
+        Files {
+            paths,
+            ..Files::default()
+        }
+    }
+}
+
+/// Deletes an owned file, and its folder when that leaves it empty: the
+/// iOS picker gives each copy a folder of its own.
+fn discard(path: &Path) {
+    let _ = std::fs::remove_file(path);
+    if let Some(folder) = path.parent() {
+        let _ = std::fs::remove_dir(folder);
+    }
+}
+
 /// A file made here, removed when it is no longer wanted.
 #[derive(Debug)]
 struct Prepared {
@@ -100,12 +131,22 @@ impl Drop for Prepared {
 
 struct Job {
     path: PathBuf,
+    /// `path` is the uploader's to delete (`Files::owned`).
+    owned: bool,
     uploads: String,
     as_recorded: bool,
     prepared: Option<Arc<Prepared>>,
     begun: Option<Begun>,
     chunk: u64,
     stop: Stop,
+}
+
+impl Drop for Job {
+    fn drop(&mut self) {
+        if self.owned {
+            discard(&self.path);
+        }
+    }
 }
 
 struct State {
@@ -232,15 +273,16 @@ impl Uploads {
         self.shared.lock().items.clone()
     }
 
-    /// Send `paths` to `album`, in this order.
-    pub fn add(&self, album: &Album, paths: Vec<PathBuf>) {
-        if paths.is_empty() {
+    /// Send `files` to `album`, in this order.
+    pub fn add(&self, album: &Album, files: impl Into<Files>) {
+        let files = files.into();
+        if files.paths.is_empty() {
             return;
         }
         {
             let mut state = self.shared.lock();
-            let as_recorded = state.encoding.keep_as_recorded;
-            for path in paths {
+            let as_recorded = files.as_recorded.unwrap_or(state.encoding.keep_as_recorded);
+            for path in files.paths {
                 let id = state.next;
                 state.next += 1;
                 let name = path
@@ -260,6 +302,7 @@ impl Uploads {
                     id,
                     Job {
                         path,
+                        owned: files.owned,
                         uploads: album.uploads.clone(),
                         as_recorded,
                         prepared: None,
@@ -291,9 +334,9 @@ impl Uploads {
             let client = state.client.clone();
             state.jobs.remove(&id).map(|job| (job, client))
         };
-        if let Some((job, client)) = job {
+        if let Some((mut job, client)) = job {
             job.stop.stop();
-            if let Some(begun) = job.begun {
+            if let Some(begun) = job.begun.take() {
                 // Best effort: an upload left unfinished lapses on its own.
                 std::thread::spawn(move || {
                     let _ = client.cancel(&begun.url);
@@ -613,7 +656,8 @@ fn prepare(
         }
     };
     match sniffed {
-        Sniffed::Heif if encoding.convert_heif => {
+        // Always, whatever the settings say: the server refuses them.
+        Sniffed::Heif => {
             shared.update(id, |i| i.phase = Phase::Converting(0.0));
             let to = made("jpg")?;
             let tools = tools(shared).ok();
@@ -636,7 +680,8 @@ fn prepare(
             if as_recorded {
                 return limit(as_is(Some("kept as recorded".into())), max);
             }
-            if !encoding.convert_videos {
+            // A phone runs no ffmpeg; Photos made it H.264 if it was to be.
+            if !encoding.convert_videos || cfg!(target_os = "ios") {
                 return limit(as_is(None), max);
             }
             let tools = match tools(shared) {
@@ -706,7 +751,7 @@ fn prepare(
         }
         Sniffed::Picture => limit(as_is(None), limits.picture_bytes),
         // The server's refusal says why.
-        Sniffed::Heif | Sniffed::Other => Ok(as_is(None)),
+        Sniffed::Other => Ok(as_is(None)),
     }
 }
 
@@ -746,9 +791,12 @@ fn sender(shared: &Shared) {
                     i.sent = i.size;
                     i.phase = Phase::Done { image };
                 });
-                // Its made file is no longer needed.
+                // Its made file is no longer needed, nor an owned copy.
                 if let Some(job) = shared.lock().jobs.get_mut(&id) {
                     job.prepared = None;
+                    if job.owned {
+                        discard(&job.path);
+                    }
                 }
             }
             Err(None) => {}
@@ -786,7 +834,7 @@ fn send(
         let result = if at >= size {
             shared.update(id, |i| i.phase = Phase::Finishing);
             match client.finish(&begun.finish) {
-                Ok(Finished::Image(image)) => return Ok(image.id),
+                Ok(Finished::Image(id)) => return Ok(id),
                 // The server says it has every byte and still cannot
                 // finish: sent again after a while, as long as a refusal.
                 Ok(Finished::Incomplete { received }) if received >= size => Err(Error::Refused {

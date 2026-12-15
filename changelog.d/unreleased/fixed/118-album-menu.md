@@ -1,0 +1,1 @@
+- **The album's menu sits with its other verbs.** On a phone it no longer sits alone under the description.

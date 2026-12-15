@@ -1335,6 +1335,8 @@ dependencies = [
  "dirs",
  "fastrand",
  "figment",
+ "objc2-core-foundation",
+ "objc2-image-io",
  "reqwest",
  "serde",
  "serde_json",
@@ -1356,6 +1358,7 @@ dependencies = [
  "koan-kit",
  "mimalloc",
  "smallvec",
+ "tempfile",
 ]
 
 [[package]]
@@ -3060,7 +3063,7 @@ checksum = "e2db585e1d738fc771bf08a151420d3ed193d9d895a36df7f6f8a9456b911ddc"
 [[package]]
 name = "koan-kit"
 version = "0.78.0"
-source = "git+https://github.com/radiosilence/koan?rev=f6a03942960efdc73e29afb643ed7393695ba7cc#f6a03942960efdc73e29afb643ed7393695ba7cc"
+source = "git+https://github.com/radiosilence/koan?rev=d7c6b72ea0aceaedf24458a5a86aea7ab2a7f9d0#d7c6b72ea0aceaedf24458a5a86aea7ab2a7f9d0"
 dependencies = [
  "ashpd 0.14.3",
  "block2 0.6.2",
@@ -3825,6 +3828,16 @@ dependencies = [
  "libc",
  "objc2 0.6.5",
  "objc2-core-foundation",
+]
+
+[[package]]
+name = "objc2-image-io"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "32b0446e98cf4a784cc7a0177715ff317eeaa8463841c616cfc78aa4f953c4ea"
+dependencies = [
+ "objc2-core-foundation",
+ "objc2-core-graphics",
 ]
 
 [[package]]

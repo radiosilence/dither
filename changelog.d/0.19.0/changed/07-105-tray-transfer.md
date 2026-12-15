@@ -1,0 +1,1 @@
+- **The upload tray's progress is the kit's transfer:** its meter glides between readings, and holds rather than steps back when one lands behind it, and its line says what is done, the rate and the time left in one place, the totals in the same units as the album's.

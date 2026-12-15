@@ -666,6 +666,7 @@ impl Worker {
             sha256: processed.sha256.to_vec(),
             duration_ms: None,
             audio: false,
+            converted_from_recorded: false,
         };
         let mut puts = vec![
             (Variant::Original, Bytes::from(processed.original)),
@@ -753,6 +754,8 @@ impl Worker {
         // H.264, 8-bit and SDR is that as it stands, and is not re-encoded.
         let fits = video::fits_mp4(&probe.video.codec);
         let mut kept = fits && (job.as_recorded || probe.compatible());
+        // Kept, and then found not to decode: converted instead.
+        let mut unclean = false;
         let made = work.join("video.mp4");
         if kept {
             tools
@@ -774,6 +777,7 @@ impl Worker {
                 Err(e) => {
                     tracing::warn!(id, error = %e, "what was kept does not decode; converting it");
                     kept = false;
+                    unclean = true;
                 }
             }
         }
@@ -851,6 +855,10 @@ impl Worker {
             sha256: Vec::new(),
             duration_ms: Some((stored.duration * 1000.0).round() as u64),
             audio: stored.audio.is_some(),
+            // Its owner asked for it as recorded, and is told why not.
+            // Asked to be kept as recorded and not: MP4 cannot hold it, or
+            // it did not decode.
+            converted_from_recorded: job.as_recorded && (!fits || unclean),
         })
     }
 }

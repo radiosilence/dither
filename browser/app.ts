@@ -83,23 +83,14 @@ function sayN(key: string, n: number, values: Record<string, string | number> = 
   return fill(forms?.get(plural.select(n)) ?? forms?.get("other") ?? key, { ...values, n });
 }
 
-/** Bytes as the server words them (`web::human`), so a size reads the same wherever it is shown. */
+/**
+ * Bytes as the server words them (`web::human`, the kit's `Units::Decimal`), so a size reads the same wherever it
+ * is shown: a unit is taken once the size rounds to one of it, to one decimal place.
+ */
 function human(bytes: number) {
   const units = ["B", "KB", "MB", "GB", "TB"];
-  let u = 0;
-  while (bytes >= 1000 && u < units.length - 1) {
-    bytes /= 1000;
-    u++;
-  }
-  return `${u === 0 || bytes >= 100 ? bytes.toFixed(0) : bytes.toFixed(1)} ${units[u]}`;
-}
-
-function span(seconds: number) {
-  const s = Math.max(0, Math.round(seconds));
-  if (s < 60) return `${s}s`;
-  const m = Math.floor(s / 60);
-  if (m < 60) return `${m}m ${String(s % 60).padStart(2, "0")}s`;
-  return `${Math.floor(m / 60)}h ${String(m % 60).padStart(2, "0")}m`;
+  const u = [1, 2, 3, 4].filter((u) => bytes >= 1000 ** u - 1000 ** (u - 1) / 20).length;
+  return u ? `${(Math.round((bytes / 1000 ** u) * 10) / 10).toFixed(1)} ${units[u]}` : `${Math.floor(bytes)} B`;
 }
 
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
@@ -115,9 +106,52 @@ function api(method: string, url: string, data?: unknown) {
   return fetch(url, init);
 }
 
-/** A JSON answer's fields, or none when it carried no JSON. */
-async function json<T>(res: Response) {
-  return (await res.json().catch(() => ({}))) as Partial<T>;
+/**
+ * A JSON answer as an object whose fields are read through `text` and
+ * `count`, which give a field only when it has the type the script needs. An
+ * answer that is not JSON, or not an object, reads as one with no fields, so a
+ * malformed answer takes the same path as a refused request rather than
+ * reaching the script as a value of the wrong type. The answers are the
+ * server's `web::api::answers`.
+ */
+async function answer(res: Response): Promise<Record<string, unknown>> {
+  return fields(await res.json().catch(() => null));
+}
+
+/** Parsed JSON as an object's fields, or none when it is not an object. */
+function fields(body: unknown): Record<string, unknown> {
+  return typeof body === "object" && body !== null && !Array.isArray(body) ? { ...body } : {};
+}
+
+/** A field of an answer, if it is a string. */
+function text(of: Record<string, unknown>, key: string): string | undefined {
+  const v = of[key];
+  return typeof v === "string" ? v : undefined;
+}
+
+/** A field of an answer, if it is a whole number of zero or more. */
+function count(of: Record<string, unknown>, key: string): number | undefined {
+  const v = of[key];
+  return typeof v === "number" && Number.isSafeInteger(v) && v >= 0 ? v : undefined;
+}
+
+/**
+ * `Begun`'s uploads, one address and finish address per file, or nothing
+ * unless every entry has both and there is one per file sent.
+ */
+function begun(of: Record<string, unknown>, files: number): { url: string; finish: string }[] | undefined {
+  const list = of["uploads"];
+  if (!Array.isArray(list) || list.length !== files) return undefined;
+  const out: { url: string; finish: string }[] = [];
+  for (const entry of list) {
+    if (typeof entry !== "object" || entry === null) return undefined;
+    const fields: Record<string, unknown> = { ...entry };
+    const url = text(fields, "url");
+    const finish = text(fields, "finish");
+    if (url === undefined || finish === undefined) return undefined;
+    out.push({ url, finish });
+  }
+  return out;
 }
 
 // ── Messages over the page ───────────────────────────────────────────────
@@ -369,8 +403,8 @@ document.addEventListener("click", async (ev) => {
   else if (t.closest("[data-select-done]")) selecting(false);
   else if (t.closest("[data-new-album]")) {
     const res = await api("POST", albumsApi(), {});
-    const answer = await json<{ href: string }>(res);
-    if (res.ok && answer.href) location.href = answer.href;
+    const href = text(await answer(res), "href");
+    if (res.ok && href) location.href = href;
     else flash(say("album failed"), true);
   } else if (t.closest("[data-pick]")) {
     $<HTMLInputElement>("#pick")?.click();
@@ -682,11 +716,12 @@ async function target(running: boolean) {
   if (running && queue.album) return queue.album;
   making = (async () => {
     const res = await api("POST", albumsApi(), {});
-    const answer = await json<{ uploads: string; href: string }>(res);
-    if (!res.ok || !answer.uploads) throw new Failure(say("album failed"), false);
-    queue.album = answer.uploads;
-    queue.albumHref = answer.href ?? null;
-    return answer.uploads;
+    const made = await answer(res);
+    const uploads = text(made, "uploads");
+    if (!res.ok || !uploads) throw new Failure(say("album failed"), false);
+    queue.album = uploads;
+    queue.albumHref = text(made, "href") ?? null;
+    return uploads;
   })();
   try {
     return await making;
@@ -743,9 +778,10 @@ async function add(list: FileList | File[]) {
       files: go.map((i) => ({ name: i.name, size: i.size, type: i.file.type })),
       as_recorded: $<HTMLInputElement>("[data-as-recorded] input")?.checked ?? false,
     });
-    const answer = await json<{ uploads: { url: string; finish: string }[]; error: string }>(res);
-    if (!res.ok || !answer.uploads) throw new Failure(answer.error || say("refused", { status: res.status }), false);
-    answer.uploads.forEach((u, n) => {
+    const said = await answer(res);
+    const each = res.ok ? begun(said, go.length) : undefined;
+    if (!each) throw new Failure(text(said, "error") || say("refused", { status: res.status }), false);
+    each.forEach((u, n) => {
       const item = go[n];
       if (item) {
         item.url = u.url;
@@ -785,18 +821,20 @@ function put(item: Item, start: number, end: number) {
     };
     xhr.onload = () => {
       item.flight = 0;
-      let answer: { received?: number; error?: string } = {};
+      let said: Record<string, unknown> = {};
       try {
-        answer = JSON.parse(xhr.responseText) as typeof answer;
+        said = fields(JSON.parse(xhr.responseText));
       } catch {}
+      const received = count(said, "received");
+      const error = text(said, "error");
       // A 409 says where the server got to; anything without a place to
       // resume from is an answer, not a resume point.
-      if (xhr.status === 200 || (xhr.status === 409 && typeof answer.received === "number")) {
-        resolve(answer.received ?? start);
+      if (xhr.status === 200 || (xhr.status === 409 && received !== undefined)) {
+        resolve(received ?? start);
       } else if (xhr.status === 401) reject(new Failure(say("signed out"), false));
       else if (retryable(xhr.status))
-        reject(new Failure(answer.error || say("server failed", { status: xhr.status }), true));
-      else reject(new Failure(answer.error || say("refused", { status: xhr.status }), false));
+        reject(new Failure(error || say("server failed", { status: xhr.status }), true));
+      else reject(new Failure(error || say("refused", { status: xhr.status }), false));
     };
     xhr.onerror = () => {
       item.flight = 0;
@@ -832,17 +870,18 @@ async function send(item: Item) {
         const res = await api("POST", item.finish ?? "").catch(() => {
           throw new Failure(say("dropped"), true);
         });
-        const answer = await json<{ received: number; error: string }>(res);
+        const said = await answer(res);
         if (res.ok) {
           item.state = "done";
           break;
         }
-        if (res.status === 409 && typeof answer.received === "number") {
-          item.acked = answer.received;
+        const received = count(said, "received");
+        if (res.status === 409 && received !== undefined) {
+          item.acked = received;
           item.state = "sending";
           continue;
         }
-        throw new Failure(answer.error || say("processing failed", { status: res.status }), retryable(res.status));
+        throw new Failure(text(said, "error") || say("processing failed", { status: res.status }), retryable(res.status));
       } catch (e) {
         if (!(e instanceof Failure) || !e.retry || tries >= RETRIES || cancelled(item)) throw e;
         tries++;
@@ -852,7 +891,7 @@ async function send(item: Item) {
         await sleep(1000 * 2 ** (tries - 1));
         // Resume from what the server has, whatever the last answer said.
         const res = await api("GET", item.url ?? "").catch(() => null);
-        if (res?.ok) item.acked = (await json<{ received: number }>(res)).received ?? item.acked;
+        if (res?.ok) item.acked = count(await answer(res), "received") ?? item.acked;
         item.error = "";
       }
     }
@@ -896,12 +935,12 @@ interface Tray {
 const tray: Tray = (() => {
   const root = $("#tray");
   let built = false;
-  let shown = 0;
   let last = 0;
   let frame = 0;
   let textAt = 0;
   let expanded = matchMedia("(min-width: 721px)").matches;
-  let target = { sent: 0, total: 0, live: 0 };
+  let uploading = 0;
+  let reading = "";
 
   // The tray's parts are the layout's (`<template id="tray-head">` and
   // `"tray-row"`), drawn by the kit; this fills them in.
@@ -909,11 +948,10 @@ const tray: Tray = (() => {
   const part = <T extends Element = HTMLElement>(name: string) =>
     head instanceof DocumentFragment ? head.querySelector<T>(`[data-tray="${name}"]`) : null;
   const title = part("title");
-  const rate = part("rate");
   const toggleButton = part<HTMLButtonElement>("toggle");
   const cancel = part<HTMLButtonElement>("cancel");
   const close = part<HTMLButtonElement>("close");
-  const meter = part<HTMLProgressElement>("meter");
+  const transfer = part("transfer");
   const foot = part("foot");
   const list = part("list");
   const label = (b: HTMLButtonElement | null, text: string) => {
@@ -975,7 +1013,8 @@ const tray: Tray = (() => {
     cancelled: say("cancelled"),
   };
 
-  // Text changes four times a second at most; bars move every frame.
+  // Text and the transfer's reading change four times a second at most; the kit's mover and the rows' bars move
+  // every frame between.
   const drawText = (now: number) => {
     const items = queue.items.filter((i) => i.state !== "cancelled");
     const live = pending();
@@ -992,27 +1031,35 @@ const tray: Tray = (() => {
     const [t0, b0] = queue.samples[0] ?? [now, sent];
     const bps = now - t0 > 400 ? ((sent - b0) * 1000) / (now - t0) : 0;
 
-    if (!title || !rate || !foot || !list || !cancel || !close) return { sent, total, live: live.length };
+    // A new reading only when one of its figures moved, so a still tray is not read again and again.
+    const next = [Math.min(sent, total), total, live.length && sent < total ? Math.round(bps) : 0];
+    // Nothing left to count (every file failed or was cancelled): the kit would read a total of nought as one not yet
+    // known and draw it busy, so the transfer goes rather than say an upload is under way.
+    if (transfer) transfer.hidden = !total;
+    if (transfer && next.join() !== reading) {
+      reading = next.join();
+      const [b, t, r] = next;
+      Object.assign(transfer.dataset, { bytes: String(b), total: String(t), rate: String(r), at: String(Date.now()) });
+    }
+    if (!title || !foot || !list || !cancel || !close) return live.length;
     if (live.length) {
       title.textContent =
         processing && sent >= total
           ? sayN("processing n", processing)
           : say("uploaded of", { done, total: items.length - failed });
-      rate.textContent =
-        bps > 0 && sent < total ? say("rate", { rate: human(bps), left: span((total - sent) / bps) }) : "";
     } else {
       title.textContent = failed
         ? say("uploaded failed", { done, failed })
         : say("uploaded of", { done, total: done });
-      rate.textContent = "";
     }
-    foot.replaceChildren(say("bytes of", { sent: human(Math.min(sent, total)), total: human(total) }));
+    foot.replaceChildren();
     if (!live.length && queue.albumHref && done) {
       const a = document.createElement("a");
       a.textContent = say("open the album");
       a.href = queue.albumHref;
-      foot.append(" · ", a);
+      foot.append(a);
     }
+    foot.hidden = !foot.childElementCount;
     cancel.hidden = !live.some((i) => i.state !== "processing");
     close.hidden = live.length > 0;
     label(toggleButton, expanded ? say("hide") : say("details"));
@@ -1031,7 +1078,7 @@ const tray: Tray = (() => {
         list.replaceChildren(...rows);
       }
     }
-    return { sent, total, live: live.length };
+    return live.length;
   };
 
   const draw = () => {
@@ -1043,20 +1090,15 @@ const tray: Tray = (() => {
   const tick = (now: number) => {
     frame = 0;
     if (now - textAt > 250) {
-      target = drawText(now);
+      uploading = drawText(now);
       textAt = now;
     }
-    const goal = target.total ? Math.min(1, target.sent / target.total) : 0;
     const dt = last ? Math.min(100, now - last) : 16;
     last = now;
-    // Ease toward the measurement: fast enough to keep up, slow enough that
-    // a chunk's progress events read as one motion.
+    // Each row eases toward its measurement: fast enough to keep up, slow enough that a chunk's progress events
+    // read as one motion. The tray's own transfer is the kit's to move.
     const ease = 1 - Math.exp(-dt / 140);
-    shown += (goal - shown) * ease;
-    // Close enough, or nothing on its way and the goal behind what is shown
-    // (a file failed or was cancelled): settle, rather than run backwards.
-    if (Math.abs(goal - shown) < 0.0005 || (!target.live && shown > goal)) shown = goal;
-    if (meter) meter.value = shown;
+    let easing = false;
     for (const i of queue.items) {
       if (!i.row || !expanded) continue;
       const m = i.row.meter;
@@ -1065,10 +1107,12 @@ const tray: Tray = (() => {
       } else {
         const g = i.size ? Math.min(1, (i.acked + i.flight) / i.size) : 0;
         const v = Number(m.getAttribute("value") ?? 0);
-        m.value = i.state === "done" ? 1 : v + (g - v) * ease;
+        const to = i.state === "done" ? 1 : Math.abs(g - v) < 0.0005 ? g : v + (g - v) * ease;
+        if (to !== g && i.state !== "done") easing = true;
+        m.value = to;
       }
     }
-    if (target.live || Math.abs(goal - shown) > 0.0005) wake();
+    if (uploading || easing) wake();
     else last = 0;
   };
 

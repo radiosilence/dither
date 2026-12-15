@@ -69,6 +69,7 @@ pub fn retryable(status: u16) -> bool {
 }
 
 #[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
+#[cfg_attr(test, derive(Serialize))]
 #[serde(default)]
 pub struct Account {
     pub username: String,
@@ -83,6 +84,7 @@ impl Account {
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
+#[cfg_attr(test, derive(Serialize))]
 #[serde(default)]
 pub struct SignedIn {
     pub token: String,
@@ -92,6 +94,7 @@ pub struct SignedIn {
 }
 
 #[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
+#[cfg_attr(test, derive(Serialize))]
 #[serde(default)]
 pub struct Limits {
     pub picture_bytes: u64,
@@ -103,6 +106,7 @@ pub struct Limits {
 }
 
 #[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
+#[cfg_attr(test, derive(Serialize))]
 #[serde(default)]
 pub struct Links {
     pub albums: String,
@@ -111,9 +115,12 @@ pub struct Links {
     pub delete: String,
     pub changes: String,
     pub session: String,
+    /// Where the session is renewed; empty from a server too old to.
+    pub renew: String,
 }
 
 #[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
+#[cfg_attr(test, derive(Serialize))]
 #[serde(default)]
 pub struct Me {
     pub account: Account,
@@ -125,6 +132,7 @@ pub struct Me {
 }
 
 #[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
+#[cfg_attr(test, derive(Serialize))]
 #[serde(default)]
 pub struct Album {
     pub id: String,
@@ -145,6 +153,7 @@ pub struct Album {
 }
 
 #[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
+#[cfg_attr(test, derive(Serialize))]
 #[serde(default)]
 pub struct Usage {
     pub images: u64,
@@ -152,6 +161,7 @@ pub struct Usage {
 }
 
 #[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
+#[cfg_attr(test, derive(Serialize))]
 #[serde(default)]
 pub struct Albums {
     pub albums: Vec<Album>,
@@ -159,6 +169,7 @@ pub struct Albums {
 }
 
 #[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
+#[cfg_attr(test, derive(Serialize))]
 #[serde(default)]
 pub struct Share {
     pub page: String,
@@ -169,6 +180,7 @@ pub struct Share {
 }
 
 #[derive(Debug, Clone, Copy, Default, Deserialize, PartialEq, Eq)]
+#[cfg_attr(test, derive(Serialize))]
 #[serde(rename_all = "lowercase")]
 pub enum Status {
     #[default]
@@ -181,6 +193,7 @@ pub enum Status {
 }
 
 #[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
+#[cfg_attr(test, derive(Serialize))]
 #[serde(default)]
 pub struct Image {
     pub id: String,
@@ -197,6 +210,9 @@ pub struct Image {
     pub duration_ms: Option<u64>,
     pub audio: bool,
     pub as_recorded: bool,
+    /// A video asked to be kept as recorded and converted instead, since the
+    /// original could not be kept (MP4 cannot hold it, or it did not decode cleanly): [`Image::converted_note`].
+    pub converted_from_recorded: bool,
     pub created_at: i64,
     pub status: Status,
     /// A video being made: thousandths done.
@@ -230,6 +246,13 @@ impl Image {
         };
         if large.is_empty() { &self.thumb } else { large }
     }
+
+    /// What its owner is told of a video they asked to keep as recorded and
+    /// the server converted, as dither's pages tell it; `None` for any other.
+    pub fn converted_note(&self) -> Option<&'static str> {
+        (self.is_video() && self.converted_from_recorded)
+            .then_some("converted: this video couldn't be kept as recorded")
+    }
 }
 
 /// A failure key as the app words it, as dither's pages word it.
@@ -244,6 +267,7 @@ pub fn failure(key: &str) -> &'static str {
 }
 
 #[derive(Debug, Clone, Copy, Default, Deserialize, PartialEq, Eq)]
+#[cfg_attr(test, derive(Serialize))]
 #[serde(default)]
 pub struct Totals {
     pub views: u64,
@@ -252,6 +276,7 @@ pub struct Totals {
 }
 
 #[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
+#[cfg_attr(test, derive(Serialize))]
 #[serde(default)]
 pub struct Views {
     pub recent: Totals,
@@ -261,6 +286,7 @@ pub struct Views {
 }
 
 #[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
+#[cfg_attr(test, derive(Serialize))]
 #[serde(default)]
 pub struct AlbumDetail {
     pub album: Album,
@@ -269,6 +295,7 @@ pub struct AlbumDetail {
 }
 
 #[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
+#[cfg_attr(test, derive(Serialize))]
 #[serde(default)]
 pub struct ImageDetail {
     pub image: Image,
@@ -276,6 +303,7 @@ pub struct ImageDetail {
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
+#[cfg_attr(test, derive(Serialize))]
 #[serde(default)]
 pub struct NewAlbum {
     pub id: String,
@@ -297,6 +325,7 @@ pub struct AlbumEdit {
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
+#[cfg_attr(test, derive(Serialize))]
 #[serde(default)]
 pub struct Moved {
     pub moved: u64,
@@ -315,6 +344,7 @@ pub struct Declared {
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
+#[cfg_attr(test, derive(Serialize))]
 #[serde(default)]
 pub struct Begun {
     pub id: String,
@@ -324,6 +354,7 @@ pub struct Begun {
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
+#[cfg_attr(test, derive(Serialize))]
 #[serde(default)]
 pub struct Batch {
     pub uploads: Vec<Begun>,
@@ -331,6 +362,7 @@ pub struct Batch {
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
+#[cfg_attr(test, derive(Serialize))]
 #[serde(default)]
 pub struct UploadState {
     pub received: u64,
@@ -342,8 +374,8 @@ pub struct UploadState {
 /// What finishing an upload came to.
 #[derive(Debug)]
 pub enum Finished {
-    /// The image it made, which may still be processing.
-    Image(Box<Image>),
+    /// The id of the image it made, which may still be processing.
+    Image(String),
     /// The server has fewer bytes than the file: send from `received`.
     Incomplete { received: u64 },
 }
@@ -353,6 +385,34 @@ pub enum Finished {
 pub enum Sent {
     /// The server now holds this many bytes.
     Received(u64),
+}
+
+/// The answer to finishing an upload: the image made (200), how much the
+/// server holds of an upload that is not all there (409), or why not.
+#[derive(Debug, Default, Deserialize)]
+#[cfg_attr(test, derive(Serialize))]
+#[serde(default)]
+struct FinishAnswer {
+    image: Option<Made>,
+    received: Option<u64>,
+    error: Option<String>,
+}
+
+/// The image an upload made, as finishing names it; the rest is read with
+/// its album.
+#[derive(Debug, Default, Deserialize)]
+#[cfg_attr(test, derive(Serialize))]
+#[serde(default)]
+struct Made {
+    id: String,
+}
+
+/// A refusal's body, where the API wrote one.
+#[derive(Debug, Default, Deserialize)]
+#[cfg_attr(test, derive(Serialize))]
+#[serde(default)]
+struct Said {
+    error: Option<String>,
 }
 
 /// A session with one dither server.
@@ -527,6 +587,13 @@ impl Client {
                     message: "wrong username or password".into(),
                     retry: false,
                 },
+                // No session route at all: not dither, or one older than its
+                // app API (0.19).
+                Error::NotFound => Error::Refused {
+                    status: 404,
+                    message: "this server has no app sign-in: it isn't dither, or needs dither 0.19 or later".into(),
+                    retry: false,
+                },
                 e => e,
             })?;
         if signed.token.is_empty() {
@@ -549,6 +616,27 @@ impl Client {
 
     pub fn me(&self) -> Result<Me> {
         self.get(ME)
+    }
+
+    /// Renew the session in its last week (`api::session::renew`), keeping
+    /// the new token for every request after. `Some` with a new session to
+    /// keep; `None` while the one held has longer to run, or where the
+    /// server cannot renew. The old session is left running: end it, with a
+    /// client of its own, once the new token is kept.
+    pub fn renew(&mut self, me: &Me) -> Result<Option<SignedIn>> {
+        if me.links.renew.is_empty() || self.token.is_none() {
+            return Ok(None);
+        }
+        let signed: SignedIn = self.write(
+            reqwest::Method::POST,
+            &me.links.renew,
+            &serde_json::json!({}),
+        )?;
+        if signed.token.is_empty() || self.token.as_deref() == Some(signed.token.as_str()) {
+            return Ok(None);
+        }
+        self.token = Some(signed.token.clone());
+        Ok(Some(signed))
     }
 
     pub fn albums(&self, me: &Me) -> Result<Albums> {
@@ -623,6 +711,7 @@ impl Client {
     /// The ids actually deleted.
     pub fn delete_images(&self, me: &Me, ids: &[String]) -> Result<Vec<String>> {
         #[derive(Deserialize)]
+        #[cfg_attr(test, derive(Serialize))]
         struct Deleted {
             deleted: Vec<String>,
         }
@@ -690,12 +779,6 @@ impl Client {
     }
 
     pub fn finish(&self, finish: &str) -> Result<Finished> {
-        #[derive(Deserialize)]
-        struct Answer {
-            image: Option<Image>,
-            received: Option<u64>,
-            error: Option<String>,
-        }
         // Finishing waits on the server's checks of the file; a large
         // picture's take a while.
         let res = self
@@ -711,17 +794,17 @@ impl Client {
             200 | 409 => {}
             _ => return Err(refusal(status, res)),
         }
-        let answer: Answer = res.json().map_err(|e| Error::Answer(e.to_string()))?;
+        let answer: FinishAnswer = res.json().map_err(|e| Error::Answer(e.to_string()))?;
         match (status, answer) {
             (
                 200,
-                Answer {
-                    image: Some(image), ..
+                FinishAnswer {
+                    image: Some(made), ..
                 },
-            ) => Ok(Finished::Image(Box::new(image))),
+            ) => Ok(Finished::Image(made.id)),
             (
                 409,
-                Answer {
+                FinishAnswer {
                     received: Some(received),
                     ..
                 },
@@ -766,10 +849,6 @@ impl Client {
 
 /// A refusal, in the server's words where it gave some.
 fn refusal(status: u16, res: reqwest::blocking::Response) -> Error {
-    #[derive(Deserialize)]
-    struct Said {
-        error: Option<String>,
-    }
     let message = res
         .json::<Said>()
         .ok()
@@ -785,6 +864,72 @@ fn refusal(status: u16, res: reqwest::blocking::Response) -> Error {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The server's answers as `app/client/answers/` holds them, written by
+    /// the server's own test from its answer types (`web::api::answers`).
+    /// Each is read into the type that reads it here and written back: every
+    /// field the app reads must be in the answer, with the value it holds
+    /// there. The app's types default a missing field, so without this a
+    /// field renamed on one side would read as empty.
+    /// `absent` names the fields this answer rightly leaves out, which the
+    /// app reads as `None`.
+    fn agrees<T: DeserializeOwned + Serialize>(name: &str, absent: &[&str]) {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("answers")
+            .join(format!("{name}.json"));
+        let text = std::fs::read_to_string(&path).unwrap();
+        let answer: serde_json::Value = serde_json::from_str(&text).unwrap();
+        let read: T = serde_json::from_value(answer.clone()).unwrap();
+        let read = serde_json::to_value(read).unwrap();
+        if let Err(at) = within(&read, &answer, String::new(), absent) {
+            panic!("{name}.json: the app reads {at}, which the server does not answer");
+        }
+    }
+
+    /// Whether everything in `read` is in `answer`, with the same value;
+    /// otherwise the path where it is not.
+    fn within(
+        read: &serde_json::Value,
+        answer: &serde_json::Value,
+        at: String,
+        absent: &[&str],
+    ) -> std::result::Result<(), String> {
+        use serde_json::Value;
+        match (read, answer) {
+            (Value::Object(read), Value::Object(answer)) => read.iter().try_for_each(|(k, v)| {
+                let at = format!("{at}.{k}");
+                match answer.get(k) {
+                    Some(a) => within(v, a, at, absent),
+                    None if v.is_null() && absent.contains(&at.as_str()) => Ok(()),
+                    None => Err(at),
+                }
+            }),
+            (Value::Array(read), Value::Array(answer)) if read.len() == answer.len() => read
+                .iter()
+                .zip(answer)
+                .enumerate()
+                .try_for_each(|(n, (v, a))| within(v, a, format!("{at}[{n}]"), absent)),
+            (read, answer) if read == answer => Ok(()),
+            (read, answer) => Err(format!("{at} as {read}, not {answer}")),
+        }
+    }
+
+    #[test]
+    fn the_app_reads_every_answer_as_the_server_writes_it() {
+        agrees::<Said>("error", &[]);
+        agrees::<SignedIn>("signed-in", &[]);
+        agrees::<Me>("me", &[]);
+        agrees::<Albums>("albums", &[]);
+        agrees::<AlbumDetail>("album", &[]);
+        agrees::<ImageDetail>("image", &[]);
+        agrees::<NewAlbum>("made-album", &[]);
+        agrees::<Moved>("moved", &[]);
+        agrees::<Batch>("begun", &[]);
+        agrees::<UploadState>("upload-status", &[]);
+        agrees::<FinishAnswer>("finished", &[".received", ".error"]);
+        agrees::<FinishAnswer>("incomplete", &[".image"]);
+        agrees::<crate::changes::Change>("change", &[]);
+    }
 
     #[test]
     fn a_server_is_an_https_address_unless_it_is_this_machine() {
@@ -829,6 +974,34 @@ mod tests {
         }
     }
 
+    /// A server answering every request with `status` and nothing else, on
+    /// loopback, for as many requests as `n`.
+    fn answering(status: u16, n: usize) -> String {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        std::thread::spawn(move || {
+            for stream in listener.incoming().take(n) {
+                let mut stream = stream.unwrap();
+                let mut buf = [0; 4096];
+                let _ = stream.read(&mut buf);
+                let _ = write!(
+                    stream,
+                    "HTTP/1.1 {status} X\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                );
+            }
+        });
+        format!("http://{addr}")
+    }
+
+    #[test]
+    fn signing_in_where_there_is_no_app_api_says_so() {
+        let mut c = Client::new(&answering(404, 1), None).unwrap();
+        let e = c.sign_in("someone", "secret").unwrap_err();
+        assert!(e.to_string().contains("dither 0.19"), "{e}");
+        assert!(!e.retry());
+    }
+
     #[test]
     fn answers_from_a_newer_server_still_read() {
         let image: Image = serde_json::from_value(serde_json::json!({
@@ -837,6 +1010,19 @@ mod tests {
         .unwrap();
         assert_eq!(image.status, Status::Unknown);
         assert_eq!(image.id, "abc");
+    }
+
+    #[test]
+    fn a_video_converted_though_asked_as_recorded_says_so() {
+        let read = |v: serde_json::Value| serde_json::from_value::<Image>(v).unwrap();
+        let converted = read(serde_json::json!({
+            "kind": "video", "as_recorded": true, "converted_from_recorded": true
+        }));
+        assert!(converted.converted_note().is_some());
+        // An older server never says, and a kept one has nothing to tell.
+        let older = read(serde_json::json!({ "kind": "video", "as_recorded": true }));
+        assert!(!older.converted_from_recorded);
+        assert!(older.converted_note().is_none());
     }
 
     #[test]

@@ -6,7 +6,7 @@
 <script type="module" src="{{ player_js_url() }}"></script>
 {% endblock %}
 {% block body %}
-<body class="app" data-signals="{{ signals }}" data-albums-api="{{ crate::web::paths::API_ALBUMS }}" data-max-upload="{{ shell.max_upload }}"{% if let Some(max) = shell.max_video %} data-max-video="{{ max }}"{% endif %} data-chunk="{{ shell.chunk }}">
+<body class="app" data-signals="{{ signals }}" data-albums-api="{{ crate::web::paths::API_ALBUMS }}" data-max-upload="{{ shell.max_upload }}"{% if let Some(max) = shell.max_video %} data-max-video="{{ max }}"{% endif %} data-chunk="{{ shell.chunk }}"{{ kit::server_clock() }}>
 {{ kit::SkipLink::new(__("skip to content"), "main") }}
 {#- The one owner of the history: in-place links and the album grid load through it, and Back and Forward load in
     place, the address following `$url`. #}
@@ -20,12 +20,13 @@
   <div class="tray-line">
     <span class="tray-title" data-tray="title"></span>
     <span class="flex-1"></span>
-    <span class="tray-rate" data-tray="rate"></span>
     {{ kit::Button::quiet(__p("Button: unfold the upload list", "details")).data("tray", "toggle") }}
     {{ kit::Button::quiet(__p("Button: stop uploading", "cancel")).data("tray", "cancel") }}
     {{ kit::Button::quiet(__p("Button: hide the upload tray", "close")).data("tray", "close") }}
   </div>
-  {{ kit::Meter::new(0, 1).data("tray", "meter") }}
+  {#- Fed by the script, a reading a quarter of a second, and moved between them by the kit's mover, which
+      `server_clock` on the body installs. Its sizes count in 1000s, as every other size here does. #}
+  {{ kit::Transfer::new(0_u64, 0_u64).units(kit::Units::Decimal).words(__("of %{total}").with("total", "{}"), __("%{rate}/s").with("rate", "{}"), __("%{left} left").with("left", "{}")).label(__("uploads")).data("tray", "transfer") }}
   <div class="tray-foot" data-tray="foot"></div>
   <ol class="tray-list" data-tray="list"></ol>
 </template>
@@ -74,8 +75,6 @@
   <span data-k="done">{{ __p("Upload state", "done") }}</span>
   <span data-k="uploaded of">{{ __("%{done} of %{total} uploaded") }}</span>
   <span data-k="uploaded failed">{{ __("%{done} uploaded, %{failed} failed") }}</span>
-  <span data-k="rate">{{ __("%{rate}/s · %{left} left") }}</span>
-  <span data-k="bytes of">{{ __("%{sent} of %{total}") }}</span>
   <span data-k="open the album">{{ __("open the album") }}</span>
 </template>
 </body>

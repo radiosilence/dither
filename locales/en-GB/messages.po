@@ -42,6 +42,10 @@ msgstr ""
 msgid "%{images} · %{size}"
 msgstr ""
 
+#: templates/layout.html
+msgid "%{left} left"
+msgstr ""
+
 #: templates/accounts/outcome.html
 msgid ""
 "%{name}'s password is reset: they are signed out everywhere, and earlier "
@@ -59,11 +63,7 @@ msgstr[0] ""
 msgstr[1] ""
 
 #: templates/layout.html
-msgid "%{rate}/s · %{left} left"
-msgstr ""
-
-#: templates/layout.html
-msgid "%{sent} of %{total}"
+msgid "%{rate}/s"
 msgstr ""
 
 #: templates/album/views.html
@@ -106,6 +106,10 @@ msgstr ""
 
 #: templates/sign/join.html
 msgid "Choose a password for your account. The invite works once."
+msgstr ""
+
+#: templates/album/viewer/body.html
+msgid "Converted: this video couldn't be kept as recorded."
 msgstr ""
 
 #: templates/album/failed.html
@@ -518,6 +522,10 @@ msgstr ""
 
 #: templates/public/missing.html
 msgid "nothing here"
+msgstr ""
+
+#: templates/layout.html
+msgid "of %{total}"
 msgstr ""
 
 #: templates/album/moved.html

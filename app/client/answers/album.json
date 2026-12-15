@@ -1,0 +1,77 @@
+{
+  "album": {
+    "bytes": 4096,
+    "count": 2,
+    "cover": "i1b2c3d4",
+    "created_at": 1700000000,
+    "description": "by the sea",
+    "href": "/api/albums/a1b2c3d4",
+    "id": "a1b2c3d4",
+    "private": true,
+    "reorder": "/api/albums/a1b2c3d4/order",
+    "set_cover": "/api/albums/a1b2c3d4/cover",
+    "share": "https://dither.test/a/a1b2c3d4",
+    "thumb": "/t/i1b2c3d4.webp",
+    "title": "a trip",
+    "updated_at": 1700000100,
+    "uploads": "/api/albums/a1b2c3d4/uploads"
+  },
+  "images": [
+    {
+      "album": "a1b2c3d4",
+      "animated": true,
+      "as_recorded": true,
+      "audio": true,
+      "bytes": 2048,
+      "caption": "waves",
+      "converted_from_recorded": true,
+      "created_at": 1700000050,
+      "display": "/v/i1b2c3d4.mp4",
+      "duration_ms": 4500,
+      "ext": "mp4",
+      "failure": "too-long",
+      "file": "/i1b2c3d4.mp4",
+      "height": 1080,
+      "href": "/api/images/i1b2c3d4",
+      "id": "i1b2c3d4",
+      "kind": "video",
+      "name": "clip.mov",
+      "poster": "/p/i1b2c3d4.webp",
+      "progress": 250,
+      "share": {
+        "bbcode": "[url]https://dither.test/i1b2c3d4[/url]",
+        "file": "https://dither.test/i1b2c3d4.mp4",
+        "html": "<video src=\"https://dither.test/i1b2c3d4.mp4\"></video>",
+        "markdown": "[waves](https://dither.test/i1b2c3d4)",
+        "page": "https://dither.test/i1b2c3d4"
+      },
+      "status": "processing",
+      "thumb": "/t/i1b2c3d4.webp",
+      "width": 1920
+    }
+  ],
+  "views": {
+    "all": {
+      "bytes": 3000,
+      "views": 30,
+      "visitors": 20
+    },
+    "recent": {
+      "bytes": 300,
+      "views": 3,
+      "visitors": 2
+    },
+    "referrers": [
+      [
+        "example.org",
+        5
+      ]
+    ],
+    "shared": [
+      [
+        "Discord",
+        4
+      ]
+    ]
+  }
+}

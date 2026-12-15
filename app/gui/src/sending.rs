@@ -18,7 +18,21 @@ pub fn rows(album: Option<&str>, cx: &App) -> Vec<AnyElement> {
         .filter(|item| album.is_none_or(|a| item.album == a))
         .cloned()
         .collect();
-    items.into_iter().filter_map(|item| row(item, cx)).collect()
+    let fetching = lib.read(cx).fetching;
+    let fetching = (fetching > 0).then(|| {
+        ProgressRow::new("from-photos", "from photos")
+            .detail(if fetching == 1 {
+                "getting one from photos".to_string()
+            } else {
+                format!("getting {fetching} from photos")
+            })
+            .fraction(None)
+            .into_any_element()
+    });
+    fetching
+        .into_iter()
+        .chain(items.into_iter().filter_map(|item| row(item, cx)))
+        .collect()
 }
 
 fn row(item: Item, cx: &App) -> Option<AnyElement> {

@@ -1,0 +1,1 @@
+- **koan-kit-web 0.16.0.** The upload tray draws its total with `Transfer` in decimal units, fed by the script and moved by the kit's mover (`server_clock` on the body), in place of its own meter, easing and rate line.

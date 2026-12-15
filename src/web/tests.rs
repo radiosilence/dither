@@ -1120,7 +1120,7 @@ async fn a_video_is_made_in_the_background_then_played_in_ranges_and_previewed()
     assert_eq!(done[0].json()["image"]["processing"], true);
 
     let image = made(&app, &id).await;
-    assert!(image.ready(), "{}", image.failure);
+    assert!(image.ready(), "{:?}", image.failure);
     assert_eq!((image.width, image.height), (360, 640));
     assert!(!image.display, "one copy is kept");
     assert!(image.audio);
@@ -1233,7 +1233,11 @@ async fn a_video_is_made_in_the_background_then_played_in_ranges_and_previewed()
     assert!(public.contains(&format!("src=\"/{id}.mp4\"")), "{public}");
     // The name it was uploaded under is its owner's alone.
     for html in [&public, &page] {
-        assert!(!html.contains("0.jpg"), "{html}");
+        // Not `0.jpg` alone: a preview's address ends so when its id ends in 0.
+        assert!(
+            !html.contains("\"0.jpg") && !html.contains(">0.jpg"),
+            "{html}"
+        );
         assert!(html.contains("data-title=\"a video\""), "{html}");
     }
 }
@@ -1282,6 +1286,59 @@ async fn a_video_kept_as_recorded_is_its_one_copy() {
         !body.windows(11).any(|w| w == b"x265 (build"),
         "SEI survived"
     );
+}
+
+/// A video that does not decode cleanly is converted, kept as recorded or
+/// not; its owner is told only when they asked for it as recorded. So is one
+/// whose codec MP4 cannot hold.
+#[tokio::test]
+async fn a_video_that_will_not_decode_is_converted_and_its_owner_told() {
+    if crate::video::tests::tools().await.is_none() {
+        return;
+    }
+    let app = app().await;
+    let dir = tempfile::tempdir().unwrap();
+    let clean = crate::video::tests::clip(
+        dir.path(),
+        "clean.mp4",
+        2,
+        "320x240",
+        &["-c:v", "libx264", "-c:a", "aac"],
+    );
+    let spoiled = std::fs::read(crate::video::tests::spoiled(
+        &clean,
+        &dir.path().join("bad.mp4"),
+    ))
+    .unwrap();
+    let notice = "Converted: this video";
+    for as_recorded in [true, false] {
+        let (_, id) = app.upload_video(&spoiled, as_recorded).await;
+        let image = made(&app, &id).await;
+        assert!(image.ready(), "converted, not failed");
+        assert_eq!(image.converted_from_recorded, as_recorded);
+        let viewer = app.get(&format!("/images/{id}/view")).await.text();
+        assert_eq!(viewer.contains(notice), as_recorded, "{viewer}");
+    }
+    // Kept as recorded and decoding cleanly, it says nothing.
+    let (_, id) = app
+        .upload_video(&std::fs::read(&clean).unwrap(), true)
+        .await;
+    assert!(!made(&app, &id).await.converted_from_recorded);
+    let viewer = app.get(&format!("/images/{id}/view")).await.text();
+    assert!(!viewer.contains(notice), "{viewer}");
+    // VP8, which MP4 cannot hold, sent as recorded: converted, and said so.
+    let vp8 = crate::video::tests::clip(
+        dir.path(),
+        "vp8.webm",
+        1,
+        "320x240",
+        &["-c:v", "libvpx", "-deadline", "realtime", "-c:a", "libopus"],
+    );
+    let (_, id) = app.upload_video(&std::fs::read(&vp8).unwrap(), true).await;
+    let image = made(&app, &id).await;
+    assert!(image.ready() && image.converted_from_recorded);
+    let viewer = app.get(&format!("/images/{id}/view")).await.text();
+    assert!(viewer.contains(notice), "{viewer}");
 }
 
 #[tokio::test]

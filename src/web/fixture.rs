@@ -124,6 +124,14 @@ impl Reply {
         serde_json::from_slice(&self.body).unwrap_or(Value::Null)
     }
 
+    /// The body read as one of the API's answers (`api::answers`), failing
+    /// the test with the body when it is not one.
+    pub(super) fn answer<T: serde::de::DeserializeOwned>(&self) -> T {
+        serde_json::from_slice(&self.body).unwrap_or_else(|e| {
+            panic!("not a {}: {e}: {}", std::any::type_name::<T>(), self.text())
+        })
+    }
+
     pub(super) fn header(&self, name: &str) -> &str {
         self.headers
             .get(name)
@@ -253,6 +261,33 @@ impl App {
 
     pub(super) async fn upload_to(&self, album: &str, files: &[&[u8]]) -> Vec<Reply> {
         self.send_files(album, files, true).await
+    }
+
+    /// Video `file` uploaded to a new album, kept as recorded when
+    /// `as_recorded`, once a worker has made it: its album and its id.
+    pub(super) async fn upload_video(&self, file: &[u8], as_recorded: bool) -> (String, String) {
+        let album = self.post("/api/albums", json!({})).await.json()["id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        let begun = self
+            .post(
+                &format!("/api/albums/{album}/uploads"),
+                json!({ "files": [{ "name": "clip.mp4", "size": file.len(), "type": "video/mp4" }], "as_recorded": as_recorded }),
+            )
+            .await;
+        let upload = begun.json()["uploads"][0]["id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        self.chunk(&upload, file, 0, file.len()).await;
+        let finished = self
+            .post(&format!("/api/uploads/{upload}/finish"), json!({}))
+            .await;
+        assert_eq!(finished.status, StatusCode::OK, "{}", finished.text());
+        let id = finished.json()["image"]["id"].as_str().unwrap().to_string();
+        made(self, &id).await;
+        (album, id)
     }
 
     /// [`upload`](Self::upload), returning as soon as each file is queued.

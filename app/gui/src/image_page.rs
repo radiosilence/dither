@@ -241,6 +241,11 @@ impl Render for ImagePage {
             .child(Text::new(TypeRole::Title).tone(Tone::Ink).child(title))
             .children(
                 status.map(|(text, tone)| Text::new(TypeRole::Control).tone(tone).child(text)),
+            )
+            .children(
+                image
+                    .converted_note()
+                    .map(|note| Text::new(TypeRole::Meta).tone(Tone::Muted).child(note)),
             );
         let mut about = FormSection::titled("about")
             .row(line(
@@ -255,7 +260,9 @@ impl Render for ImagePage {
                 format!("{} · {sound}", clock(ms as f64 / 1000.0)),
             ));
         }
-        if image.as_recorded {
+        if image.converted_note().is_some() {
+            about = about.row(line("kept", "converted"));
+        } else if image.as_recorded {
             about = about.row(line("kept", "as recorded"));
         }
         about = about.row(line(
@@ -278,9 +285,9 @@ impl Render for ImagePage {
         let mut form = Form::new("image-form").section(head);
         if writes {
             form = form.section(
-                FormSection::titled("caption")
+                FormSection::new()
                     .row(
-                        FormRow::new("caption").control(
+                        FormRow::new("caption").stacked().control(
                             TextField::new(&caption)
                                 .label("caption")
                                 .width(FieldWidth::Fill),

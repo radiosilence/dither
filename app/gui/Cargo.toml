@@ -20,7 +20,7 @@ dither-client = { path = "../client" }
 # koan-kit and GPUI pinned together: koan-kit's revision of koan, a commit on
 # its main, and the radiosilence/zed revision koan's workspace pins at it, so
 # Cargo builds one GPUI. Bump them together.
-koan-kit = { git = "https://github.com/radiosilence/koan", rev = "f6a03942960efdc73e29afb643ed7393695ba7cc" }
+koan-kit = { git = "https://github.com/radiosilence/koan", rev = "d7c6b72ea0aceaedf24458a5a86aea7ab2a7f9d0" }
 gpui = { package = "gpui-koan", git = "https://github.com/radiosilence/zed", rev = "3740917b7f12c0a0023a79c78bbe4047802b3c63" }
 gpui_platform = { package = "gpui-koan-platform", git = "https://github.com/radiosilence/zed", rev = "3740917b7f12c0a0023a79c78bbe4047802b3c63", features = ["font-kit"] }
 futures = "0.3"
@@ -37,3 +37,4 @@ mimalloc = "0.1.52"
 gpui = { package = "gpui-koan", git = "https://github.com/radiosilence/zed", rev = "3740917b7f12c0a0023a79c78bbe4047802b3c63", features = ["test-support"] }
 gpui_platform = { package = "gpui-koan-platform", git = "https://github.com/radiosilence/zed", rev = "3740917b7f12c0a0023a79c78bbe4047802b3c63", features = ["font-kit", "test-support"] }
 image = { version = "0.25.1", default-features = false, features = ["png"] }
+tempfile = "3"
