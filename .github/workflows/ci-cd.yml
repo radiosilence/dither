@@ -61,6 +61,7 @@ jobs:
       package: ${{ steps.filter.outputs.package }}
       docker: ${{ steps.filter.outputs.docker }}
       deps: ${{ steps.filter.outputs.deps }}
+      app: ${{ steps.filter.outputs.app }}
       release: ${{ steps.filter.outputs.release }}
       version: ${{ steps.filter.outputs.version }}
     steps:
@@ -89,7 +90,7 @@ jobs:
         # in a condition, and no grep exits early (`-q`) on a pipe whose
         # writer would then fail.
         run: |
-          rust=true web=true package=true docker=true deps=true release=false
+          rust=true web=true package=true docker=true deps=true app=true release=false
           version_of() { sed -n 's/^version = "\(.*\)"/\1/p' | head -1; }
           base=HEAD^1
           if [ "$EVENT" = "push" ]; then
@@ -159,6 +160,9 @@ jobs:
             # toolchains themselves.
             touches '^(styles|templates|src|assets|browser)/|^mise-tasks/|^mise\.toml$|^Cargo\.lock$'"$github" || web=false
             touches '^deploy/pulumi/'"$github" || package=false
+            # The app: a Cargo workspace of its own, sharing nothing with the
+            # server's build but the API it speaks.
+            touches '^app/|^mise-tasks/app/'"$github" || app=false
             # The static binaries and the image that copies them in. The Rust
             # jobs already check the code, so a pull request builds these
             # only when the recipe changed or the lockfile did, since the
@@ -171,7 +175,7 @@ jobs:
             fi
             if [ "$EVENT" = "pull_request" ]; then
               # A new advisory can land on any day; main audits every push.
-              touches '^Cargo\.lock$|Cargo\.toml$|^\.cargo/'"$github" || deps=false
+              touches '^(app/)?Cargo\.lock$|Cargo\.toml$|^\.cargo/'"$github" || deps=false
             fi
           fi
           {
@@ -180,6 +184,7 @@ jobs:
             echo "package=$package"
             echo "docker=$docker"
             echo "deps=$deps"
+            echo "app=$app"
             echo "release=$release"
             echo "version=$version"
           } | tee -a "$GITHUB_OUTPUT"
@@ -316,6 +321,8 @@ jobs:
           toolchain: stable
       - run: cargo install cargo-audit --locked
       - run: cargo audit
+      # The app's workspace has a lockfile of its own.
+      - run: cargo audit --file app/Cargo.lock
 
   chart:
     name: Chart
@@ -523,13 +530,307 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: docker run --rm -v "$PWD:/repo" -w /repo rhysd/actionlint:1.7.12@sha256:b1934ee5f1c509618f2508e6eb47ee0d3520686341fec936f3b79331f9315667 -color
 
+  # The app's workspace: the client's tests (its conversions against the
+  # ffmpeg the image ships, as the worker's are), clippy and formatting,
+  # and the window's pages drawn offscreen. GPUI on Linux links the display
+  # servers' and font libraries.
+  app:
+    name: App
+    runs-on: ubuntu-latest
+    needs: changes
+    if: needs.changes.outputs.app == 'true'
+    timeout-minutes: 45
+    concurrency:
+      group: app-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+      cancel-in-progress: true
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # stable
+        with:
+          toolchain: stable
+          components: clippy, rustfmt
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: app
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+          shared-key: app
+          cache-on-failure: true
+      - name: GPUI's libraries
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq pkg-config libfontconfig-dev libfreetype-dev \
+            libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libx11-xcb-dev libxcb1-dev \
+            mesa-vulkan-drivers
+      - name: ffmpeg, as the image ships it
+        run: |
+          id=$(docker create "$FFMPEG_IMAGE")
+          sudo docker cp "$id:/ffmpeg" /usr/local/bin/ffmpeg
+          sudo docker cp "$id:/ffprobe" /usr/local/bin/ffprobe
+          docker rm "$id"
+      - run: cargo fmt --all -- --check
+      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - run: cargo test --workspace --locked
+      - name: The pages, drawn offscreen
+        env:
+          DITHER_APP_CONFIG_DIR: ${{ runner.temp }}/dither-app
+        run: |
+          mkdir -p shots
+          for route in albums album:w1xn5c image:k7qd2m:k7qd2m00 settings; do
+            DITHER_APP_ROUTE=$route cargo run -q --locked -p dither-gui --example shot -- "shots/${route%%:*}.png"
+          done
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: app-pages
+          path: app/shots
+          if-no-files-found: ignore
+
+  # The app for macOS: dither.app in a DMG, built on GitHub's macOS runner
+  # (Xcode 26, for GPUI's Metal shaders), kept as the run's artifact. Signed
+  # with the Developer ID when its certificate is a secret, and on main also
+  # notarised and stapled when the App Store Connect key is; without them it
+  # is signed ad hoc, which is enough to try it on a Mac that is told to
+  # trust it.
+  app-macos:
+    name: App (macOS)
+    runs-on: macos-26
+    needs: changes
+    if: needs.changes.outputs.app == 'true'
+    timeout-minutes: 60
+    concurrency:
+      group: app-macos-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+      cancel-in-progress: true
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # stable
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: app
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+          shared-key: app-macos
+          cache-on-failure: true
+      # Xcode 26 ships the Metal compiler as a component of its own.
+      - name: Metal toolchain
+        run: xcrun metal --version >/dev/null 2>&1 || xcodebuild -downloadComponent MetalToolchain
+      - name: Developer ID
+        env:
+          CERTIFICATE_P12: ${{ secrets.MACOS_CERTIFICATE_P12 }}
+          CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+        run: |
+          if [ -z "$CERTIFICATE_P12" ] || [ -z "$CERTIFICATE_PASSWORD" ]; then
+            echo "::notice::No Developer ID certificate; the app is signed ad hoc."
+            exit 0
+          fi
+          keychain="$RUNNER_TEMP/signing.keychain-db"
+          password=$(openssl rand -hex 24)
+          security create-keychain -p "$password" "$keychain"
+          security set-keychain-settings -lut 21600 "$keychain"
+          security unlock-keychain -p "$password" "$keychain"
+          printf '%s' "$CERTIFICATE_P12" | base64 --decode > "$RUNNER_TEMP/certificate.p12"
+          security import "$RUNNER_TEMP/certificate.p12" -k "$keychain" \
+            -P "$CERTIFICATE_PASSWORD" -T /usr/bin/codesign
+          rm "$RUNNER_TEMP/certificate.p12"
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$password" "$keychain" >/dev/null
+          # shellcheck disable=SC2046
+          security list-keychains -d user -s "$keychain" $(security list-keychains -d user | tr -d '"')
+          identity=$(security find-identity -v -p codesigning "$keychain" \
+            | sed -n 's/.*"\(Developer ID Application:[^"]*\)".*/\1/p' | head -1)
+          [ -n "$identity" ] || { echo "::error::no Developer ID Application identity in MACOS_CERTIFICATE_P12"; exit 1; }
+          echo "DITHER_SIGN_IDENTITY=$identity" >> "$GITHUB_ENV"
+      - run: mise-tasks/app/bundle
+      - name: Notarise
+        if: github.ref == 'refs/heads/main' && env.DITHER_SIGN_IDENTITY != ''
+        env:
+          APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER_ID: ${{ secrets.APPLE_API_ISSUER_ID }}
+        run: |
+          if [ -z "$APPLE_API_KEY_P8" ]; then
+            echo "::notice::No App Store Connect key; the DMG is signed but not notarised."
+            exit 0
+          fi
+          key="$RUNNER_TEMP/AuthKey.p8"
+          # The key as its PEM text, or base64 of it.
+          case "$APPLE_API_KEY_P8" in
+            -----BEGIN*) printf '%s\n' "$APPLE_API_KEY_P8" > "$key" ;;
+            *) printf '%s' "$APPLE_API_KEY_P8" | base64 --decode > "$key" ;;
+          esac
+          APPLE_API_KEY_PATH="$key" mise-tasks/app/notarise
+          rm -f "$key"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dither-macos
+          path: app/target/bundle/dither.dmg
+          if-no-files-found: error
+
+  # The iOS app for the simulator, unsigned, on every change to the app:
+  # the Rust library for the simulator, the Xcode project, a build, and the
+  # app launched on its demo albums with screenshots kept as an artifact.
+  app-ios:
+    name: App (iOS)
+    runs-on: macos-26
+    needs: changes
+    if: needs.changes.outputs.app == 'true'
+    timeout-minutes: 60
+    concurrency:
+      group: app-ios-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+      cancel-in-progress: true
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # stable
+        with:
+          toolchain: stable
+          targets: aarch64-apple-ios-sim
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: app -> target/ios
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+          shared-key: app-ios-sim
+          cache-on-failure: true
+      - name: Metal toolchain
+        run: xcrun metal --version >/dev/null 2>&1 || xcodebuild -downloadComponent MetalToolchain
+      - run: brew install xcodegen
+      - run: mise-tasks/app/ios-lib iphonesimulator
+      - run: mise-tasks/app/ios-project
+      - name: Build for the simulator
+        working-directory: app
+        run: |
+          xcodebuild build -project ios/Dither.xcodeproj -scheme Dither \
+            -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath target/ios-derived \
+            ARCHS=arm64 CODE_SIGNING_ALLOWED=NO | tail -n 60
+          test -d target/ios-derived/Build/Products/Debug-iphonesimulator/dither.app
+      # Best effort: a simulator that will not boot is the runner's trouble,
+      # not the app's.
+      - name: Screenshots
+        continue-on-error: true
+        working-directory: app
+        run: |
+          device=$(xcrun simctl list devices available -j \
+            | jq -r '[.devices | to_entries[] | select(.key | test("iOS-26")) | .value[] | select(.name | startswith("iPhone"))][0].udid')
+          xcrun simctl boot "$device"
+          xcrun simctl bootstatus "$device" -b
+          xcrun simctl install "$device" target/ios-derived/Build/Products/Debug-iphonesimulator/dither.app
+          mkdir -p target/ios-shots
+          for route in albums settings; do
+            xcrun simctl terminate "$device" cc.blit.dither 2>/dev/null || true
+            SIMCTL_CHILD_DITHER_APP_DEMO=1 SIMCTL_CHILD_DITHER_APP_ROUTE="$route" \
+              xcrun simctl launch "$device" cc.blit.dither
+            sleep 12
+            xcrun simctl io "$device" screenshot "target/ios-shots/$route.png"
+          done
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: dither-ios-shots
+          path: app/target/ios-shots
+          if-no-files-found: ignore
+
+  # The iOS app signed and sent to TestFlight, on main and on the app's own
+  # pull request while it is open, once the simulator build has passed, as
+  # kōan's ios.yml does. Signing is cloud-managed with the App Store Connect
+  # key; the Apple Development certificate, when set, is imported so a run
+  # does not mint a new one. Without the key or the team it skips.
+  app-testflight:
+    name: App (TestFlight)
+    runs-on: macos-26
+    needs: [changes, app-ios]
+    if: >-
+      needs.app-ios.result == 'success' &&
+      (github.ref == 'refs/heads/main' || github.head_ref == 'claude/beautiful-sagan-31cmdz')
+    timeout-minutes: 60
+    concurrency:
+      group: app-testflight
+      cancel-in-progress: false
+    env:
+      APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
+      APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+      APPLE_API_ISSUER_ID: ${{ secrets.APPLE_API_ISSUER_ID }}
+    steps:
+      - name: Signing configured
+        id: signable
+        env:
+          APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
+        run: |
+          if [ -n "$APPLE_API_KEY_P8" ] && [ -n "$APPLE_API_KEY_ID" ] \
+            && [ -n "$APPLE_API_ISSUER_ID" ] && [ -n "$APPLE_TEAM_ID" ]; then
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+            echo "build=$(date -u +%s)" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::No App Store Connect key or team configured; skipping TestFlight."
+          fi
+      - if: steps.signable.outputs.ready == 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - if: steps.signable.outputs.ready == 'true'
+        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # stable
+        with:
+          toolchain: stable
+          targets: aarch64-apple-ios
+      - if: steps.signable.outputs.ready == 'true'
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: app -> target/ios
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+          shared-key: app-ios-device
+          cache-on-failure: true
+      - name: Stage the App Store Connect key
+        if: steps.signable.outputs.ready == 'true'
+        env:
+          APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
+        run: |
+          key="$RUNNER_TEMP/AuthKey.p8"
+          # The key as its PEM text, or base64 of it.
+          case "$APPLE_API_KEY_P8" in
+            -----BEGIN*) printf '%s\n' "$APPLE_API_KEY_P8" > "$key" ;;
+            *) printf '%s' "$APPLE_API_KEY_P8" | base64 --decode > "$key" ;;
+          esac
+          echo "APPLE_API_KEY_PATH=$key" >> "$GITHUB_ENV"
+      - name: Import the Apple Development certificate
+        if: steps.signable.outputs.ready == 'true'
+        env:
+          IOS_CERTIFICATE_P12: ${{ secrets.IOS_CERTIFICATE_P12 }}
+          IOS_CERTIFICATE_PASSWORD: ${{ secrets.IOS_CERTIFICATE_PASSWORD }}
+        run: |
+          if [ -z "$IOS_CERTIFICATE_P12" ]; then
+            echo "::notice::No IOS_CERTIFICATE_P12; cloud-managed signing makes its own certificate."
+            exit 0
+          fi
+          keychain="$RUNNER_TEMP/signing.keychain-db"
+          password=$(openssl rand -hex 24)
+          security create-keychain -p "$password" "$keychain"
+          security set-keychain-settings -lut 21600 "$keychain"
+          security unlock-keychain -p "$password" "$keychain"
+          printf '%s' "$IOS_CERTIFICATE_P12" | base64 --decode > "$RUNNER_TEMP/certificate.p12"
+          security import "$RUNNER_TEMP/certificate.p12" -k "$keychain" \
+            -P "$IOS_CERTIFICATE_PASSWORD" -T /usr/bin/codesign
+          rm "$RUNNER_TEMP/certificate.p12"
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$password" "$keychain" >/dev/null
+          # shellcheck disable=SC2046
+          security list-keychains -d user -s "$keychain" $(security list-keychains -d user | tr -d '"')
+          security find-identity -v -p codesigning "$keychain" | grep -q "Apple Development" \
+            || { echo "::error::no Apple Development identity in IOS_CERTIFICATE_P12"; exit 1; }
+      - name: Metal toolchain
+        if: steps.signable.outputs.ready == 'true'
+        run: xcrun metal --version >/dev/null 2>&1 || xcodebuild -downloadComponent MetalToolchain
+      - if: steps.signable.outputs.ready == 'true'
+        run: brew install xcodegen
+      - if: steps.signable.outputs.ready == 'true'
+        run: mise-tasks/app/testflight "${{ steps.signable.outputs.build }}"
+      - if: always()
+        run: rm -f "$RUNNER_TEMP/AuthKey.p8"
+
   # The one status a ruleset should require. Skipped jobs are domains the
   # change does not touch and pass; anything failed or cancelled fails it.
   checks:
     name: Checks
     runs-on: ubuntu-latest
     timeout-minutes: 5
-    needs: [changes, actionlint, make-room, test, lint, format, audit, chart, changelog, css, js, version, linux-build, container]
+    needs: [changes, actionlint, make-room, test, lint, format, audit, chart, changelog, css, js, version, linux-build, container, app, app-macos, app-ios]
     if: always()
     steps:
       - env:

@@ -1,0 +1,1 @@
+- **A video kept without converting is kept only once every frame decodes.** A remux copies the upload's coded pictures untouched, which a probe of its headers cannot vouch for, so the worker now decodes the whole of what it kept and converts the video instead at the first error.

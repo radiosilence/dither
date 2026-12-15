@@ -1,0 +1,371 @@
+//! One picture or video: drawn large, its caption to edit, its share links
+//! to copy, and what the server knows of it. A video plays in the browser:
+//! GPUI draws no video, so its picture opens the file's page there.
+
+use dither_client::api::{Image, ImageDetail, Status, failure};
+use dither_client::upload::{clock, human};
+use koan_kit::app::*;
+use koan_kit::components::sheet::{self, Confirm};
+use koan_kit::components::{
+    Button, ButtonKind, CopyText, Cover, EmptyState, FieldState, FieldWidth, Form, FormRow,
+    FormSection, InputEvent, Stack, Text, TextField,
+};
+use koan_kit::theme::{Icon, Look, Space, Tone, TypeRole};
+
+use crate::albums::art;
+use crate::library::{Library, library};
+use crate::pictures::pictures;
+use crate::shell::{Route, back, step};
+
+pub struct ImagePage {
+    album: String,
+    id: String,
+    library: Entity<Library>,
+    caption: Option<Entity<FieldState>>,
+    /// Where ← and → are heard, while the caption is not being typed in.
+    focus: FocusHandle,
+    _watch: Vec<Subscription>,
+}
+
+impl ImagePage {
+    pub fn new(album: String, id: String, cx: &mut Context<Self>) -> Self {
+        let library = library(cx);
+        let watch = vec![
+            cx.observe(&library, |_, _, cx| cx.notify()),
+            cx.observe(&pictures(cx), |_, _, cx| cx.notify()),
+        ];
+        library.update(cx, |lib, cx| {
+            let href = lib
+                .images
+                .get(&id)
+                .map(|d| d.image.href.clone())
+                .or_else(|| {
+                    let album = lib.details.get(&album)?;
+                    Some(album.images.iter().find(|i| i.id == id)?.href.clone())
+                })
+                .unwrap_or_else(|| format!("/api/images/{id}"));
+            lib.read_image(&href, cx);
+        });
+        Self {
+            album,
+            id,
+            library,
+            caption: None,
+            focus: cx.focus_handle(),
+            _watch: watch,
+        }
+    }
+
+    /// The pictures before and after this one in its album's order.
+    fn neighbours(&self, cx: &App) -> (Option<String>, Option<String>, usize, usize) {
+        let Some(album) = self.library.read(cx).details.get(&self.album) else {
+            return (None, None, 0, 0);
+        };
+        let ids: Vec<&String> = album.images.iter().map(|i| &i.id).collect();
+        let Some(at) = ids.iter().position(|id| **id == self.id) else {
+            return (None, None, 0, ids.len());
+        };
+        let before = at.checked_sub(1).map(|i| ids[i].clone());
+        let after = ids.get(at + 1).map(|id| (*id).clone());
+        (before, after, at + 1, ids.len())
+    }
+
+    /// To the picture beside this one, `forward` or back.
+    fn turn(&self, forward: bool, cx: &mut App) {
+        let (before, after, ..) = self.neighbours(cx);
+        if let Some(image) = if forward { after } else { before } {
+            step(
+                Route::Image {
+                    album: self.album.clone(),
+                    image,
+                },
+                cx,
+            );
+        }
+    }
+
+    /// Previous and next, with where this one stands between them.
+    fn pager(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
+        let (before, after, at, of) = self.neighbours(cx);
+        if of < 2 || at == 0 {
+            return None;
+        }
+        Some(
+            Stack::row()
+                .space(Space::S)
+                .items_center()
+                .child(
+                    Button::icon_only("previous", Icon::Back, "previous (←)")
+                        .disabled(before.is_none())
+                        .on_click(cx.listener(|page, _, _, cx| page.turn(false, cx))),
+                )
+                .child(
+                    Text::new(TypeRole::Meta)
+                        .tone(Tone::Muted)
+                        .child(format!("{at} of {of}")),
+                )
+                .child(
+                    Button::icon_only("next", Icon::Forward, "next (→)")
+                        .disabled(after.is_none())
+                        .on_click(cx.listener(|page, _, _, cx| page.turn(true, cx))),
+                ),
+        )
+    }
+
+    /// The caption's field, made once the picture has been read.
+    fn caption(
+        &mut self,
+        image: &Image,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<FieldState> {
+        if let Some(field) = &self.caption {
+            return field.clone();
+        }
+        let field = cx.new(|cx| {
+            FieldState::new(window, cx)
+                .placeholder("a caption")
+                .default_value(image.caption.clone())
+        });
+        let id = self.id.clone();
+        self._watch.push(cx.subscribe(
+            &field,
+            move |page: &mut Self, field, event: &InputEvent, cx| {
+                if matches!(event, InputEvent::Blur | InputEvent::PressEnter { .. }) {
+                    let caption = field.read(cx).value().trim().to_string();
+                    page.library
+                        .update(cx, |lib, cx| lib.set_caption(&id, caption, cx));
+                }
+            },
+        ));
+        self.caption = Some(field.clone());
+        field
+    }
+
+    fn picture(
+        &self,
+        image: &Image,
+        look: &Look,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let room = window.viewport_size();
+        let margin = f32::from(look.space(Space::Xl));
+        let most_w = (f32::from(room.width) - 2.0 * margin).max(160.0);
+        let most_h = (f32::from(room.height) * 0.62).max(160.0);
+        let (w, h) = (image.width.max(1) as f32, image.height.max(1) as f32);
+        let scale = (most_w / w).min(most_h / h).min(1.0);
+        let shown = Size {
+            width: Pixels::from(w * scale),
+            height: Pixels::from(h * scale),
+        };
+        let side = shown.width.max(shown.height);
+        let path = image.still();
+        let picture = Cover::sized(art(Some(path), side, false, window, cx), shown).id("picture");
+        let file = image.share.file.clone();
+        let mut picture = div().id("picture-frame").child(picture);
+        if image.is_video() && image.status == Status::Ready {
+            picture = picture
+                .cursor_pointer()
+                .on_click(move |_, _, cx| cx.open_url(&file));
+        }
+        picture.into_any_element()
+    }
+}
+
+fn line(label: &str, value: impl Into<SharedString>) -> FormRow {
+    FormRow::new(label).value(value)
+}
+
+impl Render for ImagePage {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let look = Look::of(window, cx);
+        let lib = self.library.read(cx);
+        let writes = lib.writes();
+        let Some(ImageDetail { image, views }) = lib.images.get(&self.id).cloned() else {
+            let gone = lib
+                .details
+                .get(&self.album)
+                .is_some_and(|a| !a.images.iter().any(|i| i.id == self.id));
+            let empty = if gone {
+                EmptyState::new(Icon::Album, "this picture is gone")
+                    .detail("it was deleted or moved")
+            } else {
+                EmptyState::new(Icon::Pending, "reading the picture")
+            };
+            return div()
+                .size_full()
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(empty)
+                .into_any_element();
+        };
+        let title = if image.caption.trim().is_empty() {
+            image.name.clone()
+        } else {
+            image.caption.clone()
+        };
+        let mut status = match image.status {
+            Status::Ready => None,
+            Status::Failed => Some((
+                format!(
+                    "it couldn't be made: {}",
+                    failure(image.failure.as_deref().unwrap_or_default())
+                ),
+                Tone::Bad,
+            )),
+            _ => {
+                let progress = lib.progress.get(&image.id).copied().or(image.progress);
+                Some((
+                    match progress {
+                        Some(p) => format!("the server is making it: {}%", p / 10),
+                        None => "the server is making it".to_string(),
+                    },
+                    Tone::Muted,
+                ))
+            }
+        };
+        let caption = self.caption(&image, window, cx);
+        if image.is_video() && image.status == Status::Ready {
+            status = Some((
+                "videos play in the browser: click it to open".into(),
+                Tone::Muted,
+            ));
+        }
+        let pager = self.pager(cx);
+        let head = Stack::column()
+            .space(Space::S)
+            .children(pager)
+            .child(self.picture(&image, &look, window, cx))
+            .child(Text::new(TypeRole::Title).tone(Tone::Ink).child(title))
+            .children(
+                status.map(|(text, tone)| Text::new(TypeRole::Control).tone(tone).child(text)),
+            );
+        let mut about = FormSection::titled("about")
+            .row(line(
+                "size",
+                format!("{}×{} · {}", image.width, image.height, human(image.bytes)),
+            ))
+            .row(line("file", image.name.clone()));
+        if let Some(ms) = image.duration_ms {
+            let sound = if image.audio { "with sound" } else { "silent" };
+            about = about.row(line(
+                "length",
+                format!("{} · {sound}", clock(ms as f64 / 1000.0)),
+            ));
+        }
+        if image.as_recorded {
+            about = about.row(line("kept", "as recorded"));
+        }
+        about = about.row(line(
+            "views",
+            format!("{} · {} this month", views.all.views, views.recent.views),
+        ));
+        let links = FormSection::titled("links")
+            .row(FormRow::new("page").control(CopyText::new("link-page", image.share.page.clone())))
+            .row(FormRow::new("file").control(CopyText::new("link-file", image.share.file.clone())))
+            .row(
+                FormRow::new("markdown")
+                    .control(CopyText::new("link-markdown", image.share.markdown.clone())),
+            )
+            .row(
+                FormRow::new("bbcode")
+                    .control(CopyText::new("link-bbcode", image.share.bbcode.clone())),
+            )
+            .row(FormRow::new("html").control(CopyText::new("link-html", image.share.html.clone())))
+            .footer("anyone with a link can see it, even in a private album");
+        let mut form = Form::new("image-form").section(head);
+        if writes {
+            form = form.section(
+                FormSection::titled("caption")
+                    .row(
+                        FormRow::new("caption").control(
+                            TextField::new(&caption)
+                                .label("caption")
+                                .width(FieldWidth::Fill),
+                        ),
+                    )
+                    .footer("saved when you leave the field or press return"),
+            );
+        }
+        form = form.section(links).section(about);
+        if writes {
+            let (album, cover) = (self.album.clone(), self.id.clone());
+            let delete = self.id.clone();
+            form = form.section(
+                FormSection::new().row(
+                    FormRow::new("").control(
+                        div()
+                            .flex()
+                            .gap(look.space(Space::M))
+                            .child(
+                                Button::new("set-cover", ButtonKind::Bordered)
+                                    .label("set as cover")
+                                    .on_click(move |_, _, cx| {
+                                        let (album, id) = (album.clone(), cover.clone());
+                                        library(cx)
+                                            .update(cx, |lib, cx| lib.set_cover(&album, id, cx));
+                                    }),
+                            )
+                            .child(
+                                Button::new("delete", ButtonKind::Bordered)
+                                    .label("delete…")
+                                    .destructive(true)
+                                    .on_click(move |_, window, cx| {
+                                        let id = delete.clone();
+                                        sheet::confirm(
+                                            Confirm {
+                                                title: "delete this picture?".into(),
+                                                verb: "delete".into(),
+                                                destructive: true,
+                                                lines: vec![
+                                                    "it and its links go from the server".into(),
+                                                ],
+                                                note: Some("this can't be undone".into()),
+                                            },
+                                            window,
+                                            cx,
+                                            move |cx| {
+                                                let ids = vec![id.clone()];
+                                                library(cx).update(cx, |lib, cx| {
+                                                    lib.delete_images(ids, cx)
+                                                });
+                                                back(cx);
+                                            },
+                                        );
+                                    }),
+                            ),
+                    ),
+                ),
+            );
+        }
+        // ← and → turn the page unless a field has the keyboard; the page
+        // takes it on arriving, so they work from the start.
+        if window.focused(cx).is_none() {
+            window.focus(&self.focus, cx);
+        }
+        div()
+            .id("image-page")
+            .size_full()
+            .track_focus(&self.focus)
+            .on_key_down(cx.listener(|page, event: &KeyDownEvent, window, cx| {
+                let typing = page
+                    .caption
+                    .as_ref()
+                    .is_some_and(|c| c.read(cx).focus_handle(cx).is_focused(window));
+                let keys = &event.keystroke;
+                if typing || keys.modifiers.modified() {
+                    return;
+                }
+                match keys.key.as_str() {
+                    "left" => page.turn(false, cx),
+                    "right" => page.turn(true, cx),
+                    _ => return,
+                }
+                cx.stop_propagation();
+            }))
+            .child(form.build(&look))
+            .into_any_element()
+    }
+}

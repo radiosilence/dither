@@ -752,15 +752,32 @@ impl Worker {
         // H.264 at its own size, which plays everywhere. A video already
         // H.264, 8-bit and SDR is that as it stands, and is not re-encoded.
         let fits = video::fits_mp4(&probe.video.codec);
-        let kept = fits && (job.as_recorded || probe.compatible());
+        let mut kept = fits && (job.as_recorded || probe.compatible());
         let made = work.join("video.mp4");
         if kept {
             tools
                 .remux(container, &probe, source, &made, size, stop)
                 .await
                 .map_err(failed("remuxing"))?;
-            making.report(900);
-        } else {
+            // A remux keeps the upload's pictures as they came: kept only
+            // once every one of them decodes, and otherwise converted, so
+            // what is served is ffmpeg's own encoding of what it could read.
+            match tools.decodes(&made, probe.duration, stop).await {
+                Ok(()) => making.report(900),
+                Err(e)
+                    if e == "stopped"
+                        || e.starts_with(video::LOCAL)
+                        || e.starts_with("timed out") =>
+                {
+                    return Err(failed("checking what was kept")(e));
+                }
+                Err(e) => {
+                    tracing::warn!(id, error = %e, "what was kept does not decode; converting it");
+                    kept = false;
+                }
+            }
+        }
+        if !kept {
             let duration = probe.duration;
             let mut report = |secs: f64| {
                 let share = (secs / duration).clamp(0.0, 1.0);

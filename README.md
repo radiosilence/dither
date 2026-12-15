@@ -320,7 +320,7 @@ what it holds and the client sends the rest.
 The same JSON API serves anything else that wants to upload:
 
 ```text
-POST   /api/albums                 {title?}                 → {id}
+POST   /api/albums                 {title?}                 → {id, href, api, uploads}
 POST   /api/albums/{id}/uploads    {files: [{name, size, type?}], as_recorded?} → {uploads: [{id}], chunk}
 PUT    /api/uploads/{id}           Content-Range: bytes a-b/size, the bytes → {received}
 GET    /api/uploads/{id}                                    → {received, size, image?, error?}
@@ -336,6 +336,94 @@ Every request needs a session and, if it writes, an `X-Dither` or
 `Datastar-Request` header. A chunk answered 408, 429 or a 5xx other than 507
 is worth sending again, from the `received` that `GET` reports; a 409 carries
 it. Other answers are final.
+
+### The app's API
+
+The app (below) reads and changes the library through the same API, signed in
+with a token rather than a cookie:
+
+```text
+POST   /api/session                {username, password}     → {token, expires, account}
+DELETE /api/session                                         ends the session
+GET    /api/me                                              → {account, version, public_url, links, limits}
+GET    /api/albums                                          → {albums: [{id, title, thumb, href, uploads, share, …}], usage}
+GET    /api/albums/{id}                                     → {album, images: [{id, status, progress?, share, …}], views}
+PATCH  /api/albums/{id}            {title?, description?, private?}
+DELETE /api/albums/{id}
+PUT    /api/albums/{id}/order      {ids}
+PUT    /api/albums/{id}/cover      {image}
+GET    /api/images/{id}                                     → {image, views}
+PATCH  /api/images/{id}            {caption}
+POST   /api/images/move            {ids, to?, title?}        → {moved, album, href}
+POST   /api/images/delete          {ids}                     → {deleted}
+GET    /api/changes                                         event: change {seen, mine, progress}
+```
+
+The token is a session like a browser's: thirty days, ended by signing out,
+a new password or the account's deletion, and sent as `Authorization: Bearer`.
+A request with a token is never a page load, so it needs the `X-Dither` header
+to write as any other. `/api/changes` is a stream that says when something of
+the account's changed and how far each video being made has got, so an app
+reads again when told rather than on a timer.
+
+## The app
+
+`app/` is dither's app, a Cargo workspace of its own: `dither-client`, the
+API, the uploader and the conversions, with no UI; and `dither-gui`, the
+window, drawn with kōan's
+[koan-kit](https://github.com/radiosilence/koan/tree/main/crates/koan-kit) on
+GPUI. It does what the web UI does (albums, uploads, captions, share links,
+privacy, moving and deleting; tiles reordered by dragging, pictures turned
+with ← and →), and does some of the server's work before sending:
+
+- **Videos are converted here** into exactly what the worker would make of
+  them: H.264 High at the worker's quality, no larger than it allows, HDR
+  tone-mapped, AAC stereo, in an MP4 with nothing but the streams. The worker
+  then finds the file one it can keep and only remuxes it and makes its
+  poster. A video it could already keep, or one sent as recorded, goes as it
+  is. Without ffmpeg on this machine, videos go as they are and the server
+  converts them.
+- **HEIC and AVIF become JPEG**, which the server would refuse.
+
+Uploads go as the browser's do, three at once in the order picked, resumed
+from what the server holds after a dropped connection. The token is kept in
+`config.local.toml`, readable by this account alone; the password is not
+kept. Settings are layered as kōan's are: `config.toml`, then
+`config.local.toml`, then `DITHER_APP_<SECTION>__<KEY>` variables.
+
+```sh
+cd app
+cargo run -p dither-gui                         # the app
+DITHER_APP_DEMO=1 cargo run -p dither-gui       # on made-up albums, no server
+cargo run -p dither-gui --example shot -- out.png   # a page drawn offscreen (DITHER_APP_ROUTE picks it)
+DITHER_PASSWORD=… cargo run -p dither-client --example send -- <server> <user> <title> <files…>
+```
+
+On Linux it needs the display servers' and font libraries to build
+(`libxkbcommon-dev`, `libwayland-dev`, `libfontconfig-dev` and the XCB
+headers). On a Mac, `mise run app:bundle` makes `app/target/bundle/dither.app`
+and `dither.dmg` (it needs Xcode's Metal toolchain; `cargo run -p dither-gui
+--features runtime-shaders` needs only the Command Line Tools). CI builds the
+DMG on every change to the app, as the run's `dither-macos` artifact: signed
+with the Developer ID once `MACOS_CERTIFICATE_P12` and
+`MACOS_CERTIFICATE_PASSWORD` are secrets, and on main notarised once
+`APPLE_API_KEY_P8`, `APPLE_API_KEY_ID` and `APPLE_API_ISSUER_ID` are; ad hoc
+until then. The app finds Homebrew's ffmpeg when opened from Finder.
+
+The same app runs on iOS 26 and iPadOS 26 (`app/ios`): a Swift `main` that
+hands over to the Rust library, linked as a static library. On a Mac with
+Xcode and XcodeGen, `mise run app:ios-lib iphonesimulator`, then
+`mise run app:ios-project`, makes `app/ios/Dither.xcodeproj` to build and run;
+`mise run app:testflight <build>` archives and uploads with an App Store
+Connect key. CI builds it for the simulator on every change to the app and
+keeps screenshots of the demo albums (`dither-ios-shots`); on main, and on the
+app's pull request while it is open, it sends a build to TestFlight once
+the App Store Connect key's three secrets and the `APPLE_TEAM_ID` variable
+are set, signing as kōan's CI does (`IOS_CERTIFICATE_P12` and
+`IOS_CERTIFICATE_PASSWORD`, when set, keep it from making a certificate each
+run). On a phone the app cannot run ffmpeg or
+convert HEIC, so videos go as they are for the server to convert, and its
+file picker is the Files app's.
 
 ## The web UI
 
@@ -433,6 +521,11 @@ name out of public repositories, closes both.
   at a lower priority, with a time limit, and confined by Landlock, seccomp
   and resource limits to the files it was given (see *Videos*).
 - The web process decodes nothing: every picture is made by the worker.
+- A video is kept without converting (already H.264 that plays everywhere,
+  converted by the app, or sent as recorded) only once ffmpeg has decoded
+  every frame and its sound without a single error; otherwise it is
+  converted, so what is served is always either pictures that decode or
+  ffmpeg's own encoding of them. Nothing but the streams survives a remux.
 - Sign-in forms prove they came from this origin the way a browser does
   (`Sec-Fetch-Site`, or an `Origin` naming the host), and every password check
   is limited per address and per account (see *Signing in*).

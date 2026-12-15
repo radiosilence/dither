@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+#MISE description="Notarise the app's DMG with Apple and staple the ticket"
+#
+# Submits app/target/bundle/dither.dmg, which `app:bundle` signed with a
+# Developer ID, waits for Apple's answer and staples the ticket to the DMG, so
+# Gatekeeper opens it offline. Needs APPLE_API_KEY_PATH (the .p8),
+# APPLE_API_KEY_ID and APPLE_API_ISSUER_ID: an App Store Connect key. Prints
+# Apple's log and fails unless the submission is accepted.
+set -euo pipefail
+# Run from anywhere: by mise, or by CI without it.
+cd "$(dirname "$0")/../../app"
+: "${APPLE_API_KEY_PATH:?}" "${APPLE_API_KEY_ID:?}" "${APPLE_API_ISSUER_ID:?}"
+dmg=target/bundle/dither.dmg
+auth=(--key "$APPLE_API_KEY_PATH" --key-id "$APPLE_API_KEY_ID" --issuer "$APPLE_API_ISSUER_ID")
+result=$(xcrun notarytool submit "$dmg" "${auth[@]}" --wait --timeout 60m --output-format json)
+id=$(plutil -extract id raw -o - - <<<"$result")
+status=$(plutil -extract status raw -o - - <<<"$result")
+if [ "$status" != Accepted ]; then
+    xcrun notarytool log "$id" "${auth[@]}" || true
+    echo "notarising $dmg: $status" >&2
+    exit 1
+fi
+xcrun stapler staple "$dmg"
+xcrun stapler validate "$dmg"
+echo "notarised and stapled $dmg"

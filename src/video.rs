@@ -242,9 +242,25 @@ impl Tools {
         args: Vec<OsString>,
         sandbox: &Sandbox,
         limit: Duration,
+        stop: watch::Receiver<bool>,
+        each: Option<&mut (dyn FnMut(&str) + Send)>,
+    ) -> Result<Vec<u8>, String> {
+        self.run_logged(program, args, sandbox, limit, stop, each)
+            .await
+            .map(|(out, _)| out)
+    }
+
+    /// [`Self::run`], with what the program wrote to its error output
+    /// (the first 64 KiB, trimmed) when it succeeded as well.
+    async fn run_logged(
+        &self,
+        program: &Path,
+        args: Vec<OsString>,
+        sandbox: &Sandbox,
+        limit: Duration,
         mut stop: watch::Receiver<bool>,
         mut each: Option<&mut (dyn FnMut(&str) + Send)>,
-    ) -> Result<Vec<u8>, String> {
+    ) -> Result<(Vec<u8>, String), String> {
         let mut cmd = command(program, sandbox)
             .map_err(|e| format!("{LOCAL}confining {}: {e}", program.display()))?;
         cmd.args(&args)
@@ -322,7 +338,7 @@ impl Tools {
             } else {
                 errors
             }),
-            Ok(Ok((_, out))) => Ok(out),
+            Ok(Ok((_, out))) => Ok((out, errors)),
         }
     }
 
@@ -623,6 +639,54 @@ impl Tools {
         )
         .await
         .map(drop)
+    }
+
+    /// Whether every frame of `path`, an MP4 this made, decodes: the video
+    /// and its sound read to their end, with what a decoder would otherwise
+    /// conceal treated as a failure. A remux keeps the upload's coded
+    /// pictures as they came, and a probe reads only what its headers claim;
+    /// this is what shows the pictures under them are pictures, at a small
+    /// share of what converting them costs. `duration` is the video's, which
+    /// the time limit allows for.
+    ///
+    /// ffmpeg's exit status is not enough: when a decoder thread fails
+    /// part way, ffmpeg logs the error and still exits 0, whatever
+    /// `-xerror` asks. So anything it says at `-v error` counts as a
+    /// failure. A false alarm costs only a conversion, never the upload.
+    pub async fn decodes(
+        &self,
+        path: &Path,
+        duration: f64,
+        stop: &watch::Receiver<bool>,
+    ) -> Result<(), String> {
+        let mut args = self.ffmpeg_args();
+        args.extend(self.threads());
+        args.extend(["-err_detect".into(), "explode".into()]);
+        args.extend(Self::input(Container::Mp4).iter().map(Into::into));
+        args.extend(["-i".into(), file(path)]);
+        args.extend(
+            [
+                "-map", "0:v:0", "-map", "0:a?", "-xerror", "-f", "null", "-",
+            ]
+            .iter()
+            .map(Into::into),
+        );
+        let limit = Duration::from_secs(300) + Duration::from_secs_f64(duration.max(0.0) * 4.0);
+        let (_, errors) = self
+            .run_logged(
+                &self.ffmpeg,
+                args,
+                &Sandbox::reading(&[path]),
+                limit,
+                stop.clone(),
+                None,
+            )
+            .await?;
+        if errors.is_empty() {
+            Ok(())
+        } else {
+            Err(errors)
+        }
     }
 
     /// A frame of `path`, an MP4 this made, as PNG: upright, since ffmpeg
@@ -1150,6 +1214,47 @@ pub mod tests {
         // Still a video that decodes to its end.
         let png = tools.frame(&out, 1.5, false, &never()).await.unwrap();
         assert!(png.starts_with(b"\x89PNG"));
+    }
+
+    #[tokio::test]
+    async fn a_kept_stream_that_does_not_decode_is_caught() {
+        let Some(tools) = tools().await else { return };
+        let dir = tempfile::tempdir().unwrap();
+        let raw = clip(
+            dir.path(),
+            "raw.mp4",
+            2,
+            "320x240",
+            &["-c:v", "libx264", "-c:a", "aac"],
+        );
+        let probe = tools.probe(Container::Mp4, &raw).await.unwrap();
+        let out = dir.path().join("kept.mp4");
+        tools
+            .remux(Container::Mp4, &probe, &raw, &out, 0, &never())
+            .await
+            .unwrap();
+        tools.decodes(&out, probe.duration, &never()).await.unwrap();
+
+        // The same file with pictures that are not pictures: its headers,
+        // and so its probe, as they were.
+        let mut bytes = std::fs::read(&out).unwrap();
+        let mdat = bytes.windows(4).position(|w| w == b"mdat").unwrap();
+        let middle = mdat + (bytes.len() - mdat) / 2;
+        bytes[middle..middle + 4096].fill(0xFF);
+        let bad = dir.path().join("bad.mp4");
+        std::fs::write(&bad, &bytes).unwrap();
+        assert!(
+            tools
+                .probe(Container::Mp4, &bad)
+                .await
+                .unwrap()
+                .compatible()
+        );
+        let err = tools
+            .decodes(&bad, probe.duration, &never())
+            .await
+            .unwrap_err();
+        assert!(!err.starts_with(LOCAL), "the file's fault, not ours: {err}");
     }
 
     #[tokio::test]

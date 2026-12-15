@@ -12,6 +12,10 @@ An image host: axum, askama, Datastar and Tailwind, with images in an S3 bucket 
 - The public pages carry no script but the video player's (`browser/player.ts`), loaded only on a page with a video. Image files are served with `CSP: default-src 'none'; sandbox`; video files are not sandboxed (a sandboxed document's opaque origin defeats `'self'`, and Safari's own player then never loads) and allow `media-src 'self'` and inline styles, for the player a browser makes of one opened on its own.
 - Store keys are built by `store::key` from ids checked by `id::valid`; nothing a client sends becomes part of a path otherwise.
 
+## The app
+
+`app/` is a Cargo workspace of its own (`cd app`): `dither-client` (the API, uploads and the local conversions; no UI) and `dither-gui` (the window, on kōan's koan-kit, which it reaches through `koan_kit::app` and components as koan-gui does). It follows the kōan standard: the client holds the logic and the window is a shim over it; nothing blocks the UI thread (blocking work runs on threads of its own, `gui::work`); settings are figment layers with secrets in `config.local.toml`. The app never acts as a worker: it converts a video to exactly the worker's recipe (`client::encode`, which mirrors `video.rs` and must move with it) so the worker only remuxes. koan-kit and GPUI are pinned together in `app/gui/Cargo.toml`; bump them together.
+
 ## Git
 
 - Work in PRs; PRs are squashed; merge main into a branch rather than rebasing.

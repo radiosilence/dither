@@ -1,0 +1,1 @@
+- **The app runs on iPhone and iPad.** The same window, built as a library an Xcode project links, with CI building it for the simulator on every change and sending it to TestFlight from main.

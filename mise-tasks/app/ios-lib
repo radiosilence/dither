@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+#MISE description="Build the iOS app's Rust as the static library its Xcode project links"
+#USAGE arg "[platform]" default="iphonesimulator" {
+#USAGE   choices "iphonesimulator" "iphoneos"
+#USAGE }
+#
+# dither-gui as a static library for `iphonesimulator` or `iphoneos`, staged
+# in app/target/gui-link/<platform>/, where the Xcode project looks for it.
+# Needs Xcode: the C in the dependencies is compiled with the iOS SDK.
+set -euo pipefail
+cd "$(dirname "$0")/../../app"
+platform=${usage_platform:-${1:-iphonesimulator}}
+case "$platform" in
+    iphonesimulator) triple=aarch64-apple-ios-sim ;;
+    iphoneos) triple=aarch64-apple-ios ;;
+    *) echo "app:ios-lib: unknown platform: $platform" >&2; exit 1 ;;
+esac
+export IPHONEOS_DEPLOYMENT_TARGET=26.0
+out=target/ios
+cargo rustc --release --locked -p dither-gui --lib --crate-type staticlib --target "$triple" --target-dir "$out"
+rm -rf "target/gui-link/$platform" && mkdir -p "target/gui-link/$platform"
+cp "$out/$triple/release/libdither_gui.a" "target/gui-link/$platform/"
+echo "dither-gui ready for $platform"
