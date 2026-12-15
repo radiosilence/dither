@@ -418,7 +418,7 @@ impl Uploads {
                 return self.reject(&upload, why).await;
             }
             match crate::sanitize::sniff(&head) {
-                Ok(kind) => kind,
+                Ok(source) => source.kind(),
                 Err(why) => return self.reject(&upload, why.into()).await,
             }
         };

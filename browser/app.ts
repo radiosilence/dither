@@ -33,7 +33,7 @@ const MAX_VIDEO = Number(body.dataset["maxVideo"]) || 0;
 const CHUNK = Number(body.dataset["chunk"]) || 4 * 1024 * 1024;
 const PARALLEL = 3;
 const RETRIES = 6;
-const TYPES = new Set(["image/jpeg", "image/png", "image/gif", "image/webp"]);
+const TYPES = new Set(["image/jpeg", "image/png", "image/gif", "image/webp", "image/tiff"]);
 /** The video types the server takes (`api::VIDEO_TYPES`). */
 const VIDEO_TYPES = new Set([
   "video/mp4",
@@ -956,6 +956,8 @@ const tray: Tray = (() => {
       if (thumb && TYPES.has(item.file.type)) {
         const img = document.createElement("img");
         item.preview = URL.createObjectURL(item.file);
+        // Most browsers cannot draw a TIFF.
+        img.onerror = () => img.remove();
         img.src = item.preview;
         img.alt = "";
         img.loading = "lazy";

@@ -123,6 +123,21 @@ async fn an_upload_is_served_as_a_file_a_page_and_an_album() {
 }
 
 #[tokio::test]
+async fn a_tiff_is_served_as_a_png() {
+    let app = app().await;
+    let mut tiff = std::io::Cursor::new(Vec::new());
+    image::RgbImage::from_pixel(30, 20, image::Rgb([10, 20, 30]))
+        .write_to(&mut tiff, image::ImageFormat::Tiff)
+        .unwrap();
+    let (_, done) = app.upload(&[tiff.get_ref()]).await;
+    let id = image_id(&done[0]);
+    let file = app.get(&format!("/{id}.png")).await;
+    assert_eq!(file.status, StatusCode::OK);
+    assert_eq!(file.header("content-type"), "image/png");
+    assert!(file.body.starts_with(b"\x89PNG"));
+}
+
+#[tokio::test]
 async fn a_location_in_a_photo_never_reaches_a_visitor() {
     let app = app().await;
     let input = located_jpeg();

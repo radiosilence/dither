@@ -2,6 +2,9 @@
 //! removed, a thumbnail for grids, a display copy for pictures too large to
 //! send whole to a phone, and a JPEG for link previews.
 //!
+//! A TIFF becomes a PNG of the same pixels first, since most browsers cannot
+//! draw one, and is a PNG from there on.
+//!
 //! Derived copies are lossy WebP: a third smaller than JPEG at the same
 //! quality, and they keep transparency. They carry the original's colour
 //! profile, so a wide-gamut photo looks the same in its thumbnail as in the
@@ -15,7 +18,7 @@ use image::metadata::Orientation;
 use image::{DynamicImage, ImageDecoder, ImageReader};
 use sha2::{Digest, Sha256};
 
-use crate::sanitize::{self, Kind};
+use crate::sanitize::{self, Source};
 
 /// A thumbnail's shorter side: sharp in a grid tile on a 3× phone screen.
 pub const THUMB_SHORT: u32 = 480;
@@ -57,11 +60,11 @@ pub enum Reject {
     Broken(String),
 }
 
-fn decoder(bytes: &[u8], kind: Kind) -> Result<impl ImageDecoder + '_, Reject> {
-    let format = kind
-        .image_format()
-        .ok_or(Reject::Unsupported("a video is not an image"))?;
-    let mut reader = ImageReader::with_format(Cursor::new(bytes), format);
+fn decoder(bytes: &[u8], source: Source) -> Result<impl ImageDecoder + '_, Reject> {
+    if source == Source::Tiff {
+        refuse_raw(bytes)?;
+    }
+    let mut reader = ImageReader::with_format(Cursor::new(bytes), source.image_format());
     let mut limits = image::Limits::default();
     // A 100-megapixel picture at 16 bits a channel, and a little over.
     limits.max_alloc = Some(1 << 30);
@@ -69,6 +72,26 @@ fn decoder(bytes: &[u8], kind: Kind) -> Result<impl ImageDecoder + '_, Reject> {
     reader
         .into_decoder()
         .map_err(|e| Reject::Broken(format!("the image can't be read: {e}")))
+}
+
+/// Refuses a camera's raw file. Most are TIFFs whose first image is a small
+/// preview, which would otherwise be taken for the photo.
+fn refuse_raw(bytes: &[u8]) -> Result<(), Reject> {
+    use tiff::tags::Tag;
+    const DNG_VERSION: Tag = Tag::Unknown(50706);
+    let broken = |e| Reject::Broken(format!("the image can't be read: {e}"));
+    let mut tiff = tiff::decoder::Decoder::new(Cursor::new(bytes)).map_err(broken)?;
+    // Bit 0 marks a reduced copy of another image in the file.
+    let reduced = tiff
+        .find_tag_unsigned::<u32>(Tag::NewSubfileType)
+        .map_err(broken)?
+        .is_some_and(|t| t & 1 == 1);
+    if reduced || tiff.find_tag(DNG_VERSION).map_err(broken)?.is_some() {
+        return Err(Reject::Unsupported(
+            "camera raw files aren't supported: export it as JPEG or TIFF",
+        ));
+    }
+    Ok(())
 }
 
 fn check_size(w: u32, h: u32, max_pixels: u64) -> Result<(), Reject> {
@@ -92,21 +115,29 @@ fn check_size(w: u32, h: u32, max_pixels: u64) -> Result<(), Reject> {
 /// (16-bit ones take twice the room) beside the eight-bit copy made from
 /// them, as much again while a photo turns upright, the display copy with
 /// the resizer's and encoder's working rows, and the preview with its
-/// flattened copy. A header that runs past `head`
+/// flattened copy. A TIFF's cleaned copy is made from a PNG, held beside it,
+/// and either may be as large as its pixels. A header that runs past `head`
 /// reads as broken.
 pub fn cost(head: &[u8], size: u64, max_pixels: u64) -> Result<u64, Reject> {
-    let kind = sanitize::sniff(head).map_err(Reject::Unsupported)?;
-    let decoder = decoder(head, kind)?;
+    let source = sanitize::sniff(head).map_err(Reject::Unsupported)?;
+    let decoder = decoder(head, source)?;
     let (w, h) = decoder.dimensions();
     check_size(w, h, max_pixels)?;
     let eight = 4 * u64::from(w) * u64::from(h);
     let copies = 4 * u64::from(DISPLAY_MAX) * (u64::from(w.max(h)) + u64::from(DISPLAY_MAX));
     let preview = 8 * u64::from(PREVIEW_MAX) * u64::from(PREVIEW_MAX);
-    Ok(2 * size + decoder.total_bytes().max(eight) + eight + copies + preview)
+    let decoded = decoder.total_bytes();
+    let files = match source {
+        // Pixels that do not compress, a filter byte a row and the chunks
+        // around them.
+        Source::Tiff => size + 2 * (decoded + decoded / 64 + u64::from(h) + 4096),
+        _ => 2 * size,
+    };
+    Ok(files + decoded.max(eight) + eight + copies + preview)
 }
 
 /// What sizing a picture reads before anything else: every header dither
-/// takes ends well within it.
+/// takes ends well within it but a TIFF's, which may follow the pixels.
 pub const HEAD: u64 = 4 << 20;
 
 /// The first `n` bytes of the file at `path`, or all of a shorter one.
@@ -156,8 +187,8 @@ pub struct Stills {
 }
 
 pub fn stills(frame: &[u8], max_pixels: u64) -> Result<Stills, Reject> {
-    let kind = sanitize::sniff(frame).map_err(Reject::Unsupported)?;
-    let (img, icc) = decoded(frame, kind, max_pixels, None)?;
+    let source = sanitize::sniff(frame).map_err(Reject::Unsupported)?;
+    let (img, icc) = decoded(frame, source, max_pixels, None)?;
     let (width, height) = (img.width(), img.height());
     let thumb = resize(&img, thumb_size(width, height));
     Ok(Stills {
@@ -167,16 +198,24 @@ pub fn stills(frame: &[u8], max_pixels: u64) -> Result<Stills, Reject> {
 }
 
 pub fn process(bytes: &[u8], max_pixels: u64) -> Result<Processed, Reject> {
-    let kind = sanitize::sniff(bytes).map_err(Reject::Unsupported)?;
-    let orientation = decoder(bytes, kind)?
+    let mut source = sanitize::sniff(bytes).map_err(Reject::Unsupported)?;
+    let orientation = decoder(bytes, source)?
         .orientation()
         .unwrap_or(Orientation::NoTransforms);
-    let clean = sanitize::clean(kind, bytes, orientation.to_exif())
+    let png;
+    let bytes = if source == Source::Tiff {
+        png = tiff_to_png(bytes, max_pixels)?;
+        source = Source::Png;
+        &png
+    } else {
+        bytes
+    };
+    let clean = sanitize::clean(source.kind(), bytes, orientation.to_exif())
         .map_err(|e| Reject::Broken(format!("the file is damaged: {e}")))?;
 
     // Everything from here reads the cleaned file, so what is stored is
     // proven to decode.
-    let (img, icc) = decoded(&clean.bytes, kind, max_pixels, Some(orientation))?;
+    let (img, icc) = decoded(&clean.bytes, source, max_pixels, Some(orientation))?;
     let (width, height) = (img.width(), img.height());
 
     let display = (!clean.animated && width.max(height) > DISPLAY_MAX)
@@ -205,6 +244,40 @@ pub fn process(bytes: &[u8], max_pixels: u64) -> Result<Processed, Reject> {
     })
 }
 
+/// A TIFF's first image as a PNG, at its own depth up to the 16 bits a
+/// channel PNG holds, with its colour profile when that still describes the
+/// pixels: CMYK ones have been converted to RGB.
+fn tiff_to_png(bytes: &[u8], max_pixels: u64) -> Result<Vec<u8>, Reject> {
+    let mut decoder = decoder(bytes, Source::Tiff)?;
+    let (w, h) = decoder.dimensions();
+    check_size(w, h, max_pixels)?;
+    let model: &[u8] = if decoder.color_type().has_color() {
+        b"RGB "
+    } else {
+        b"GRAY"
+    };
+    let icc = decoder
+        .icc_profile()
+        .ok()
+        .flatten()
+        .filter(|p| p.get(16..20) == Some(model));
+    let img = DynamicImage::from_decoder(decoder)
+        .map_err(|e| Reject::Broken(format!("the image can't be decoded: {e}")))?;
+    let img = match img {
+        DynamicImage::ImageRgb32F(_) => DynamicImage::ImageRgb16(img.into_rgb16()),
+        DynamicImage::ImageRgba32F(_) => DynamicImage::ImageRgba16(img.into_rgba16()),
+        other => other,
+    };
+    let mut out = Vec::new();
+    let mut encoder = image::codecs::png::PngEncoder::new(&mut out);
+    if let Some(profile) = icc {
+        let _ = image::ImageEncoder::set_icc_profile(&mut encoder, profile);
+    }
+    img.write_with_encoder(encoder)
+        .map_err(|e| Reject::Broken(format!("the image can't be converted: {e}")))?;
+    Ok(out)
+}
+
 /// A link preview's size for a `w`×`h` image. An animated one's is made from
 /// its thumbnail (a still), so it is no larger than that.
 pub fn preview_size(w: u32, h: u32, animated: bool) -> (u32, u32) {
@@ -217,11 +290,11 @@ pub fn preview_size(w: u32, h: u32, animated: bool) -> (u32, u32) {
 /// is an RGB one.
 fn decoded(
     bytes: &[u8],
-    kind: Kind,
+    source: Source,
     max_pixels: u64,
     orientation: Option<Orientation>,
 ) -> Result<(DynamicImage, Option<Vec<u8>>), Reject> {
-    let mut decoder = decoder(bytes, kind)?;
+    let mut decoder = decoder(bytes, source)?;
     let (w, h) = decoder.dimensions();
     check_size(w, h, max_pixels)?;
     let orientation = orientation
@@ -657,6 +730,102 @@ mod tests {
             image::ColorType::Rgb8
         );
         assert_eq!((p.width, p.height), (600, 400));
+    }
+
+    /// A 16-bit TIFF of `w`×`h`, with `tags` added to its directory.
+    fn tiff(w: u32, h: u32, tags: &[(u16, &[u8])], orientation: u16, subfile: u32) -> Vec<u8> {
+        use tiff::tags::Tag;
+        let pixels: Vec<u16> = (0..w * h * 3).map(|n| (n * 257 % 65_521) as u16).collect();
+        let mut out = Cursor::new(Vec::new());
+        let mut encoder = tiff::encoder::TiffEncoder::new(&mut out).unwrap();
+        let mut image = encoder
+            .new_image::<tiff::encoder::colortype::RGB16>(w, h)
+            .unwrap();
+        let directory = image.encoder();
+        directory.write_tag(Tag::Orientation, orientation).unwrap();
+        directory.write_tag(Tag::NewSubfileType, subfile).unwrap();
+        for (tag, value) in tags {
+            directory.write_tag(Tag::Unknown(*tag), *value).unwrap();
+        }
+        image.write_data(&pixels).unwrap();
+        out.into_inner()
+    }
+
+    #[test]
+    fn a_tiff_is_stored_as_a_png_of_its_pixels_without_its_metadata() {
+        let mut profile = vec![0u8; 128];
+        profile[16..20].copy_from_slice(b"RGB ");
+        let tags: [(u16, &[u8]); 3] = [
+            (700, b"<x:xmpmeta>secret</x:xmpmeta>"),
+            (33723, b"secret IPTC"),
+            (34675, &profile),
+        ];
+        let input = tiff(60, 40, &tags, 6, 0);
+        let p = process(&input, 1_000_000).unwrap();
+        assert_eq!((p.width, p.height), (40, 60), "turned upright");
+        assert_eq!(sanitize::sniff(&p.original), Ok(Source::Png));
+        assert!(!p.original.windows(6).any(|w| w == b"secret"));
+
+        let stored = image::load_from_memory(&p.original).unwrap();
+        assert_eq!(stored.color(), image::ColorType::Rgb16);
+        assert_eq!(stored, image::load_from_memory(&input).unwrap());
+        let mut decoder = decoder(&p.original, Source::Png).unwrap();
+        assert_eq!(decoder.icc_profile().unwrap(), Some(profile));
+        assert_eq!(decoder.orientation().unwrap(), Orientation::Rotate90);
+    }
+
+    #[test]
+    fn a_tiff_profile_for_other_colours_is_left_off() {
+        let mut profile = vec![0u8; 128];
+        profile[16..20].copy_from_slice(b"CMYK");
+        let p = process(&tiff(8, 8, &[(34675, &profile)], 1, 0), 1_000_000).unwrap();
+        let mut decoder = decoder(&p.original, Source::Png).unwrap();
+        assert_eq!(decoder.icc_profile().unwrap(), None);
+    }
+
+    #[test]
+    fn a_floating_point_tiff_is_stored_at_sixteen_bits() {
+        let img = image::Rgb32FImage::from_pixel(8, 8, image::Rgb([0.0, 0.5, 1.0]));
+        let mut input = Cursor::new(Vec::new());
+        DynamicImage::ImageRgb32F(img)
+            .write_to(&mut input, image::ImageFormat::Tiff)
+            .unwrap();
+        let p = process(input.get_ref(), 1_000_000).unwrap();
+        let stored = image::load_from_memory(&p.original).unwrap();
+        assert_eq!(stored.color(), image::ColorType::Rgb16);
+        assert_eq!(stored.into_rgb16().get_pixel(0, 0).0, [0, 32768, 65535]);
+    }
+
+    #[test]
+    fn a_camera_raw_file_is_refused_rather_than_shown_as_its_preview() {
+        for raw in [
+            tiff(16, 12, &[], 1, 1),
+            tiff(16, 12, &[(50706, &[1, 4, 0, 0])], 1, 0),
+        ] {
+            let err = process(&raw, 1_000_000).err().unwrap();
+            assert!(matches!(err, Reject::Unsupported(_)), "{err}");
+            assert!(matches!(
+                cost(&raw, raw.len() as u64, 1_000_000),
+                Err(Reject::Unsupported(_))
+            ));
+        }
+    }
+
+    #[tokio::test]
+    async fn a_tiff_whose_header_follows_its_pixels_is_sized_from_the_whole_file() {
+        let input = tiff(1200, 800, &[], 1, 0);
+        let size = input.len() as u64;
+        assert!(size > HEAD);
+        assert!(matches!(
+            cost(&input[..HEAD as usize], size, 100_000_000),
+            Err(Reject::Broken(_))
+        ));
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("scan");
+        std::fs::write(&path, &input).unwrap();
+        let cost = cost_of(&path, size, 100_000_000).await.unwrap();
+        // The file, its PNG and that PNG cleaned, and the pixels.
+        assert!(cost > 4 * size);
     }
 
     #[test]

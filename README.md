@@ -43,9 +43,9 @@ animation control), and the orientation is written back as an EXIF block
 holding that one tag. Everything else goes, including GPS coordinates, camera
 and lens details, XMP, IPTC, comments, embedded thumbnails and the second
 image a phone appends after the first (a depth map or HDR gain map). Nothing
-is re-encoded, so the original keeps its quality and animations survive. A
-parser drops whatever it does not recognise, so a new kind of metadata is
-removed by default.
+but a TIFF (below) is re-encoded, so the original keeps its quality and
+animations survive. A parser drops whatever it does not recognise, so a new
+kind of metadata is removed by default.
 
 Beside the original are a thumbnail (WebP, short side 480 pixels) and, for a
 picture longer than 2048 pixels on a side, a display copy of that size, which
@@ -53,10 +53,16 @@ pages offer through `srcset` so a phone is not sent a 48-megapixel original.
 Both carry the original's colour profile when it is an RGB one, so a
 wide-gamut photo looks the same in every copy.
 
-JPEG, PNG (including APNG), GIF and WebP are accepted, up to 64 MB and 100
-megapixels by default. HEIC, AVIF, SVG (which can carry script), BMP and TIFF
+JPEG, PNG (including APNG), GIF, WebP and TIFF are accepted, up to 64 MB and 100
+megapixels by default. HEIC, AVIF, SVG (which can carry script) and BMP
 are refused with the reason. An iPhone converts HEIC to JPEG when uploading
 from Photos through the browser.
+
+Safari is the only browser that draws a TIFF, so one is stored as a PNG of the
+same pixels, 16-bit channels included; CMYK becomes RGB and floating-point
+channels become 16-bit, since PNG has neither. A TIFF of several pages keeps
+its first. Camera raw files (DNG, NEF, ARW) are TIFFs too, but their first image
+is usually a small preview, so they are refused.
 
 ### Videos
 
