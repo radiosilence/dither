@@ -7,7 +7,7 @@ use http_body_util::BodyExt;
 use serde_json::{Value, json};
 use tower::ServiceExt;
 
-use super::answers::{Albums, ApiError, Me, SignedIn};
+use super::answers::{AlbumAnswer, Albums, ApiError, ImageAnswer, Me, SignedIn};
 use crate::web::fixture::*;
 
 /// A request as the app sends one: its token, the marker header every write
@@ -126,25 +126,22 @@ async fn an_app_reads_its_albums_and_their_images() {
         ))
         .await;
     assert_eq!(one.status, StatusCode::OK, "{}", one.text());
-    let one = one.json();
-    let first = &one["images"][0];
-    assert_eq!(first["id"], ids[0].as_str());
-    assert_eq!(first["kind"], "picture");
-    assert_eq!(first["status"], "ready");
-    assert_eq!(first["width"], 3000);
-    assert_eq!(first["display"], format!("/d/{}.webp", ids[0]));
-    assert_eq!(first["file"], format!("/{}.jpg", ids[0]));
+    let one: AlbumAnswer = one.answer();
+    let first = &one.images[0];
+    assert_eq!(first.id, ids[0]);
+    assert_eq!(first.kind, "picture");
+    assert_eq!(first.status, "ready");
+    assert_eq!(first.width, 3000);
+    assert_eq!(first.display, format!("/d/{}.webp", ids[0]));
+    assert_eq!(first.file, format!("/{}.jpg", ids[0]));
+    assert_eq!(first.share.page, format!("http://app.test/{}", ids[0]));
     assert_eq!(
-        first["share"]["page"],
-        format!("http://app.test/{}", ids[0])
-    );
-    assert_eq!(
-        first["share"]["bbcode"].as_str().unwrap().trim(),
+        first.share.bbcode.trim(),
         format!("[img]http://app.test/{}.jpg[/img]", ids[0])
     );
     // A picture with no display copy is shown by its file.
-    assert_eq!(one["images"][1]["display"], format!("/{}.jpg", ids[1]));
-    assert_eq!(one["views"]["all"]["views"], 0);
+    assert_eq!(one.images[1].display, format!("/{}.jpg", ids[1]));
+    assert_eq!(one.views.all.views, 0);
 
     let image = app
         .send(request(
@@ -154,7 +151,7 @@ async fn an_app_reads_its_albums_and_their_images() {
             None,
         ))
         .await;
-    assert_eq!(image.json()["image"]["album"], album.as_str());
+    assert_eq!(image.answer::<ImageAnswer>().image.album, album);
 }
 
 #[tokio::test]

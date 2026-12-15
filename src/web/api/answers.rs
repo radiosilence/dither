@@ -1,8 +1,8 @@
 //! Every answer the JSON API sends, as a type: the handlers build these and
-//! the tests read the answers back into them, so a field renamed or dropped
-//! on one side fails to compile on the other rather than at run time. The
-//! fields are as the app and the uploader read them (`app/client/src/api.rs`
-//! and `browser/app.ts` name them again; their shapes follow these).
+//! the tests read the answers back into them, so a handler and its tests
+//! cannot disagree on a field. The app (`app/client/src/api.rs`) and the
+//! uploader (`browser/app.ts`) still name the fields themselves, so a change
+//! here is a change to them too.
 
 use serde::{Deserialize, Serialize};
 
