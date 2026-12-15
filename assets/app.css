@@ -776,6 +776,70 @@
     }
   }
 
+  .over {
+    background-color: var(--bg);
+    border-color: #0000;
+  }
+
+  @supports (color: color-mix(in lab, red, red)) {
+    .over {
+      background-color: color-mix(in oklab, var(--bg) 60%, transparent);
+    }
+  }
+
+  .over {
+    color: var(--ink);
+  }
+
+  @media (hover: hover) {
+    .over:hover {
+      background-color: var(--bg);
+    }
+
+    @supports (color: color-mix(in lab, red, red)) {
+      .over:hover {
+        background-color: color-mix(in oklab, var(--bg) 80%, transparent);
+      }
+    }
+  }
+
+  .over:active {
+    background-color: var(--bg);
+  }
+
+  @supports (color: color-mix(in lab, red, red)) {
+    .over:active {
+      background-color: color-mix(in oklab, var(--bg) 90%, transparent);
+    }
+  }
+
+  @media (hover: hover) {
+    .over:disabled:hover {
+      background-color: var(--bg);
+    }
+
+    @supports (color: color-mix(in lab, red, red)) {
+      .over:disabled:hover {
+        background-color: color-mix(in oklab, var(--bg) 60%, transparent);
+      }
+    }
+  }
+
+  .over.icon-button {
+    width: calc(var(--spacing) * 12);
+    height: calc(var(--spacing) * 12);
+  }
+
+  .over.bad {
+    color: var(--bad);
+  }
+
+  @media (hover: hover) {
+    .over.bad:hover {
+      color: var(--bad);
+    }
+  }
+
   :is(button, .button) > .icon.pressed, :is(button, .button):is([aria-pressed="true"], .copied) > .icon:not(.pressed) {
     display: none;
   }
@@ -853,6 +917,41 @@
     justify-self: flex-start;
   }
 
+  :is(input, textarea).in-place {
+    border-style: var(--tw-border-style);
+    border-width: 0;
+    border-bottom-style: var(--tw-border-style);
+    width: 100%;
+    height: auto;
+    padding-inline: 0;
+    padding-block: var(--spacing);
+    font-size: var(--text-body);
+    line-height: var(--tw-leading, var(--text-body--line-height));
+    color: var(--ink);
+    background-color: #0000;
+    border-color: #0000;
+    border-bottom-width: 1px;
+  }
+
+  @media (hover: hover) {
+    :is(input, textarea).in-place:hover {
+      border-color: var(--rule);
+    }
+  }
+
+  :is(input, textarea).in-place:focus {
+    border-color: var(--brand);
+    --tw-outline-style: none;
+    outline-style: none;
+  }
+
+  textarea.in-place {
+    resize: none;
+    white-space: pre-wrap;
+    field-sizing: content;
+    min-height: 2lh;
+  }
+
   .combo {
     align-items: stretch;
     display: inline-flex;
@@ -871,6 +970,16 @@
     z-index: 10;
     outline-offset: calc(2px * -1);
     position: relative;
+  }
+
+  :is(.copy, .combo).grows {
+    flex: 16ch;
+    min-width: 0;
+  }
+
+  .combo.grows, .copy.grows > .combo {
+    min-width: 0;
+    display: flex;
   }
 
   .copy {
@@ -1994,6 +2103,27 @@
     height: var(--control-height-compact);
   }
 
+  :is(input, textarea).in-place.compact, .compact :is(input, textarea).in-place {
+    height: auto;
+    padding-inline: 0;
+    padding-block: var(--spacing);
+  }
+
+  input.in-place.heading, .compact input.in-place.heading {
+    font-size: var(--text-display);
+    line-height: var(--tw-leading, var(--text-display--line-height));
+    --tw-font-weight: var(--font-weight-extralight);
+    font-weight: var(--font-weight-extralight);
+    color: var(--strong);
+  }
+
+  @media not all and (min-width: 40rem) {
+    input.in-place.heading, .compact input.in-place.heading {
+      font-size: var(--text-title);
+      line-height: var(--tw-leading, var(--text-title--line-height));
+    }
+  }
+
   :is(button, .button):not(.link).compact, .compact :is(button, .button):not(.link) {
     min-height: var(--control-height-compact);
   }
@@ -2273,80 +2403,6 @@
     display: grid;
   }
 
-  .title-field {
-    border-style: var(--tw-border-style);
-    border-width: 0;
-    border-bottom-style: var(--tw-border-style);
-    width: 100%;
-    padding-inline: 0;
-    padding-block: var(--spacing);
-    font-size: var(--text-display);
-    line-height: var(--tw-leading, var(--text-display--line-height));
-    --tw-font-weight: var(--font-weight-extralight);
-    font-weight: var(--font-weight-extralight);
-    color: var(--strong);
-    background-color: #0000;
-    border-color: #0000;
-    border-bottom-width: 1px;
-  }
-
-  @media (hover: hover) {
-    .title-field:hover {
-      border-color: var(--rule);
-    }
-  }
-
-  .title-field:focus {
-    border-color: var(--brand);
-    --tw-outline-style: none;
-    outline-style: none;
-  }
-
-  @media not all and (min-width: 40rem) {
-    .title-field {
-      font-size: var(--text-title);
-      line-height: var(--tw-leading, var(--text-title--line-height));
-    }
-  }
-
-  .text-field {
-    resize: none;
-    border-style: var(--tw-border-style);
-    border-width: 0;
-    border-bottom-style: var(--tw-border-style);
-    width: 100%;
-    padding-inline: 0;
-    padding-block: var(--spacing);
-    font-size: var(--text-body);
-    line-height: var(--tw-leading, var(--text-body--line-height));
-    white-space: pre-wrap;
-    background-color: #0000;
-    border-color: #0000;
-    border-bottom-width: 1px;
-  }
-
-  @media (hover: hover) {
-    .text-field:hover {
-      border-color: var(--rule);
-    }
-  }
-
-  .text-field:focus {
-    border-color: var(--brand);
-    --tw-outline-style: none;
-    outline-style: none;
-  }
-
-  .text-field {
-    field-sizing: content;
-    min-height: 2lh;
-  }
-
-  .share-url {
-    flex: 1;
-    min-width: 16ch;
-  }
-
   .toolbar {
     margin-top: calc(var(--spacing) * 6);
     margin-bottom: calc(var(--spacing) * 2);
@@ -2577,40 +2633,10 @@
   }
 
   .nav {
-    width: calc(var(--spacing) * 12);
-    height: calc(var(--spacing) * 12);
     --tw-translate-y: calc(calc(1 / 2 * 100%) * -1);
     translate: var(--tw-translate-x) var(--tw-translate-y);
-    border-style: var(--tw-border-style);
-    background-color: var(--bg);
-    border-width: 0;
-    place-items: center;
-    display: grid;
     position: absolute;
     top: 50%;
-  }
-
-  @supports (color: color-mix(in lab, red, red)) {
-    .nav {
-      background-color: color-mix(in oklab, var(--bg) 60%, transparent);
-    }
-  }
-
-  .nav {
-    color: var(--ink);
-    padding: 0;
-  }
-
-  @media (hover: hover) {
-    .nav:hover {
-      background-color: var(--bg);
-    }
-
-    @supports (color: color-mix(in lab, red, red)) {
-      .nav:hover {
-        background-color: color-mix(in oklab, var(--bg) 80%, transparent);
-      }
-    }
   }
 
   .nav.prev {
@@ -2648,14 +2674,6 @@
 
   .viewer-panel {
     padding-bottom: max(16px, env(safe-area-inset-bottom));
-  }
-
-  .viewer-panel .combo {
-    display: flex;
-  }
-
-  .viewer-panel .combo > input {
-    min-width: 0;
   }
 
   .views {
@@ -2756,54 +2774,9 @@
   }
 
   .player-start {
-    width: calc(var(--spacing) * 16);
-    height: calc(var(--spacing) * 16);
-    border-style: var(--tw-border-style);
-    border-width: 1px;
-    border-color: var(--ink);
-    place-items: center;
     margin: auto;
-    display: grid;
     position: absolute;
     inset: 0;
-  }
-
-  @supports (color: color-mix(in lab, red, red)) {
-    .player-start {
-      border-color: color-mix(in oklab, var(--ink) 60%, transparent);
-    }
-  }
-
-  .player-start {
-    background-color: var(--bg);
-  }
-
-  @supports (color: color-mix(in lab, red, red)) {
-    .player-start {
-      background-color: color-mix(in oklab, var(--bg) 70%, transparent);
-    }
-  }
-
-  .player-start {
-    color: var(--ink);
-    padding: 0;
-  }
-
-  @media (hover: hover) {
-    .player-start:hover {
-      background-color: var(--bg);
-    }
-
-    @supports (color: color-mix(in lab, red, red)) {
-      .player-start:hover {
-        background-color: color-mix(in oklab, var(--bg) 90%, transparent);
-      }
-    }
-  }
-
-  .player-start > .icon {
-    width: 30px;
-    height: 30px;
   }
 
   .player.started .player-start {

@@ -1,0 +1,1 @@
+- **A video's start button is the kit's button over a picture,** as the viewer's arrows are: 48px on a veil of the ground, without the border it had, and with a smaller glyph.

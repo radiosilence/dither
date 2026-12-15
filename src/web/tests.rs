@@ -1626,7 +1626,8 @@ async fn the_selection_sends_the_images_ticked() {
     let (a, b) = (image_id(&done[0]), image_id(&done[1]));
     // A reload restores no ticks behind the script's back.
     let page = app.get(&paths::album(&album)).await.text();
-    let form = &page[page.find("<form data-kit-selection").unwrap()..];
+    let at = page.find("data-kit-selection").unwrap();
+    let form = &page[page[..at].rfind("<form").unwrap()..];
     let form = &form[..form.find('>').unwrap()];
     assert!(form.contains("autocomplete=\"off\""), "{form}");
     let cover = paths::album_cover(&album);
