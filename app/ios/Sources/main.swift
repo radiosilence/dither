@@ -149,11 +149,16 @@ func ditherPickPhotos(_ originals: Bool) {
 
 /// The app group "Share → dither" leaves its shares in (`Share/`). Only the
 /// system knows where its container is, so it is found here and handed to
-/// Rust, which takes the shares (`app/gui/src/shared.rs`).
+/// Rust, which sends the shares (`app/gui/src/shared.rs`); the extension's
+/// notification that one arrived is passed on as it comes.
 if let container = FileManager.default.containerURL(
     forSecurityApplicationGroupIdentifier: "group.cc.blit.dither")
 {
-    setenv("DITHER_SHARE_INBOX", container.appendingPathComponent("Inbox").path, 1)
+    setenv("DITHER_SHARE_GROUP", container.path, 1)
+    CFNotificationCenterAddObserver(
+        CFNotificationCenterGetDarwinNotifyCenter(), nil,
+        { _, _, _, _, _ in dither_share_arrived() },
+        "cc.blit.dither.shared" as CFString, nil, .deliverImmediately)
 }
 
 dither_gui_main()

@@ -71,6 +71,11 @@ final class ShareViewController: UIViewController {
             try? files.removeItem(at: staging)
             return finish("dither couldn't take these.")
         }
+        // A running app hears this and sends the share at once; otherwise it
+        // is sent when dither next opens.
+        CFNotificationCenterPostNotification(
+            CFNotificationCenterGetDarwinNotifyCenter(),
+            CFNotificationName("cc.blit.dither.shared" as CFString), nil, nil, true)
         finish(saved == 1 ? "saved: open dither to send it." : "saved: open dither to send them.")
     }
 

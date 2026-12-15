@@ -350,10 +350,20 @@ impl Library {
         job: impl FnOnce(&Session) -> Result<T, Error> + Send + 'static,
         done: impl FnOnce(&mut Library, T, &mut Context<Library>) + 'static,
     ) {
-        if self.demo {
-            return;
-        }
-        let Some(session) = self.session.clone() else {
+        self.call_or(cx, job, done, |_| {});
+    }
+
+    /// `call`, with `failed` run when the job did not happen: signed out,
+    /// in the demo, or the job's error (which `problem` says).
+    pub fn call_or<T: Send + 'static>(
+        &mut self,
+        cx: &mut Context<Self>,
+        job: impl FnOnce(&Session) -> Result<T, Error> + Send + 'static,
+        done: impl FnOnce(&mut Library, T, &mut Context<Library>) + 'static,
+        failed: impl FnOnce(&mut App) + 'static,
+    ) {
+        let Some(session) = self.session.clone().filter(|_| !self.demo) else {
+            cx.defer(failed);
             return;
         };
         cx.spawn(async move |this, cx| {
@@ -361,9 +371,14 @@ impl Library {
             this.update(cx, |lib, cx| {
                 match answer {
                     Some(Ok(value)) => done(lib, value, cx),
-                    Some(Err(Error::SignedOut)) => lib.ended(cx),
-                    Some(Err(e)) => lib.problem = Some(e.to_string()),
-                    None => lib.problem = Some("that failed here".into()),
+                    failure => {
+                        match failure {
+                            Some(Err(Error::SignedOut)) => lib.ended(cx),
+                            Some(Err(e)) => lib.problem = Some(e.to_string()),
+                            _ => lib.problem = Some("that failed here".into()),
+                        }
+                        cx.defer(failed);
+                    }
                 }
                 cx.notify();
             })
@@ -430,8 +445,22 @@ impl Library {
         cx: &mut Context<Self>,
         opened: impl FnOnce(String, &mut App) + 'static,
     ) {
+        self.create_album_or(title, files, cx, |made, cx| opened(made.id, cx), |_| {});
+    }
+
+    /// `create_album`, handing `made` the album as made, or running `failed`
+    /// when it was not.
+    pub fn create_album_or(
+        &mut self,
+        title: String,
+        files: impl Into<Files>,
+        cx: &mut Context<Self>,
+        made: impl FnOnce(Album, &mut App) + 'static,
+        failed: impl FnOnce(&mut App) + 'static,
+    ) {
         let files = files.into();
-        self.call(
+        let opened = made;
+        self.call_or(
             cx,
             move |s| s.client.create_album(&s.me, &title),
             move |lib, made, cx| {
@@ -445,9 +474,15 @@ impl Library {
                 }
                 lib.read_albums(cx);
                 lib.read_album(&made.href, cx);
-                let id = made.id;
-                cx.defer(move |cx| opened(id, cx));
+                let album = Album {
+                    id: made.id,
+                    href: made.href,
+                    uploads: made.uploads,
+                    ..Album::default()
+                };
+                cx.defer(move |cx| opened(album, cx));
             },
+            failed,
         );
     }
 
