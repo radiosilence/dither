@@ -8,9 +8,9 @@ use koan_kit::app::*;
 use koan_kit::components::sheet;
 use koan_kit::components::{
     Button, ButtonKind, Collection, CollectionSection, CollectionWidth, CoverArt, EmptyState,
-    PageHeader, SectionHeading, TileArt, TileGrid, TileSleeve,
+    PageHeader, SectionHeading, Text, TileArt, TileGrid, TileSleeve,
 };
-use koan_kit::theme::{Icon, KoanStyled as _, Look, Space, Tone, TypeRole};
+use koan_kit::theme::{Icon, Look, Space, Tone, TypeRole};
 
 use crate::library::{Library, library};
 use crate::pictures::pictures;
@@ -113,16 +113,14 @@ pub fn tile(art: TileArt, title: String, line: String, look: &Look) -> Div {
         .gap(look.space(Space::Xs))
         .child(art)
         .child(
-            div()
-                .text_role(TypeRole::Control, look)
-                .text_color(look.text_color(Tone::Ink))
+            Text::new(TypeRole::Control)
+                .tone(Tone::Ink)
                 .truncate()
                 .child(title),
         )
         .child(
-            div()
-                .text_role(TypeRole::Meta, look)
-                .text_color(look.text_color(Tone::Muted))
+            Text::new(TypeRole::Meta)
+                .tone(Tone::Muted)
                 .truncate()
                 .child(line),
         )
@@ -152,9 +150,8 @@ impl Render for AlbumsPage {
         let mut header = PageHeader::new("albums");
         if let Some(albums) = &albums {
             header = header.detail(
-                div()
-                    .text_role(TypeRole::Control, &look)
-                    .text_color(look.text_color(Tone::Muted))
+                Text::new(TypeRole::Control)
+                    .tone(Tone::Muted)
                     .child(format!(
                         "{} · {} · {}",
                         match albums.albums.len() {

@@ -8,7 +8,8 @@ use std::path::PathBuf;
 use koan_kit::app::*;
 use koan_kit::components::sheet::{self, Layer};
 use koan_kit::components::{
-    Banner, Toolbar, ToolbarButton, ToolbarTitle, draws_decorations, moves_window, window_buttons,
+    Banner, DropTarget as _, Toolbar, ToolbarButton, ToolbarTitle, draws_decorations, landed,
+    moves_window, window_buttons,
 };
 use koan_kit::theme::{Icon, Look, Tone};
 
@@ -81,6 +82,20 @@ impl Global for Handle {}
 pub fn go(route: Route, cx: &mut App) {
     if let Some(shell) = cx.try_global::<Handle>().and_then(|h| h.0.upgrade()) {
         shell.update(cx, |shell, cx| shell.show(route, cx));
+    }
+}
+
+/// Shows `route` in place of what shows now: stepping between an album's
+/// pictures, which back leaves together.
+pub fn step(route: Route, cx: &mut App) {
+    if let Some(shell) = cx.try_global::<Handle>().and_then(|h| h.0.upgrade()) {
+        shell.update(cx, |shell, cx| {
+            if shell.history.last() != Some(&route) {
+                shell.history.pop();
+                shell.history.push(route);
+                shell.arrive(cx);
+            }
+        });
     }
 }
 
@@ -172,6 +187,7 @@ impl Shell {
         if files.is_empty() || !self.library.read(cx).writes() {
             return;
         }
+        landed(cx);
         match self.history.last() {
             Some(Route::Album(id)) | Some(Route::Image { album: id, .. }) => {
                 let id = id.clone();
@@ -238,6 +254,7 @@ impl Render for Shell {
                 Showing::Settings => self.settings.clone().into(),
             }
         };
+        let writes = library.signed_in() && library.writes();
         let problem = library
             .signed_in()
             .then(|| library.problem.clone())
@@ -255,12 +272,24 @@ impl Render for Shell {
             .flex()
             .flex_col()
             .bg(look.palette.bg.hsla())
-            .on_drop(cx.listener(|shell, paths: &ExternalPaths, _, cx| {
-                shell.dropped(paths.paths().to_vec(), cx)
-            }))
             .child(self.toolbar(window, cx))
             .children(problem)
-            .child(div().flex_1().min_h_0().overflow_hidden().child(page))
+            .child(
+                // Files dragged from outside light the page they would land
+                // in, only while they can: signed in, with writes allowed.
+                div()
+                    .id("page")
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_hidden()
+                    .when(writes, |page| {
+                        page.drop_highlight::<ExternalPaths>(&look)
+                            .on_drop(cx.listener(|shell, paths: &ExternalPaths, _, cx| {
+                                shell.dropped(paths.paths().to_vec(), cx)
+                            }))
+                    })
+                    .child(page),
+            )
             .children(sheet::presented(window, cx).map(|s| sheet::layered(Layer::Sheet, s)))
             .children(sheet::overlay(window, cx).map(|q| sheet::layered(Layer::Question, q)))
     }

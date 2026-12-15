@@ -30,15 +30,26 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         ..Album::default()
     };
     let (tx, rx) = mpsc::channel();
-    let uploads = Uploads::new(client.clone(), me, Encoding::default(), scratch(), move || {
-        let _ = tx.send(());
-    });
+    let uploads = Uploads::new(
+        client.clone(),
+        me,
+        Encoding::default(),
+        scratch(),
+        move || {
+            let _ = tx.send(());
+        },
+    );
     uploads.add(&album, files);
     while rx.recv_timeout(Duration::from_secs(600)).is_ok() {
         let items = uploads.items();
         if items.iter().all(|i| i.phase.ended()) {
             for item in items {
-                println!("{}: {:?} {}", item.name, item.phase, item.note.unwrap_or_default());
+                println!(
+                    "{}: {:?} {}",
+                    item.name,
+                    item.phase,
+                    item.note.unwrap_or_default()
+                );
             }
             break;
         }
@@ -46,7 +57,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // The server's own copies, once its worker has made them.
     for _ in 0..120 {
         let detail = client.album(&made.href)?;
-        if detail.images.iter().all(|i| i.status != dither_client::api::Status::Processing) {
+        if detail
+            .images
+            .iter()
+            .all(|i| i.status != dither_client::api::Status::Processing)
+        {
             for image in detail.images {
                 println!(
                     "kept {} {} {}x{} {} bytes {:?}",

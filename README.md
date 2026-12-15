@@ -373,8 +373,8 @@ API, the uploader and the conversions, with no UI; and `dither-gui`, the
 window, drawn with kōan's
 [koan-kit](https://github.com/radiosilence/koan/tree/main/crates/koan-kit) on
 GPUI. It does what the web UI does (albums, uploads, captions, share links,
-privacy, moving and deleting), and does some of the server's work before
-sending:
+privacy, moving and deleting; tiles reordered by dragging, pictures turned
+with ← and →), and does some of the server's work before sending:
 
 - **Videos are converted here** into exactly what the worker would make of
   them: H.264 High at the worker's quality, no larger than it allows, HDR

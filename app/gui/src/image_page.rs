@@ -7,21 +7,23 @@ use dither_client::upload::{clock, human};
 use koan_kit::app::*;
 use koan_kit::components::sheet::{self, Confirm};
 use koan_kit::components::{
-    Button, ButtonKind, CopyText, Cover, EmptyState, FieldState, Form, FormRow, FormSection,
-    InputEvent, Stack, TextField,
+    Button, ButtonKind, CopyText, Cover, EmptyState, FieldState, FieldWidth, Form, FormRow,
+    FormSection, InputEvent, Stack, Text, TextField,
 };
-use koan_kit::theme::{Icon, KoanStyled as _, Look, Space, Tone, TypeRole};
+use koan_kit::theme::{Icon, Look, Space, Tone, TypeRole};
 
 use crate::albums::art;
 use crate::library::{Library, library};
 use crate::pictures::pictures;
-use crate::shell::back;
+use crate::shell::{Route, back, step};
 
 pub struct ImagePage {
     album: String,
     id: String,
     library: Entity<Library>,
     caption: Option<Entity<FieldState>>,
+    /// Where ← and → are heard, while the caption is not being typed in.
+    focus: FocusHandle,
     _watch: Vec<Subscription>,
 }
 
@@ -49,8 +51,65 @@ impl ImagePage {
             id,
             library,
             caption: None,
+            focus: cx.focus_handle(),
             _watch: watch,
         }
+    }
+
+    /// The pictures before and after this one in its album's order.
+    fn neighbours(&self, cx: &App) -> (Option<String>, Option<String>, usize, usize) {
+        let Some(album) = self.library.read(cx).details.get(&self.album) else {
+            return (None, None, 0, 0);
+        };
+        let ids: Vec<&String> = album.images.iter().map(|i| &i.id).collect();
+        let Some(at) = ids.iter().position(|id| **id == self.id) else {
+            return (None, None, 0, ids.len());
+        };
+        let before = at.checked_sub(1).map(|i| ids[i].clone());
+        let after = ids.get(at + 1).map(|id| (*id).clone());
+        (before, after, at + 1, ids.len())
+    }
+
+    /// To the picture beside this one, `forward` or back.
+    fn turn(&self, forward: bool, cx: &mut App) {
+        let (before, after, ..) = self.neighbours(cx);
+        if let Some(image) = if forward { after } else { before } {
+            step(
+                Route::Image {
+                    album: self.album.clone(),
+                    image,
+                },
+                cx,
+            );
+        }
+    }
+
+    /// Previous and next, with where this one stands between them.
+    fn pager(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
+        let (before, after, at, of) = self.neighbours(cx);
+        if of < 2 || at == 0 {
+            return None;
+        }
+        Some(
+            Stack::row()
+                .space(Space::S)
+                .items_center()
+                .child(
+                    Button::icon_only("previous", Icon::Back, "previous (←)")
+                        .disabled(before.is_none())
+                        .on_click(cx.listener(|page, _, _, cx| page.turn(false, cx))),
+                )
+                .child(
+                    Text::new(TypeRole::Meta)
+                        .tone(Tone::Muted)
+                        .child(format!("{at} of {of}")),
+                )
+                .child(
+                    Button::icon_only("next", Icon::Forward, "next (→)")
+                        .disabled(after.is_none())
+                        .on_click(cx.listener(|page, _, _, cx| page.turn(true, cx))),
+                ),
+        )
     }
 
     /// The caption's field, made once the picture has been read.
@@ -178,21 +237,15 @@ impl Render for ImagePage {
                 Tone::Muted,
             ));
         }
+        let pager = self.pager(cx);
         let head = Stack::column()
             .space(Space::S)
+            .children(pager)
             .child(self.picture(&image, &look, window, cx))
-            .child(
-                div()
-                    .text_role(TypeRole::Title, &look)
-                    .text_color(look.text_color(Tone::Ink))
-                    .child(title),
-            )
-            .children(status.map(|(text, tone)| {
-                div()
-                    .text_role(TypeRole::Control, &look)
-                    .text_color(look.text_color(tone))
-                    .child(text)
-            }));
+            .child(Text::new(TypeRole::Title).tone(Tone::Ink).child(title))
+            .children(
+                status.map(|(text, tone)| Text::new(TypeRole::Control).tone(tone).child(text)),
+            );
         let mut about = FormSection::titled("about")
             .row(line(
                 "size",
@@ -232,9 +285,9 @@ impl Render for ImagePage {
                 FormSection::titled("caption")
                     .row(
                         FormRow::new("caption").control(
-                            div()
-                                .w(look.spaced(420.0))
-                                .child(TextField::new(&caption).label("caption")),
+                            TextField::new(&caption)
+                                .label("caption")
+                                .width(FieldWidth::Fill),
                         ),
                     )
                     .footer("saved when you leave the field or press return"),
@@ -292,6 +345,32 @@ impl Render for ImagePage {
                 ),
             );
         }
-        form.build(&look).into_any_element()
+        // ← and → turn the page unless a field has the keyboard; the page
+        // takes it on arriving, so they work from the start.
+        if window.focused(cx).is_none() {
+            window.focus(&self.focus, cx);
+        }
+        div()
+            .id("image-page")
+            .size_full()
+            .track_focus(&self.focus)
+            .on_key_down(cx.listener(|page, event: &KeyDownEvent, window, cx| {
+                let typing = page
+                    .caption
+                    .as_ref()
+                    .is_some_and(|c| c.read(cx).focus_handle(cx).is_focused(window));
+                let keys = &event.keystroke;
+                if typing || keys.modifiers.modified() {
+                    return;
+                }
+                match keys.key.as_str() {
+                    "left" => page.turn(false, cx),
+                    "right" => page.turn(true, cx),
+                    _ => return,
+                }
+                cx.stop_propagation();
+            }))
+            .child(form.build(&look))
+            .into_any_element()
     }
 }

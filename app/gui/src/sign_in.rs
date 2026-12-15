@@ -85,11 +85,10 @@ impl Render for SignInPage {
         let mut account = FormSection::titled("sign in")
             .row(
                 FormRow::new("server").control(
-                    div().w(look.spaced(360.0)).child(
-                        TextField::new(&self.server)
-                            .label("server")
-                            .disabled(opening),
-                    ),
+                    TextField::new(&self.server)
+                        .label("server")
+                        .width(FieldWidth::Fill)
+                        .disabled(opening),
                 ),
             )
             .row(

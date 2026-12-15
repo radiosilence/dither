@@ -7,17 +7,68 @@ use dither_client::upload::{clock, human};
 use koan_kit::app::*;
 use koan_kit::components::sheet::{self, Confirm};
 use koan_kit::components::{
-    Button, ButtonKind, Collection, CollectionSection, CollectionWidth, CopyButton, EmptyState,
-    KoanContextMenu as _, MenuEntry, PageHeader, SectionHeading, SelectionBar, TileArt, TileGrid,
-    Toggle,
+    Button, ButtonKind, Collection, CollectionSection, CollectionWidth, CopyButton, DragChip,
+    DropTarget as _, EmptyState, KoanContextMenu as _, MenuEntry, PageHeader, RowMetrics,
+    SectionHeading, SelectionBar, Text, TileArt, TileGrid, Toggle, landed,
 };
-use koan_kit::theme::{Icon, KoanStyled as _, Look, Tone, TypeRole};
+use koan_kit::theme::{Icon, Look, Tone, TypeRole};
 
 use crate::albums::{art, count, sleeve, tile, title};
 use crate::library::{Library, library};
 use crate::pictures::pictures;
 use crate::sending;
 use crate::shell::{Route, back, go};
+
+/// Pictures dragged within an album, to put them elsewhere in its order:
+/// the one under the pointer, or every one picked when it is among them.
+#[derive(Clone)]
+struct Moving {
+    album: String,
+    ids: Vec<String>,
+    thumb: String,
+    label: SharedString,
+}
+
+impl Moving {
+    /// `order` with the moved pictures together at `onto`: after it when it
+    /// stood after the first of them, before it otherwise, so a picture
+    /// dragged one place along moves one place. `None` when nothing moves.
+    fn order(&self, order: &[String], onto: &str) -> Option<Vec<String>> {
+        if self.ids.iter().any(|id| id == onto) {
+            return None;
+        }
+        let first = order.iter().position(|id| self.ids.contains(id))?;
+        let target = order.iter().position(|id| id == onto)?;
+        let (moving, mut rest): (Vec<String>, Vec<String>) =
+            order.iter().cloned().partition(|id| self.ids.contains(id));
+        let at = rest.iter().position(|id| id == onto)? + usize::from(target > first);
+        rest.splice(at..at, moving);
+        (rest != order).then_some(rest)
+    }
+}
+
+/// What a drag of pictures shows: the first one's thumbnail and its name,
+/// or how many.
+struct MovingPreview {
+    label: SharedString,
+    thumb: String,
+    at: Point<Pixels>,
+}
+
+impl Render for MovingPreview {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let look = Look::of(window, cx);
+        let side = RowMetrics::nav_art(&look);
+        let chip = DragChip::new(self.label.clone()).sleeve(art(
+            Some(&self.thumb),
+            side,
+            true,
+            window,
+            cx,
+        ));
+        div().pl(self.at.x).pt(self.at.y).child(chip)
+    }
+}
 
 pub struct AlbumPage {
     id: String,
@@ -49,6 +100,26 @@ impl AlbumPage {
             picking: None,
             _watch: watch,
         }
+    }
+
+    /// Pictures dragged onto `onto`, put there in the album's order.
+    fn moved(&mut self, moving: &Moving, onto: &str, cx: &mut Context<Self>) {
+        let Some(order) = self
+            .library
+            .read(cx)
+            .details
+            .get(&moving.album)
+            .map(|d| d.images.iter().map(|i| i.id.clone()).collect::<Vec<_>>())
+        else {
+            return;
+        };
+        let Some(ids) = moving.order(&order, onto) else {
+            return;
+        };
+        landed(cx);
+        let album = moving.album.clone();
+        self.library
+            .update(cx, |lib, cx| lib.reorder(&album, ids, cx));
     }
 
     fn pick(&mut self, image: &str, cx: &mut Context<Self>) {
@@ -88,7 +159,6 @@ impl AlbumPage {
         &self,
         detail: &AlbumDetail,
         writes: bool,
-        look: &Look,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> PageHeader {
@@ -98,17 +168,12 @@ impl AlbumPage {
         if views > 0 {
             line.push_str(&format!(" · {views} views"));
         }
-        let mut header = PageHeader::data(title(album)).detail(
-            div()
-                .text_role(TypeRole::Control, look)
-                .text_color(look.text_color(Tone::Muted))
-                .child(line),
-        );
+        let mut header = PageHeader::data(title(album))
+            .detail(Text::new(TypeRole::Control).tone(Tone::Muted).child(line));
         if !album.description.trim().is_empty() {
             header = header.body(
-                div()
-                    .text_role(TypeRole::Body, look)
-                    .text_color(look.text_color(Tone::Ink))
+                Text::new(TypeRole::Body)
+                    .tone(Tone::Ink)
                     .child(album.description.clone()),
             );
         }
@@ -300,7 +365,7 @@ impl AlbumPage {
             .codec(codec)
             .badge(badge)
             .pick(picked),
-            name,
+            name.clone(),
             line,
             look,
         )
@@ -322,6 +387,36 @@ impl AlbumPage {
                 }
             }
         }));
+        // Dragged onto another tile, it moves there in the album's order:
+        // with every picture picked, when it is one of them.
+        let element = if writes {
+            let ids = match &self.picking {
+                Some(picked) if picked.contains(&image.id) => picked.clone(),
+                _ => vec![image.id.clone()],
+            };
+            let label = match ids.len() {
+                1 => name.clone().into(),
+                n => count(n as u64).into(),
+            };
+            let moving = Moving {
+                album: self.id.clone(),
+                ids,
+                thumb: image.thumb.clone(),
+                label,
+            };
+            let onto = image.id.clone();
+            element
+                .on_drag(moving, |moving: &Moving, at, _, cx| {
+                    let (label, thumb) = (moving.label.clone(), moving.thumb.clone());
+                    cx.new(|_| MovingPreview { label, thumb, at })
+                })
+                .drop_highlight::<Moving>(look)
+                .on_drop(
+                    cx.listener(move |page, moving: &Moving, _, cx| page.moved(moving, &onto, cx)),
+                )
+        } else {
+            element
+        };
         let page_link = image.share.page.clone();
         let entity = cx.entity().downgrade();
         element
@@ -539,7 +634,7 @@ impl Render for AlbumPage {
                 .empty(empty)
                 .into_any_element();
         };
-        let header = self.header(&detail, writes, &look, window, cx);
+        let header = self.header(&detail, writes, window, cx);
         let mut collection = Collection::new("album", &self.width).header(header);
         let rows = sending::rows(Some(&self.id), cx);
         if !rows.is_empty() {
@@ -576,5 +671,55 @@ impl Render for AlbumPage {
             .child(div().flex_1().min_h_0().child(collection))
             .children(self.selection(window, cx))
             .into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Moving;
+
+    fn ids(s: &str) -> Vec<String> {
+        s.split(' ').map(String::from).collect()
+    }
+
+    fn moving(picked: &str) -> Moving {
+        Moving {
+            album: "a".into(),
+            ids: ids(picked),
+            thumb: String::new(),
+            label: "".into(),
+        }
+    }
+
+    #[test]
+    fn a_picture_dragged_along_lands_after_the_one_it_is_dropped_on() {
+        let order = ids("p q r s");
+        assert_eq!(moving("p").order(&order, "q"), Some(ids("q p r s")));
+        assert_eq!(moving("p").order(&order, "s"), Some(ids("q r s p")));
+    }
+
+    #[test]
+    fn a_picture_dragged_back_lands_before_the_one_it_is_dropped_on() {
+        let order = ids("p q r s");
+        assert_eq!(moving("s").order(&order, "q"), Some(ids("p s q r")));
+        assert_eq!(moving("s").order(&order, "p"), Some(ids("s p q r")));
+    }
+
+    #[test]
+    fn pictures_picked_apart_move_together_in_their_order() {
+        let order = ids("p q r s t");
+        assert_eq!(moving("t p").order(&order, "r"), Some(ids("q r p t s")));
+        assert_eq!(moving("q s").order(&order, "p"), Some(ids("q s p r t")));
+    }
+
+    #[test]
+    fn a_drop_on_itself_or_one_changing_nothing_moves_nothing() {
+        let order = ids("p q r");
+        assert_eq!(moving("p q").order(&order, "q"), None);
+        assert_eq!(
+            moving("q").order(&order, "p").as_deref(),
+            Some(&ids("q p r")[..])
+        );
+        assert_eq!(moving("x").order(&order, "p"), None);
     }
 }
