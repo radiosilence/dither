@@ -37,3 +37,4 @@ mimalloc = "0.1.52"
 gpui = { package = "gpui-koan", git = "https://github.com/radiosilence/zed", rev = "3740917b7f12c0a0023a79c78bbe4047802b3c63", features = ["test-support"] }
 gpui_platform = { package = "gpui-koan-platform", git = "https://github.com/radiosilence/zed", rev = "3740917b7f12c0a0023a79c78bbe4047802b3c63", features = ["font-kit", "test-support"] }
 image = { version = "0.25.1", default-features = false, features = ["png"] }
+tempfile = "3"

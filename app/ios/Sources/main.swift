@@ -147,4 +147,13 @@ func ditherPickPhotos(_ originals: Bool) {
     }
 }
 
+/// The app group "Share → dither" leaves its shares in (`Share/`). Only the
+/// system knows where its container is, so it is found here and handed to
+/// Rust, which takes the shares (`app/gui/src/shared.rs`).
+if let container = FileManager.default.containerURL(
+    forSecurityApplicationGroupIdentifier: "group.cc.blit.dither")
+{
+    setenv("DITHER_SHARE_INBOX", container.appendingPathComponent("Inbox").path, 1)
+}
+
 dither_gui_main()

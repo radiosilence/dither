@@ -449,7 +449,13 @@ HEIC a JPEG with ImageIO. The copies are the app's, deleted once each is sent
 or put away, and what Photos could not hand over (an iCloud original while
 offline) is said. "from files" beside upload opens the Files app. The app
 runs no ffmpeg there, so the setting for converting videos here is not
-offered.
+offered. "Share → dither" from Photos or another app (`app/ios/Share`) copies
+what it is handed into the `group.cc.blit.dither` app group and says to open
+dither, since an extension can neither sign in nor open its app; the next
+time the app is in front and signed in to an account that writes, it makes
+an album of each share and opens the last. A share is sent as it came: a
+HEIC is made a JPEG with ImageIO, and a video goes to the server as any
+video from a phone does.
 
 ## The web UI
 

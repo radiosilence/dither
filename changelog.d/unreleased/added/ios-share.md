@@ -1,0 +1,1 @@
+- **Share → dither on iOS.** Pictures and videos shared from Photos or another app become an album the next time the app is open and signed in.
