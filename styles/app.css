@@ -194,7 +194,9 @@
     @apply absolute bottom-1 left-1 flex gap-1;
   }
 
-  .mark {
+  /* A tile's badges: the cover, a GIF, a video's length, a caption. Not `.mark`, which is the kit's: the top bar's
+   * wordmark over the release. */
+  .tile-mark {
     @apply bg-bg/75 px-1 text-fine leading-tight text-ink lowercase;
   }
 

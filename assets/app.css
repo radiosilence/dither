@@ -916,6 +916,53 @@
     margin-bottom: 0;
   }
 
+  article.card.edge-warn {
+    border-left-style: var(--tw-border-style);
+    border-left-width: 2px;
+    border-left-color: var(--warn);
+  }
+
+  article.card.edge-bad {
+    border-left-style: var(--tw-border-style);
+    border-left-width: 2px;
+    border-left-color: var(--bad);
+  }
+
+  article.card > header {
+    align-items: center;
+    column-gap: calc(var(--spacing) * 2);
+    row-gap: calc(var(--spacing) * 1.5);
+    flex-wrap: wrap;
+    min-width: 0;
+    display: flex;
+  }
+
+  article.card > header > strong {
+    overflow-wrap: anywhere;
+    flex: auto;
+    min-width: 0;
+  }
+
+  article.card > header a {
+    color: var(--ink);
+  }
+
+  article.card > header > span:not(.status) {
+    font-size: var(--text-meta);
+    line-height: var(--tw-leading, var(--text-meta--line-height));
+    color: var(--muted);
+    --tw-numeric-spacing: tabular-nums;
+    font-variant-numeric: var(--tw-ordinal, ) var(--tw-slashed-zero, ) var(--tw-numeric-figure, ) var(--tw-numeric-spacing, ) var(--tw-numeric-fraction, );
+  }
+
+  article.card > .about {
+    font-size: var(--text-meta);
+    line-height: var(--tw-leading, var(--text-meta--line-height));
+    overflow-wrap: anywhere;
+    color: var(--muted);
+    margin-block: 0;
+  }
+
   .notice {
     margin-block: calc(var(--spacing) * 4);
     border-left-style: var(--tw-border-style);
@@ -2403,17 +2450,17 @@
     position: absolute;
   }
 
-  .mark {
+  .tile-mark {
     background-color: var(--bg);
   }
 
   @supports (color: color-mix(in lab, red, red)) {
-    .mark {
+    .tile-mark {
       background-color: color-mix(in oklab, var(--bg) 75%, transparent);
     }
   }
 
-  .mark {
+  .tile-mark {
     padding-inline: var(--spacing);
     font-size: var(--text-fine);
     line-height: var(--tw-leading, var(--text-fine--line-height));

@@ -1,0 +1,1 @@
+- **The accounts are the kit's rows,** a list spaced and wrapped as kōan's other lists are, in place of a grid of the page's own.
