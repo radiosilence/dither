@@ -41,7 +41,7 @@
       {{ kit::Button::bordered(__p("Button", "delete")).bad().icon(kit::icon::TRASH).post(self.delete_url()).confirm(__n("Delete this image? Links to it stop working. This can't be undone.", "Delete these %{n} images? Links to them stop working. This can't be undone.", 1), __p("Button", "delete")) }}
     </div>
     {{ views }}
-    {% if converted %}{{ kit::Notice::warn(__("Converted: the original didn't play cleanly, so it couldn't be kept as recorded.")) }}{% endif %}
+    {% if converted %}{{ kit::Notice::warn(__("Converted: this video couldn't be kept as recorded.")) }}{% endif %}
     <p class="m-0 text-fine break-all text-muted">{{ name }}{% if progress.is_none() && failure.is_none() %} · {{ width_full }}×{{ height_full }}{% endif %}{% if let Some(length) = length.as_ref() %} · {{ length }}{% endif %} · {{ size }}{% if animated %} · {{ __("animated") }}{% endif %}</p>
   </div>
 </div>

@@ -109,9 +109,7 @@ msgid "Choose a password for your account. The invite works once."
 msgstr ""
 
 #: templates/album/viewer/body.html
-msgid ""
-"Converted: the original didn't play cleanly, so it couldn't be kept as "
-"recorded."
+msgid "Converted: this video couldn't be kept as recorded."
 msgstr ""
 
 #: templates/album/failed.html

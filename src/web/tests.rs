@@ -1209,7 +1209,8 @@ async fn a_video_kept_as_recorded_is_its_one_copy() {
 }
 
 /// A video that does not decode cleanly is converted, kept as recorded or
-/// not; its owner is told only when they asked for it as recorded.
+/// not; its owner is told only when they asked for it as recorded. So is one
+/// whose codec MP4 cannot hold.
 #[tokio::test]
 async fn a_video_that_will_not_decode_is_converted_and_its_owner_told() {
     if crate::video::tests::tools().await.is_none() {
@@ -1229,7 +1230,7 @@ async fn a_video_that_will_not_decode_is_converted_and_its_owner_told() {
         &dir.path().join("bad.mp4"),
     ))
     .unwrap();
-    let notice = "play cleanly, so it couldn";
+    let notice = "Converted: this video";
     for as_recorded in [true, false] {
         let (_, id) = app.upload_video(&spoiled, as_recorded).await;
         let image = made(&app, &id).await;
@@ -1245,6 +1246,19 @@ async fn a_video_that_will_not_decode_is_converted_and_its_owner_told() {
     assert!(!made(&app, &id).await.converted_from_recorded);
     let viewer = app.get(&format!("/images/{id}/view")).await.text();
     assert!(!viewer.contains(notice), "{viewer}");
+    // VP8, which MP4 cannot hold, sent as recorded: converted, and said so.
+    let vp8 = crate::video::tests::clip(
+        dir.path(),
+        "vp8.webm",
+        1,
+        "320x240",
+        &["-c:v", "libvpx", "-deadline", "realtime", "-c:a", "libopus"],
+    );
+    let (_, id) = app.upload_video(&std::fs::read(&vp8).unwrap(), true).await;
+    let image = made(&app, &id).await;
+    assert!(image.ready() && image.converted_from_recorded);
+    let viewer = app.get(&format!("/images/{id}/view")).await.text();
+    assert!(viewer.contains(notice), "{viewer}");
 }
 
 #[tokio::test]

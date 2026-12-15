@@ -260,7 +260,7 @@ impl Render for ImagePage {
                 format!("{} · {sound}", clock(ms as f64 / 1000.0)),
             ));
         }
-        if image.converted_from_recorded {
+        if image.converted_note().is_some() {
             about = about.row(line("kept", "converted"));
         } else if image.as_recorded {
             about = about.row(line("kept", "as recorded"));

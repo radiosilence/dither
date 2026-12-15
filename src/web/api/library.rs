@@ -110,7 +110,7 @@ struct ImageOut {
     audio: bool,
     as_recorded: bool,
     /// A video asked to be kept as recorded and converted instead, since
-    /// the original did not decode cleanly: its owner is told.
+    /// the original could not be kept (MP4 cannot hold it, or it did not decode cleanly): its owner is told.
     converted_from_recorded: bool,
     created_at: i64,
     /// `ready`, `processing` or `failed`.

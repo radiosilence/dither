@@ -1,1 +1,0 @@
-- **Converting videos on this computer is a setting in the app.** *Convert videos on this computer before sending* (`[encoding] convert_videos`, on by default) says what happens when it is off: videos go as they are and the server converts them. HEIC and AVIF are always made JPEGs, since the server refuses them, so their switch is gone.

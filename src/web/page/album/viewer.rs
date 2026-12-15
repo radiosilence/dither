@@ -57,7 +57,7 @@ pub(in crate::web) struct Viewer {
     /// Why a video could not be made.
     failure: Option<Failure>,
     /// A video asked to be kept as recorded and converted instead, since the
-    /// original did not decode cleanly.
+    /// original could not be kept (MP4 cannot hold it, or it did not decode cleanly).
     converted: bool,
     views: askama_datastar::Html,
 }

@@ -744,9 +744,10 @@ jobs:
   # The iOS app signed and sent to TestFlight from main, once the simulator
   # build has passed, as kōan's ios.yml does. Not one of Checks' needs:
   # Checks gates the server's release, which an upload Apple is slow or
-  # refuses to take should not hold up, and it never runs before a merge. Signing is cloud-managed with the App Store Connect
-  # key; the Apple Development certificate, when set, is imported so a run
-  # does not mint a new one. Without the key or the team it skips.
+  # refuses to take should not hold up, and it never runs before a merge.
+  # Signing is cloud-managed with the App Store Connect key; the Apple
+  # Development certificate, when set, is imported so a run does not mint a
+  # new one. Without the key or the team it skips.
   app-testflight:
     name: App (TestFlight)
     runs-on: macos-26

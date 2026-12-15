@@ -856,7 +856,9 @@ impl Worker {
             duration_ms: Some((stored.duration * 1000.0).round() as u64),
             audio: stored.audio.is_some(),
             // Its owner asked for it as recorded, and is told why not.
-            converted_from_recorded: job.as_recorded && unclean,
+            // Asked to be kept as recorded and not: MP4 cannot hold it, or
+            // it did not decode.
+            converted_from_recorded: job.as_recorded && (!fits || unclean),
         })
     }
 }

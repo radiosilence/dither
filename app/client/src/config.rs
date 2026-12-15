@@ -34,6 +34,12 @@ pub struct Encoding {
     /// ffmpeg and ffprobe, when they are not where they are looked for.
     pub ffmpeg: Option<PathBuf>,
     pub ffprobe: Option<PathBuf>,
+    /// The switch HEIC and AVIF conversion had before it was always on:
+    /// read from a `config.toml` an earlier version wrote, so the file still
+    /// loads, and otherwise ignored. Never written.
+    #[doc(hidden)]
+    #[serde(skip_serializing)]
+    pub convert_heif: Option<bool>,
 }
 
 impl Default for Encoding {
@@ -43,6 +49,7 @@ impl Default for Encoding {
             keep_as_recorded: false,
             ffmpeg: None,
             ffprobe: None,
+            convert_heif: None,
         }
     }
 }
@@ -312,6 +319,24 @@ mod tests {
 
             config.set_account(None).unwrap();
             assert!(Config::load(dir.path()).unwrap().settings.account.is_none());
+        });
+    }
+
+    #[test]
+    fn the_heic_switch_an_earlier_version_wrote_still_loads() {
+        jailed(|| {
+            let dir = tempfile::tempdir().unwrap();
+            std::fs::write(
+                dir.path().join(SHARED),
+                "[encoding]\nconvert_heif = false\n",
+            )
+            .unwrap();
+            let mut config = Config::load(dir.path()).unwrap();
+            let mut encoding = config.settings.encoding.clone();
+            encoding.keep_as_recorded = true;
+            config.set_encoding(encoding).unwrap();
+            let again = Config::load(dir.path()).unwrap();
+            assert!(again.settings.encoding.keep_as_recorded);
         });
     }
 

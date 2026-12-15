@@ -198,7 +198,7 @@ pub struct Image {
     pub audio: bool,
     pub as_recorded: bool,
     /// A video asked to be kept as recorded and converted instead, since the
-    /// original did not decode cleanly: [`Image::converted_note`].
+    /// original could not be kept (MP4 cannot hold it, or it did not decode cleanly): [`Image::converted_note`].
     pub converted_from_recorded: bool,
     pub created_at: i64,
     pub status: Status,
@@ -237,9 +237,8 @@ impl Image {
     /// What its owner is told of a video they asked to keep as recorded and
     /// the server converted, as dither's pages tell it; `None` for any other.
     pub fn converted_note(&self) -> Option<&'static str> {
-        (self.is_video() && self.converted_from_recorded).then_some(
-            "converted: the original didn't play cleanly, so it couldn't be kept as recorded",
-        )
+        (self.is_video() && self.converted_from_recorded)
+            .then_some("converted: this video couldn't be kept as recorded")
     }
 }
 

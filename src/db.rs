@@ -332,7 +332,7 @@ pub struct Image {
     /// A video kept as recorded, rather than converted to H.264.
     pub as_recorded: bool,
     /// A video asked to be kept as recorded that was converted instead,
-    /// since what was kept did not decode cleanly.
+    /// since MP4 cannot hold it or what was kept did not decode cleanly.
     pub converted_from_recorded: bool,
 }
 
@@ -481,8 +481,8 @@ pub struct Made {
     pub duration_ms: Option<u64>,
     pub audio: bool,
     /// A video asked to be kept as recorded and converted after all, since
-    /// what was kept did not decode cleanly. Absent from an older worker's
-    /// report, which never converts one.
+    /// MP4 cannot hold it or what was kept did not decode cleanly. Absent
+    /// from an older worker's report, which never says so.
     #[serde(default)]
     pub converted_from_recorded: bool,
 }

@@ -106,7 +106,8 @@ disk's room above `MIN_FREE_BYTES` and dumps no core, and the worker that
 starts it keeps its own memory and environment out of `/proc`. Landlock
 applies as far as the kernel has it, which the worker logs at startup; the
 rest applies on any Linux. A video whose codec MP4 cannot hold (VP8, Theora,
-ProRes) is converted even when it is to be kept as recorded.
+ProRes) is converted even when it is to be kept as recorded, and its owner
+is told so, as for one that does not decode.
 
 Every file is served with byte ranges, which seeking needs and Safari requires
 before it plays a video at all; video is never compressed again on the way
