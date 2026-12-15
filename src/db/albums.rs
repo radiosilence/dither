@@ -54,8 +54,8 @@ pub struct Image {
     /// A video with sound.
     pub audio: bool,
     pub status: Status,
-    /// Why its processing failed: a key the pages word (`jobs::FAILED_*`).
-    pub failure: String,
+    /// Why its processing failed, when it did.
+    pub failure: Option<crate::jobs::Failure>,
     /// How many times a worker has claimed it.
     pub attempts: u32,
     /// A video kept as recorded, rather than converted to H.264.
@@ -77,13 +77,17 @@ pub enum Status {
     Failed,
 }
 
-impl Status {
-    fn parse(s: &str) -> Option<Self> {
-        Some(match s {
+impl rusqlite::types::FromSql for Status {
+    fn column_result(value: rusqlite::types::ValueRef<'_>) -> rusqlite::types::FromSqlResult<Self> {
+        Ok(match value.as_str()? {
             "ready" => Status::Ready,
             "processing" => Status::Processing,
             "failed" => Status::Failed,
-            _ => return None,
+            other => {
+                return Err(rusqlite::types::FromSqlError::Other(
+                    format!("unknown state {other}").into(),
+                ));
+            }
         })
     }
 }
@@ -114,7 +118,7 @@ impl Image {
 
     pub(super) fn from_row(r: &Row) -> Result<Self> {
         let kind: String = r.get("kind")?;
-        let status: String = r.get("state")?;
+        let status: Status = r.get("state")?;
         Ok(Self {
             id: r.get("id")?,
             album: r.get("album")?,
@@ -137,14 +141,10 @@ impl Image {
             created_at: r.get("created_at")?,
             duration_ms: r.get::<_, Option<i64>>("duration_ms")?.map(|d| d as u64),
             audio: r.get("audio")?,
-            status: Status::parse(&status).ok_or_else(|| {
-                rusqlite::Error::FromSqlConversionFailure(
-                    0,
-                    rusqlite::types::Type::Text,
-                    format!("unknown state {status}").into(),
-                )
-            })?,
-            failure: r.get("failure")?,
+            status,
+            failure: (status == Status::Failed)
+                .then(|| r.get("failure"))
+                .transpose()?,
             attempts: r.get("attempts")?,
             as_recorded: r.get("as_recorded")?,
             tiff_bytes: r.get::<_, i64>("tiff_bytes")? as u64,

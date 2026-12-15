@@ -1120,7 +1120,7 @@ async fn a_video_is_made_in_the_background_then_played_in_ranges_and_previewed()
     assert_eq!(done[0].json()["image"]["processing"], true);
 
     let image = made(&app, &id).await;
-    assert!(image.ready(), "{}", image.failure);
+    assert!(image.ready(), "{:?}", image.failure);
     assert_eq!((image.width, image.height), (360, 640));
     assert!(!image.display, "one copy is kept");
     assert!(image.audio);

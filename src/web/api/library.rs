@@ -32,7 +32,6 @@ use serde::Deserialize;
 use crate::auth::session::Session;
 use crate::db::{AlbumEdit, Image, Status, TEXT_MAX, TITLE_MAX, cut};
 use crate::error::{AppError, AppResult};
-use crate::jobs::Failure;
 use crate::views::{Stats, Totals};
 use crate::web::page::album::{owned, viewer};
 use crate::web::{AppState, paths};
@@ -91,7 +90,7 @@ impl ImageOut {
             ext: i.kind.ext().into(),
             progress: (i.status == Status::Processing)
                 .then(|| state.uploads.jobs.progress(&i.id).unwrap_or(0)),
-            failure: (i.status == Status::Failed).then(|| Failure::of(&i.failure).key().into()),
+            failure: i.failure.map(|f| f.key().into()),
             status: match i.status {
                 Status::Ready => "ready",
                 Status::Processing => "processing",
