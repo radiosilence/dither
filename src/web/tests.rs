@@ -123,6 +123,82 @@ async fn an_upload_is_served_as_a_file_a_page_and_an_album() {
 }
 
 #[tokio::test]
+async fn a_tiff_is_served_as_a_png() {
+    let app = app().await;
+    let mut tiff = std::io::Cursor::new(Vec::new());
+    image::RgbImage::from_pixel(30, 20, image::Rgb([10, 20, 30]))
+        .write_to(&mut tiff, image::ImageFormat::Tiff)
+        .unwrap();
+    let (_, done) = app.upload(&[tiff.get_ref()]).await;
+    let id = image_id(&done[0]);
+    let file = app.get(&format!("/{id}.png")).await;
+    assert_eq!(file.status, StatusCode::OK);
+    assert_eq!(file.header("content-type"), "image/png");
+    assert!(file.body.starts_with(b"\x89PNG"));
+}
+
+#[tokio::test]
+async fn a_tiff_is_kept_as_it_came_for_its_owner_alone() {
+    let app = app().await;
+    let mut tiff = std::io::Cursor::new(Vec::new());
+    image::RgbImage::from_pixel(30, 20, image::Rgb([10, 20, 30]))
+        .write_to(&mut tiff, image::ImageFormat::Tiff)
+        .unwrap();
+    let tiff = tiff.into_inner();
+    let (_, done) = app.upload(&[&tiff, &jpeg(40, 30)]).await;
+    let (id, photo) = (image_id(&done[0]), image_id(&done[1]));
+    let uri = paths::tiff(&id);
+
+    let kept = app.get(&uri).await;
+    assert_eq!(kept.status, StatusCode::OK);
+    assert_eq!(kept.header("content-type"), "image/tiff");
+    assert_eq!(kept.header("cache-control"), "private, no-store");
+    assert!(
+        kept.header("content-disposition")
+            .starts_with("attachment;")
+    );
+    assert!(kept.body[..] == tiff[..]);
+    assert!(app.get(&paths::viewer(&id)).await.text().contains(&uri));
+
+    // The album is not private, and still nobody else reaches it.
+    let stranger = app.session("bob").await;
+    assert_eq!(
+        app.get_as(&uri, &stranger).await.status,
+        StatusCode::NOT_FOUND
+    );
+    assert_ne!(app.get_anonymous(&uri).await.status, StatusCode::OK);
+    let page = app.get_anonymous(&format!("/{id}")).await;
+    assert_eq!(page.status, StatusCode::OK);
+    assert!(!page.text().contains(&uri));
+
+    // Only a TIFF has one.
+    let none = paths::tiff(&photo);
+    assert_eq!(app.get(&none).await.status, StatusCode::NOT_FOUND);
+    assert!(!app.get(&paths::viewer(&photo)).await.text().contains(&none));
+
+    let (image, _) = app.state.db.image(&id).await.unwrap().unwrap();
+    let (other, _) = app.state.db.image(&photo).await.unwrap().unwrap();
+    assert_eq!(image.tiff_bytes, tiff.len() as u64);
+    assert_eq!(
+        app.state.db.totals().await.unwrap().2,
+        image.bytes + image.tiff_bytes + other.bytes
+    );
+
+    let store = &app.state.store;
+    let key = store::tiff(&id);
+    assert!(
+        store
+            .size(&crate::jobs::upload(&id))
+            .await
+            .unwrap()
+            .is_none()
+    );
+    assert!(store.size(&key).await.unwrap().is_some());
+    app.post(&paths::delete_images(&[&id]), json!({})).await;
+    assert!(store.size(&key).await.unwrap().is_none());
+}
+
+#[tokio::test]
 async fn a_location_in_a_photo_never_reaches_a_visitor() {
     let app = app().await;
     let input = located_jpeg();

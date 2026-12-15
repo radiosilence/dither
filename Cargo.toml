@@ -25,7 +25,7 @@ koan-auth = "0.75.2"
 # two move together: kit 0.14 is askama_datastar 0.3.2.
 koan-kit-web = "0.14.1"
 ipnet = "2.12.2"
-image = { version = "0.25.10", default-features = false, features = ["jpeg", "png", "gif", "webp"] }
+image = { version = "0.25.10", default-features = false, features = ["jpeg", "png", "gif", "webp", "tiff"] }
 object_store = { version = "0.14.2", features = ["aws"] }
 parking_lot = "0.13.0"
 quick_cache = "0.7.0"
@@ -37,6 +37,8 @@ serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
 sha2 = "0.11.1"
 thiserror = "2.0.21"
+# The decoder behind image's TIFF support, for the tags image does not expose.
+tiff = "0.11.2"
 tokio = { version = "1.54.1", features = ["full"] }
 tower-http = { version = "0.7.1", features = ["trace", "compression-br", "compression-gzip", "compression-zstd", "limit"] }
 tracing = "0.1.44"

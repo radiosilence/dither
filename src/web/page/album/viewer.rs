@@ -8,7 +8,10 @@
 
 use askama::Template;
 use axum::Extension;
+use axum::body::Body;
 use axum::extract::{Path, State};
+use axum::http::header;
+use axum::response::{IntoResponse, Response};
 use koan_kit_web as kit;
 
 use super::view_counts;
@@ -17,6 +20,7 @@ use crate::db::Status;
 use crate::error::{AppError, AppResult};
 use crate::jobs::Failure;
 use crate::media::{DISPLAY_MAX, fit};
+use crate::store;
 use crate::web::layout::{Draw, Helpers as _, human};
 use crate::web::public::clip::{Clip, clip};
 use crate::web::{AppState, paths};
@@ -42,6 +46,8 @@ pub(in crate::web) struct Viewer {
     /// The original, to download, and the name it downloads as.
     file: String,
     download: String,
+    /// Uploaded as a TIFF, which its owner can download.
+    tiff: bool,
     name: String,
     width_full: u32,
     height_full: u32,
@@ -68,6 +74,10 @@ impl Viewer {
     /// has been typed in keeps what was typed, whatever the new one holds.
     fn caption_id(&self) -> String {
         format!("caption-{}", self.id)
+    }
+
+    fn tiff_url(&self) -> String {
+        paths::tiff(&self.id)
     }
 
     fn caption_url(&self) -> String {
@@ -234,6 +244,7 @@ pub(in crate::web) async fn region(
         height_full: image.height,
         size: human(image.bytes),
         animated: image.animated,
+        tiff: image.tiff() && image.ready(),
         clip: player,
         video,
         length: (video && image.ready()).then(|| crate::video::clock(image.seconds())),
@@ -253,6 +264,42 @@ pub(in crate::web) async fn view(
     Path(id): Path<String>,
 ) -> AppResult<askama_datastar::Html> {
     region(&state, &session, &id).await
+}
+
+/// `/images/<id>/tiff`: the TIFF an image was uploaded as, its metadata still
+/// in it, for the album's owner alone whether or not the album is private.
+pub(in crate::web) async fn tiff(
+    State(state): State<AppState>,
+    Extension(session): Extension<Session>,
+    Path(id): Path<String>,
+) -> AppResult<Response> {
+    if !crate::id::valid(&id) {
+        return Err(AppError::NotFound);
+    }
+    let (image, album) = state.db.image(&id).await?.ok_or(AppError::NotFound)?;
+    if album.owner != session.username || !image.tiff() || !image.ready() {
+        return Err(AppError::NotFound);
+    }
+    let body = state
+        .store
+        .get(&store::tiff(&id))
+        .await
+        .map_err(anyhow::Error::from)?
+        .ok_or(AppError::NotFound)?;
+    let (size, body) = match body {
+        store::Body::Bytes(bytes) => (bytes.len() as u64, Body::from(bytes)),
+        store::Body::Stream { size, stream } => (size, Body::from_stream(stream)),
+    };
+    let headers = [
+        (header::CONTENT_TYPE, "image/tiff".to_string()),
+        (header::CONTENT_LENGTH, size.to_string()),
+        (header::CACHE_CONTROL, "private, no-store".to_string()),
+        (
+            header::CONTENT_DISPOSITION,
+            format!("attachment; filename=\"{id}.tiff\""),
+        ),
+    ];
+    Ok((headers, body).into_response())
 }
 
 #[cfg(test)]

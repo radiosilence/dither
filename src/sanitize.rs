@@ -90,34 +90,58 @@ impl Kind {
     pub fn is_video(self) -> bool {
         self == Kind::Mp4
     }
+}
 
-    /// The format the image crate reads it as; `None` for a video.
-    pub fn image_format(self) -> Option<image::ImageFormat> {
-        Some(match self {
-            Kind::Jpeg => image::ImageFormat::Jpeg,
-            Kind::Png => image::ImageFormat::Png,
-            Kind::Gif => image::ImageFormat::Gif,
-            Kind::Webp => image::ImageFormat::WebP,
-            Kind::Mp4 => return None,
-        })
+/// The format a picture arrives in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Source {
+    Jpeg,
+    Png,
+    Gif,
+    Webp,
+    /// Stored as a PNG of the same pixels (`media::process`), since Safari is
+    /// the only browser that draws a TIFF.
+    Tiff,
+}
+
+impl Source {
+    /// The format it is stored in.
+    pub fn kind(self) -> Kind {
+        match self {
+            Source::Jpeg => Kind::Jpeg,
+            Source::Png | Source::Tiff => Kind::Png,
+            Source::Gif => Kind::Gif,
+            Source::Webp => Kind::Webp,
+        }
+    }
+
+    /// The format the image crate reads it as.
+    pub fn image_format(self) -> image::ImageFormat {
+        match self {
+            Source::Jpeg => image::ImageFormat::Jpeg,
+            Source::Png => image::ImageFormat::Png,
+            Source::Gif => image::ImageFormat::Gif,
+            Source::Webp => image::ImageFormat::WebP,
+            Source::Tiff => image::ImageFormat::Tiff,
+        }
     }
 }
 
 /// What the bytes are, from their signature alone: the name a file arrives
 /// with and the type its browser claims are never trusted. A refusal says why
 /// in words a person can act on.
-pub fn sniff(bytes: &[u8]) -> Result<Kind, &'static str> {
+pub fn sniff(bytes: &[u8]) -> Result<Source, &'static str> {
     if bytes.starts_with(&[0xFF, 0xD8, 0xFF]) {
-        return Ok(Kind::Jpeg);
+        return Ok(Source::Jpeg);
     }
     if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
-        return Ok(Kind::Png);
+        return Ok(Source::Png);
     }
     if bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a") {
-        return Ok(Kind::Gif);
+        return Ok(Source::Gif);
     }
     if bytes.len() >= 12 && &bytes[..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
-        return Ok(Kind::Webp);
+        return Ok(Source::Webp);
     }
     if bytes.len() >= 12 && &bytes[4..8] == b"ftyp" {
         return Err(match &bytes[8..12] {
@@ -138,10 +162,17 @@ pub fn sniff(bytes: &[u8]) -> Result<Kind, &'static str> {
     if text.starts_with(b"<") {
         return Err("SVG isn't accepted: an SVG can carry scripts");
     }
-    if bytes.starts_with(b"BM") || bytes.starts_with(b"II*\0") || bytes.starts_with(b"MM\0*") {
-        return Err("BMP and TIFF aren't supported: convert it to PNG or JPEG");
+    // Classic TIFF, then BigTIFF, each in either byte order.
+    if [b"II*\0", b"MM\0*", b"II+\0", b"MM\0+"]
+        .iter()
+        .any(|magic| bytes.starts_with(*magic))
+    {
+        return Ok(Source::Tiff);
     }
-    Err("that isn't an image dither can host: JPEG, PNG, GIF and WebP are")
+    if bytes.starts_with(b"BM") {
+        return Err("BMP isn't supported: convert it to PNG or JPEG");
+    }
+    Err("that isn't an image dither can host: JPEG, PNG, GIF, WebP and TIFF are")
 }
 
 /// The container `bytes` begin as, when it is one videos come in. Image
@@ -651,10 +682,13 @@ mod tests {
 
     #[test]
     fn sniffs_by_signature_and_says_why_it_refuses() {
-        assert_eq!(sniff(&plain_jpeg()), Ok(Kind::Jpeg));
-        assert_eq!(sniff(b"\x89PNG\r\n\x1a\nrest"), Ok(Kind::Png));
-        assert_eq!(sniff(b"GIF89a......"), Ok(Kind::Gif));
-        assert_eq!(sniff(b"RIFF\0\0\0\0WEBPVP8 "), Ok(Kind::Webp));
+        assert_eq!(sniff(&plain_jpeg()), Ok(Source::Jpeg));
+        assert_eq!(sniff(b"\x89PNG\r\n\x1a\nrest"), Ok(Source::Png));
+        assert_eq!(sniff(b"GIF89a......"), Ok(Source::Gif));
+        assert_eq!(sniff(b"RIFF\0\0\0\0WEBPVP8 "), Ok(Source::Webp));
+        for magic in [b"II*\0", b"MM\0*", b"II+\0", b"MM\0+"] {
+            assert_eq!(sniff(magic), Ok(Source::Tiff), "{magic:?}");
+        }
         assert!(
             sniff(b"\0\0\0\x18ftypheic\0\0\0\0")
                 .unwrap_err()

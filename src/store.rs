@@ -85,6 +85,14 @@ pub fn key(variant: Variant, id: &str) -> Path {
     Path::from(format!("{}/{shard}/{id}", variant.prefix()))
 }
 
+/// Where the TIFF image `id` was uploaded as is kept, as it came: its
+/// metadata is still in it, so it is no [`Variant`], which a visitor or a
+/// worker may name.
+pub fn tiff(id: &str) -> Path {
+    let shard = id.get(..2).unwrap_or(id);
+    Path::from(format!("tiff/{shard}/{id}"))
+}
+
 #[derive(Clone)]
 struct Weigh;
 
@@ -724,16 +732,18 @@ impl Store {
         Ok(())
     }
 
-    /// Every variant of image `id`. True when all are gone.
+    /// Every variant of image `id`, and the TIFF it came as. True when all
+    /// are gone.
     pub async fn delete_image(&self, id: &str) -> bool {
         let mut gone = true;
-        for variant in [
-            Variant::Original,
-            Variant::Thumb,
-            Variant::Display,
-            Variant::Preview,
+        for key in [
+            key(Variant::Original, id),
+            key(Variant::Thumb, id),
+            key(Variant::Display, id),
+            key(Variant::Preview, id),
+            tiff(id),
         ] {
-            if let Err(e) = self.delete(&key(variant, id)).await {
+            if let Err(e) = self.delete(&key).await {
                 tracing::warn!(image = id, error = %e, "could not delete a stored copy; the sweep will retry");
                 gone = false;
             }
@@ -905,9 +915,11 @@ pub fn chunks(
 }
 
 /// Whether `key` is worth keeping on disk: not an upload waiting for a
-/// worker, which is read once.
+/// worker, nor a TIFF, each read about once.
 fn cacheable(key: &Path) -> bool {
-    !key.as_ref().starts_with("upload/")
+    !["upload/", "tiff/"]
+        .iter()
+        .any(|prefix| key.as_ref().starts_with(prefix))
 }
 
 /// A fetch into the disk cache, claimed: ended however what holds it ends,

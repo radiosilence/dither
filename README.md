@@ -37,15 +37,15 @@ made private, when it is its owner's alone.
 
 ## What is stored
 
-Each upload is cleaned before anything is kept: the container is taken apart
+Each upload is cleaned before anything is shown: the container is taken apart
 and rebuilt from the parts that draw the picture (image data, colour profile,
 animation control), and the orientation is written back as an EXIF block
 holding that one tag. Everything else goes, including GPS coordinates, camera
 and lens details, XMP, IPTC, comments, embedded thumbnails and the second
 image a phone appends after the first (a depth map or HDR gain map). Nothing
-is re-encoded, so the original keeps its quality and animations survive. A
-parser drops whatever it does not recognise, so a new kind of metadata is
-removed by default.
+but a TIFF (below) is re-encoded, so the original keeps its quality and
+animations survive. A parser drops whatever it does not recognise, so a new
+kind of metadata is removed by default.
 
 Beside the original are a thumbnail (WebP, short side 480 pixels) and, for a
 picture longer than 2048 pixels on a side, a display copy of that size, which
@@ -53,10 +53,23 @@ pages offer through `srcset` so a phone is not sent a 48-megapixel original.
 Both carry the original's colour profile when it is an RGB one, so a
 wide-gamut photo looks the same in every copy.
 
-JPEG, PNG (including APNG), GIF and WebP are accepted, up to 64 MB and 100
-megapixels by default. HEIC, AVIF, SVG (which can carry script), BMP and TIFF
+JPEG, PNG (including APNG), GIF, WebP and TIFF are accepted, up to 64 MB and 100
+megapixels by default. HEIC, AVIF, SVG (which can carry script) and BMP
 are refused with the reason. An iPhone converts HEIC to JPEG when uploading
 from Photos through the browser.
+
+Safari is the only browser that draws a TIFF, so one is stored as a PNG of the
+same pixels, 16-bit channels included; CMYK becomes RGB and floating-point
+channels become 16-bit, since PNG has neither. A TIFF of several pages keeps
+its first. Camera raw files (DNG, NEF, ARW) are TIFFs too, but their first image
+is usually a small preview, so they are refused. So are TIFFs with a palette,
+JPEG compression, YCbCr or Lab colour, or grey with transparency, which the
+decoder cannot read or cannot be trusted with.
+
+The TIFF itself is kept too, exactly as it was uploaded, since the PNG is not
+always the whole of it. It is the one file stored with its metadata, so only
+its album's owner, signed in, can download it, from the viewer; no public page
+or address leads to it, and it is deleted with its image.
 
 ### Videos
 
@@ -214,7 +227,7 @@ Uploads in progress are refused while the state directory's disk has less
 than `MIN_FREE_BYTES` free, or by default 15% of its size, so they never fill
 a disk the rest of the machine depends on: the kubelet starts evicting pods
 at 10% free. A finished upload goes to the bucket, under `upload/<id>`, until
-its job ends.
+its job ends; a TIFF goes to `tiff/`, where it stays.
 
 The bucket can have a cache on this machine's disk (`DISK_CACHE_BYTES`, in
 `STATE_DIR/cache`): what was read or written recently,

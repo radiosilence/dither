@@ -242,7 +242,7 @@ pub async fn album(
 ) -> AppResult<Json<serde_json::Value>> {
     let album = owned(&state, &session.username, &id).await?;
     let images = state.db.images(&album.id).await?;
-    let bytes = images.iter().map(|i| i.bytes).sum();
+    let bytes = images.iter().map(|i| i.stored()).sum();
     let cover = album
         .cover
         .as_deref()

@@ -168,7 +168,8 @@ msgid "HEIC isn't supported yet: export it as JPEG"
 msgstr ""
 
 #: templates/macros.html
-msgid "It can't be read: it may be damaged."
+msgid ""
+"It can't be read: it may be damaged, or of a kind this server doesn't take."
 msgstr ""
 
 #: templates/macros.html
@@ -185,15 +186,16 @@ msgstr ""
 
 #: templates/albums/page.html
 msgid ""
-"JPEG, PNG, GIF or WebP up to %{max} each, and videos up to %{video}. Where a "
-"photo or video was taken and what took it are removed before anything is "
-"stored."
+"JPEG, PNG, GIF, WebP or TIFF up to %{max} each, and videos up to %{video}. "
+"Where a photo or video was taken and what took it are removed before "
+"anything is stored, except in a TIFF itself, which only you can download."
 msgstr ""
 
 #: templates/albums/page.html
 msgid ""
-"JPEG, PNG, GIF or WebP, up to %{max} each. Where a photo was taken and what "
-"took it are removed before anything is stored."
+"JPEG, PNG, GIF, WebP or TIFF, up to %{max} each. Where a photo was taken and "
+"what took it are removed before anything is stored, except in a TIFF itself, "
+"which only you can download."
 msgstr ""
 
 #: templates/album/moved.html
@@ -426,6 +428,10 @@ msgstr ""
 msgid "download"
 msgstr ""
 
+#: templates/album/viewer/body.html
+msgid "download TIFF"
+msgstr ""
+
 #: templates/layout.html
 msgid "drop to upload"
 msgstr ""
@@ -503,11 +509,11 @@ msgid "next image"
 msgstr ""
 
 #: templates/layout.html
-msgid "not a JPEG, PNG, GIF or WebP"
+msgid "not a JPEG, PNG, GIF, WebP or TIFF"
 msgstr ""
 
 #: templates/layout.html
-msgid "not a JPEG, PNG, GIF, WebP or video"
+msgid "not a JPEG, PNG, GIF, WebP, TIFF or video"
 msgstr ""
 
 #: templates/public/missing.html

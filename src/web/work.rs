@@ -145,6 +145,10 @@ async fn source(
         Ok(false) => return StatusCode::GONE.into_response(),
         Err(e) => return failed(e),
     }
+    let tiff = match work.hub.tiff(&id).await {
+        Ok(tiff) => tiff,
+        Err(e) => return failed(e),
+    };
     let from = headers
         .get(header::RANGE)
         .and_then(|v| v.to_str().ok())
@@ -156,7 +160,7 @@ async fn source(
         .hub
         .store()
         .get_range(
-            &crate::jobs::upload(&id),
+            &crate::jobs::queued(&id, tiff),
             object_store::GetRange::Offset(from),
         )
         .await;
