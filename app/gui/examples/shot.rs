@@ -24,13 +24,14 @@ fn main() -> Result<(), Box<dyn Error>> {
     let out = std::env::args()
         .nth(1)
         .unwrap_or_else(|| "target/dither.png".into());
-    let (width, height) = std::env::var("DITHER_APP_SHOT_SIZE")
-        .ok()
-        .and_then(|s| {
-            let (w, h) = s.split_once('x')?;
-            Some((w.parse().ok()?, h.parse().ok()?))
-        })
-        .unwrap_or(SIZE);
+    let (width, height) = match std::env::var("DITHER_APP_SHOT_SIZE") {
+        Err(_) => SIZE,
+        Ok(given) => given
+            .split_once('x')
+            .and_then(|(w, h)| Some((w.parse::<f32>().ok()?, h.parse::<f32>().ok()?)))
+            .filter(|&(w, h)| w >= 1.0 && h >= 1.0)
+            .ok_or_else(|| format!("DITHER_APP_SHOT_SIZE {given:?} is not a size like 390x844"))?,
+    };
     let route = std::env::var("DITHER_APP_ROUTE")
         .ok()
         .and_then(|r| Route::named(&r));
