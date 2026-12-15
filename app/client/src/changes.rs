@@ -18,6 +18,7 @@ use crate::Stop;
 use crate::api::{Client, Error, Me};
 
 #[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
+#[cfg_attr(test, derive(serde::Serialize))]
 #[serde(default)]
 pub struct Change {
     pub seen: String,

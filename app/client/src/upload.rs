@@ -834,7 +834,7 @@ fn send(
         let result = if at >= size {
             shared.update(id, |i| i.phase = Phase::Finishing);
             match client.finish(&begun.finish) {
-                Ok(Finished::Image(image)) => return Ok(image.id),
+                Ok(Finished::Image(id)) => return Ok(id),
                 // The server says it has every byte and still cannot
                 // finish: sent again after a while, as long as a refusal.
                 Ok(Finished::Incomplete { received }) if received >= size => Err(Error::Refused {
