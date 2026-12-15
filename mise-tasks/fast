@@ -3,3 +3,4 @@
 set -euo pipefail
 git diff --quiet Cargo.lock || { echo 'Cargo.lock has uncommitted changes'; exit 1; }
 cargo fmt --all -- --check
+(cd app && git diff --quiet Cargo.lock && cargo fmt --all -- --check)

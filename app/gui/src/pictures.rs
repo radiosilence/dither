@@ -1,10 +1,12 @@
 //! Pictures from the server, fetched with the session's token (a private
 //! album's thumbnails need it) and decoded off the main thread at the size
-//! they are drawn. Each is asked for once; views that draw pictures observe
-//! this and are drawn again as each arrives.
+//! they are drawn. Each is asked for once, and again a while after a fetch
+//! that failed; views that draw pictures observe this and are drawn again
+//! as each arrives.
 
 use std::collections::HashMap;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use koan_kit::app::image::RenderImage;
 use koan_kit::app::*;
@@ -18,8 +20,14 @@ use crate::work::blocking;
 enum Picture {
     Loading,
     Ready(Arc<RenderImage>),
-    Missing,
+    /// Not to be had: for good when what came is no picture, or until
+    /// `RETRY` after the instant a fetch failed, which a picture not made
+    /// yet or a dropped connection does.
+    Missing(Option<Instant>),
 }
+
+/// How long a failed fetch stands before the picture is asked for again.
+const RETRY: Duration = Duration::from_secs(15);
 
 /// How many pictures are kept decoded before the oldest are let go: a few
 /// screens of thumbnails and a few large ones.
@@ -71,11 +79,12 @@ impl Pictures {
         self.used += 1;
         if let Some((picture, used)) = self.pictures.get_mut(&key) {
             *used = self.used;
-            return match picture {
-                Picture::Loading => CoverArt::Loading,
-                Picture::Ready(image) => CoverArt::Image(image.clone()),
-                Picture::Missing => CoverArt::Missing,
-            };
+            match picture {
+                Picture::Loading => return CoverArt::Loading,
+                Picture::Ready(image) => return CoverArt::Image(image.clone()),
+                Picture::Missing(Some(at)) if at.elapsed() >= RETRY => {}
+                Picture::Missing(_) => return CoverArt::Missing,
+            }
         }
         if self.pictures.len() >= KEPT {
             let mut by_age: Vec<_> = self
@@ -94,20 +103,23 @@ impl Pictures {
         cx.spawn(async move |this, cx| {
             let decoded = blocking(move || {
                 let bytes = if demo {
-                    crate::demo::picture(&path)?
+                    crate::demo::picture(&path)
                 } else {
-                    session?.client.fetch(&path).ok()?
+                    session.and_then(|s| s.client.fetch(&path).ok())
                 };
-                decode(&bytes, side, square)
+                match bytes {
+                    Some(bytes) => match decode(&bytes, side, square) {
+                        Some(image) => Picture::Ready(Arc::new(image)),
+                        None => Picture::Missing(None),
+                    },
+                    None => Picture::Missing(Some(Instant::now())),
+                }
             })
             .await
-            .flatten();
+            .unwrap_or(Picture::Missing(None));
             this.update(cx, |pictures, cx| {
                 if let Some(entry) = pictures.pictures.get_mut(&key) {
-                    entry.0 = match decoded {
-                        Some(image) => Picture::Ready(Arc::new(image)),
-                        None => Picture::Missing,
-                    };
+                    entry.0 = decoded;
                     cx.notify();
                 }
             })

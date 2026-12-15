@@ -175,7 +175,7 @@ jobs:
             fi
             if [ "$EVENT" = "pull_request" ]; then
               # A new advisory can land on any day; main audits every push.
-              touches '^Cargo\.lock$|Cargo\.toml$|^\.cargo/'"$github" || deps=false
+              touches '^(app/)?Cargo\.lock$|Cargo\.toml$|^\.cargo/'"$github" || deps=false
             fi
           fi
           {
@@ -321,6 +321,8 @@ jobs:
           toolchain: stable
       - run: cargo install cargo-audit --locked
       - run: cargo audit
+      # The app's workspace has a lockfile of its own.
+      - run: cargo audit --file app/Cargo.lock
 
   chart:
     name: Chart
@@ -528,8 +530,6 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: docker run --rm -v "$PWD:/repo" -w /repo rhysd/actionlint:1.7.12@sha256:b1934ee5f1c509618f2508e6eb47ee0d3520686341fec936f3b79331f9315667 -color
 
-  # The one status a ruleset should require. Skipped jobs are domains the
-  # change does not touch and pass; anything failed or cancelled fails it.
   # The app's workspace: the client's tests (its conversions against the
   # ffmpeg the image ships, as the worker's are), clippy and formatting,
   # and the window's pages drawn offscreen. GPUI on Linux links the display
@@ -588,6 +588,8 @@ jobs:
           path: app/shots
           if-no-files-found: ignore
 
+  # The one status a ruleset should require. Skipped jobs are domains the
+  # change does not touch and pass; anything failed or cancelled fails it.
   checks:
     name: Checks
     runs-on: ubuntu-latest

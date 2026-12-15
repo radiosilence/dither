@@ -160,11 +160,7 @@ impl ImagePage {
             height: Pixels::from(h * scale),
         };
         let side = shown.width.max(shown.height);
-        let path = if image.display.is_empty() {
-            &image.thumb
-        } else {
-            &image.display
-        };
+        let path = image.still();
         let picture = Cover::sized(art(Some(path), side, false, window, cx), shown).id("picture");
         let file = image.share.file.clone();
         let mut picture = div().id("picture-frame").child(picture);

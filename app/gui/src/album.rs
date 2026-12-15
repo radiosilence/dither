@@ -7,8 +7,8 @@ use dither_client::upload::{clock, human};
 use koan_kit::app::*;
 use koan_kit::components::sheet::{self, Confirm};
 use koan_kit::components::{
-    Button, ButtonKind, Collection, CollectionSection, CollectionWidth, CopyButton, DragChip,
-    DropTarget as _, EmptyState, KoanContextMenu as _, MenuEntry, PageHeader, RowMetrics,
+    Button, ButtonKind, Collection, CollectionSection, CollectionWidth, CopyButton, CoverArt,
+    DragChip, DropTarget as _, EmptyState, KoanContextMenu as _, MenuEntry, PageHeader, RowMetrics,
     SectionHeading, SelectionBar, Text, TileArt, TileGrid, Toggle, landed,
 };
 use koan_kit::theme::{Icon, Look, Tone, TypeRole};
@@ -347,7 +347,13 @@ impl AlbumPage {
             .map(|ms| clock(ms as f64 / 1000.0).into())
             .or_else(|| image.animated.then(|| "gif".into()));
         let picked = self.picking.as_ref().map(|p| p.contains(&image.id));
-        let art = art(Some(&image.thumb), grid.side, true, window, cx);
+        // The worker makes the thumbnail: until it has, there is none to
+        // ask for.
+        let art = match image.status {
+            Status::Ready => art(Some(&image.thumb), grid.side, true, window, cx),
+            Status::Failed => CoverArt::Missing,
+            _ => CoverArt::Loading,
+        };
         let name = if image.caption.trim().is_empty() {
             image.name.clone()
         } else {

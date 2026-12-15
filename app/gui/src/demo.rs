@@ -64,6 +64,7 @@ pub fn fill(lib: &mut Library) {
                     href: format!("/api/images/{image}"),
                     thumb: format!("/demo/{image}"),
                     display: format!("/demo/{image}"),
+                    poster: video.then(|| format!("/demo/{image}")),
                     file: format!("/demo/{image}"),
                     share: Share {
                         page: format!("https://dither.example/i/{image}"),

@@ -6,6 +6,9 @@ git diff --quiet Cargo.lock || { echo 'Cargo.lock has uncommitted changes'; exit
 cargo fmt --all -- --check
 cargo clippy --all-targets --locked -- -D warnings
 cargo test --locked
+# The app is a workspace of its own.
+(cd app && git diff --quiet Cargo.lock && cargo fmt --all -- --check \
+  && cargo clippy --workspace --all-targets --locked -- -D warnings && cargo test --workspace --locked)
 (cd deploy/pulumi && aube install --frozen-lockfile && aube run check && aube run build)
 mise run css:fresh
 mise run js

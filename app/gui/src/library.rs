@@ -5,11 +5,11 @@
 //! lands. The server's change feed says when to read again, so nothing
 //! here asks on a timer.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use dither_client::api::{Album, AlbumDetail, AlbumEdit, Albums, ImageDetail, Me};
+use dither_client::api::{Album, AlbumDetail, AlbumEdit, Albums, ImageDetail, Me, Status};
 use dither_client::changes::{self, Change};
 use dither_client::config::{self, Account, Config, Encoding};
 use dither_client::encode::Tools;
@@ -301,7 +301,19 @@ impl Library {
     }
 
     fn changed(&mut self, change: Change, cx: &mut Context<Self>) {
-        self.progress = change.progress;
+        // An event carries the videos that moved since the last one; the
+        // rest keep their figures until they are made.
+        if change.mine {
+            let making: HashSet<&str> = self
+                .details
+                .values()
+                .flat_map(|d| d.images.iter())
+                .filter(|i| i.status == Status::Processing)
+                .map(|i| i.id.as_str())
+                .collect();
+            self.progress.retain(|id, _| making.contains(id.as_str()));
+        }
+        self.progress.extend(change.progress);
         if change.mine {
             self.refresh(cx);
         }

@@ -18,7 +18,7 @@
 //! ```
 //!
 //! An answer names every address that follows from it (`href`, `uploads`,
-//! `reorder`, `set_cover`, `thumb`, `display`, `file`), relative to the
+//! `reorder`, `set_cover`, `thumb`, `display`, `poster`, `file`), relative to the
 //! app's own, and `/api/me` names the rest; share links are
 //! absolute, on the public address. A thumbnail or file of a private album
 //! is fetched with the bearer token like anything else.
@@ -123,6 +123,9 @@ struct ImageOut {
     /// What to show it large by: a picture's display copy where it has one,
     /// a video's playing copy, otherwise the file.
     display: String,
+    /// A video's still, as large as a picture's display copy: what to draw
+    /// it by where it cannot play.
+    poster: Option<String>,
     /// The file as kept.
     file: String,
     share: viewer::Links,
@@ -142,6 +145,7 @@ impl ImageOut {
             share: viewer::links(&state.config.public_url, &i),
             href: paths::api_image(&i.id),
             thumb: paths::thumb(&i.id),
+            poster: i.is_video().then(|| paths::preview(&i.id)),
             display,
             file,
             kind: if i.is_video() { "video" } else { "picture" },

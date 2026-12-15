@@ -319,10 +319,15 @@ impl Uploads {
                 return;
             };
             job.stop = Stop::new();
-            let resumes =
-                job.begun.is_some() && job.prepared.as_ref().is_some_and(|p| p.path.is_file());
-            if resumes {
+            let kept = job.prepared.as_ref().is_some_and(|p| p.path.is_file());
+            if kept && job.begun.is_some() {
+                // Sent in part: on from where the server got to.
                 state.send.push_back(id);
+            } else if kept {
+                // Converted, but never declared: the preparer declares it
+                // without converting it again.
+                job.begun = None;
+                state.prepare.push_back(id);
             } else {
                 job.begun = None;
                 job.prepared = None;
@@ -393,7 +398,9 @@ pub fn human(n: u64) -> String {
 /// How long to wait before try `tries` (from 1): a second, doubling, with
 /// up to a quarter again at random so many clients do not ask at once.
 fn backoff(tries: u32) -> Duration {
-    let base = Duration::from_millis(1000 << (tries.saturating_sub(1)).min(6));
+    // A millisecond under test, so a test of giving up does not take a minute.
+    let unit = if cfg!(test) { 1 } else { 1000 };
+    let base = Duration::from_millis(unit << (tries.saturating_sub(1)).min(6));
     base + base.mul_f64(fastrand::f64() * 0.25)
 }
 
@@ -423,7 +430,7 @@ fn with_retries<T>(
 /// Prepares and declares files, one at a time, in the order added.
 fn preparer(shared: &Shared) {
     while let Some(id) = shared.next(|s| &mut s.prepare) {
-        let (path, uploads, as_recorded, stop, client) = {
+        let (path, uploads, as_recorded, stop, kept) = {
             let state = shared.lock();
             let Some(job) = state.jobs.get(&id) else {
                 continue;
@@ -433,17 +440,22 @@ fn preparer(shared: &Shared) {
                 job.uploads.clone(),
                 job.as_recorded,
                 job.stop.clone(),
-                state.client.clone(),
+                job.prepared.clone().filter(|p| p.path.is_file()),
             )
         };
-        let prepared = match prepare(shared, id, &path, as_recorded, &stop) {
-            Ok(prepared) => Arc::new(prepared),
-            Err(why) => {
-                if !stop.stopped() {
-                    shared.update(id, |i| i.phase = Phase::Failed(why));
+        // A conversion kept from a declaration that failed is declared as
+        // it is; anything else is prepared now.
+        let prepared = match kept {
+            Some(prepared) => prepared,
+            None => match prepare(shared, id, &path, as_recorded, &stop) {
+                Ok(prepared) => Arc::new(prepared),
+                Err(why) => {
+                    if !stop.stopped() {
+                        shared.update(id, |i| i.phase = Phase::Failed(why));
+                    }
+                    continue;
                 }
-                continue;
-            }
+            },
         };
         shared.update(id, |i| {
             i.name = prepared.name.clone();
@@ -456,6 +468,9 @@ fn preparer(shared: &Shared) {
             size: prepared.size,
             mime: prepared.mime.clone(),
         };
+        // The session as it is now: a conversion can outlast the one it
+        // started under, and a sign-in since replaces it.
+        let client = shared.lock().client.clone();
         let begun = with_retries(&stop, || {
             client.begin(&uploads, std::slice::from_ref(&declared), as_recorded)
         });
@@ -523,17 +538,27 @@ fn renamed(name: &str, ext: &str) -> String {
     format!("{stem}.{ext}")
 }
 
-/// ffmpeg, looked for once (and again when its settings change).
+/// ffmpeg, looked for once (and again when its settings change). It is run
+/// to be found, so the lock is not held meanwhile: the window reads the
+/// items through the same lock.
 fn tools(shared: &Shared) -> Result<Tools, String> {
-    let mut state = shared.lock();
-    if state.tools.is_none() {
-        let (ffmpeg, ffprobe) = (
+    let (ffmpeg, ffprobe) = {
+        let state = shared.lock();
+        if let Some(tools) = &state.tools {
+            return tools.clone();
+        }
+        (
             state.encoding.ffmpeg.clone(),
             state.encoding.ffprobe.clone(),
-        );
-        state.tools = Some(Tools::find(ffmpeg.as_deref(), ffprobe.as_deref()));
+        )
+    };
+    let found = Tools::find(ffmpeg.as_deref(), ffprobe.as_deref());
+    let mut state = shared.lock();
+    // Settings that changed while it looked are looked for next time.
+    if state.encoding.ffmpeg == ffmpeg && state.encoding.ffprobe == ffprobe {
+        state.tools = Some(found.clone());
     }
-    state.tools.clone().expect("looked for")
+    found
 }
 
 /// `path` as it is to be sent: converted here when that is asked for and
@@ -762,6 +787,13 @@ fn send(
             shared.update(id, |i| i.phase = Phase::Finishing);
             match client.finish(&begun.finish) {
                 Ok(Finished::Image(image)) => return Ok(image.id),
+                // The server says it has every byte and still cannot
+                // finish: sent again after a while, as long as a refusal.
+                Ok(Finished::Incomplete { received }) if received >= size => Err(Error::Refused {
+                    status: 409,
+                    message: "the server has the whole file but would not finish it".into(),
+                    retry: true,
+                }),
                 Ok(Finished::Incomplete { received }) => {
                     shared.update(id, |i| i.phase = Phase::Sending);
                     at = received;

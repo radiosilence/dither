@@ -354,7 +354,7 @@ PUT    /api/albums/{id}/order      {ids}
 PUT    /api/albums/{id}/cover      {image?}
 GET    /api/images/{id}                                     → {image, views}
 PATCH  /api/images/{id}            {caption}
-POST   /api/images/move            {ids, album?, title?}     → {moved, album, href}
+POST   /api/images/move            {ids, to?, title?}        → {moved, album, href}
 POST   /api/images/delete          {ids}                     → {deleted}
 GET    /api/changes                                         event: change {seen, mine, progress}
 ```

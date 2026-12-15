@@ -205,7 +205,12 @@ pub struct Image {
     pub failure: Option<String>,
     pub href: String,
     pub thumb: String,
+    /// What to show it large by: a picture's display copy, or a video's
+    /// playing copy, which is no picture.
     pub display: String,
+    /// A video's still, as large as a display copy.
+    #[serde(default)]
+    pub poster: Option<String>,
     pub file: String,
     pub share: Share,
 }
@@ -213,6 +218,17 @@ pub struct Image {
 impl Image {
     pub fn is_video(&self) -> bool {
         self.kind == "video"
+    }
+
+    /// The picture to draw it large by: a picture's display copy, a video's
+    /// poster, or its thumbnail where it has neither.
+    pub fn still(&self) -> &str {
+        let large = if self.is_video() {
+            self.poster.as_deref().unwrap_or_default()
+        } else {
+            &self.display
+        };
+        if large.is_empty() { &self.thumb } else { large }
     }
 }
 
@@ -418,16 +434,22 @@ impl Client {
         self.token.as_deref()
     }
 
-    /// An address the server named, on the server: never another host.
+    /// An address the server named, on the server: never another host,
+    /// whatever a URL parser makes of it (it reads `/\host`, and tabs in
+    /// an address, as another host's), since the token goes with it.
     fn url(&self, path: &str) -> Result<Url> {
+        let elsewhere = || Error::Answer(format!("{path} is not an address on this server"));
         if !path.starts_with('/') || path.starts_with("//") {
-            return Err(Error::Answer(format!(
-                "{path} is not an address on this server"
-            )));
+            return Err(elsewhere());
         }
-        self.base
+        let url = self
+            .base
             .join(path)
-            .map_err(|e| Error::Answer(format!("{path}: {e}")))
+            .map_err(|e| Error::Answer(format!("{path}: {e}")))?;
+        if url.origin() != self.base.origin() {
+            return Err(elsewhere());
+        }
+        Ok(url)
     }
 
     fn request(
@@ -682,8 +704,12 @@ impl Client {
             .send()
             .map_err(|e| Error::Network(e.to_string()))?;
         let status = res.status().as_u16();
-        if status == 401 {
-            return Err(Error::SignedOut);
+        match status {
+            401 => return Err(Error::SignedOut),
+            // Only these carry the API's answer; anything else may be a
+            // proxy's page, and a 502 is worth sending again.
+            200 | 409 => {}
+            _ => return Err(refusal(status, res)),
         }
         let answer: Answer = res.json().map_err(|e| Error::Answer(e.to_string()))?;
         match (status, answer) {
@@ -720,13 +746,14 @@ impl Client {
         me: &Me,
         seen: Option<&str>,
     ) -> Result<reqwest::blocking::Response> {
-        let mut path = me.links.changes.clone();
+        let mut url = self.url(&me.links.changes)?;
         if let Some(seen) = seen {
-            let query: String = url::form_urlencoded::Serializer::new(String::new())
-                .append_pair("seen", seen)
-                .finish();
-            path = format!("{path}?{query}");
+            url.query_pairs_mut().append_pair("seen", seen);
         }
+        let path = match url.query() {
+            Some(query) => format!("{}?{query}", url.path()),
+            None => url.path().to_string(),
+        };
         Self::send(
             self.request(reqwest::Method::GET, &path)?
                 // No timeout of its own: a request's would end the whole
@@ -786,6 +813,10 @@ mod tests {
         );
         assert!(c.url("//elsewhere.example/x").is_err());
         assert!(c.url("https://elsewhere.example/x").is_err());
+        // What a URL parser reads as another host, the token with it.
+        assert!(c.url("/\\elsewhere.example/x").is_err());
+        assert!(c.url("/\t/elsewhere.example/x").is_err());
+        assert!(c.url("/\n/elsewhere.example/x").is_err());
     }
 
     #[test]

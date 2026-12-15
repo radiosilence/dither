@@ -10,7 +10,7 @@
 
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde::Deserialize;
 
@@ -65,6 +65,13 @@ fn read_feed(
     Ok(())
 }
 
+/// The least wait before a feed is opened again.
+const FIRST: Duration = Duration::from_secs(1);
+
+/// How long a feed has to have lasted for its end to be the server's
+/// ordinary one (after a minute) rather than a refusal in all but name.
+const RAN: Duration = Duration::from_secs(10);
+
 /// Follow the feed until `stop` is set or the session ends, handing every
 /// change to `each`. Returns why it stopped: `Ok` when asked to, or the
 /// error that ends it (signed out). Run it on a thread of its own; a feed
@@ -77,16 +84,25 @@ pub fn follow(
     mut each: impl FnMut(Change),
 ) -> Result<(), Error> {
     let mut seen = None;
-    let mut wait = Duration::from_secs(1);
+    let mut wait = FIRST;
     while !stop.stopped() {
+        let opened = Instant::now();
         match read_feed(client, me, &mut seen, stop, &mut each) {
-            Ok(()) => wait = Duration::from_secs(1),
             Err(Error::SignedOut) => return Err(Error::SignedOut),
             Err(Error::Forbidden) => return Err(Error::Forbidden),
-            Err(_) => {
+            // A feed that ran its course: the next is opened after a moment.
+            // One that ended at once, as a stopping server's does, waits
+            // longer each time, as a failed one does.
+            ended => {
+                let ran = ended.is_ok() && opened.elapsed() >= RAN;
+                if ran {
+                    wait = FIRST;
+                }
                 let jitter = wait.mul_f64(fastrand::f64() * 0.5);
                 stop.wait(wait + jitter);
-                wait = (wait * 2).min(Duration::from_secs(60));
+                if !ran {
+                    wait = (wait * 2).min(Duration::from_secs(60));
+                }
             }
         }
     }

@@ -21,6 +21,20 @@ struct Fake {
     /// Chunks to keep and then answer 503 to.
     lose: u32,
     chunks: u32,
+    /// Finishes to answer with a proxy's page.
+    proxy_pages: u32,
+    /// Answer every finish as though bytes were missing, though none are.
+    never_finish: bool,
+    finishes: u32,
+}
+
+fn proxy_page(stream: &mut std::net::TcpStream) {
+    let body = "<html><body>502 Bad Gateway</body></html>";
+    let _ = write!(
+        stream,
+        "HTTP/1.1 502 X\r\ncontent-type: text/html\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+        body.len()
+    );
 }
 
 fn answer(stream: &mut std::net::TcpStream, status: u16, body: serde_json::Value) {
@@ -119,8 +133,14 @@ fn serve(fake: Arc<Mutex<Fake>>) -> String {
                 }
                 ("POST", p) => {
                     let n = id(p.trim_end_matches("/finish"));
+                    fake.finishes += 1;
+                    if fake.proxy_pages > 0 {
+                        fake.proxy_pages -= 1;
+                        proxy_page(&mut stream);
+                        continue;
+                    }
                     let upload = &fake.uploads[n];
-                    if (upload.bytes.len() as u64) < upload.size {
+                    if fake.never_finish || (upload.bytes.len() as u64) < upload.size {
                         answer(
                             &mut stream,
                             409,
@@ -232,6 +252,60 @@ fn files_arrive_whole_in_the_order_picked_through_lost_answers() {
     assert!(matches!(items[2].phase, Phase::Failed(_)));
     uploads.clear_ended();
     assert!(uploads.items().is_empty());
+}
+
+/// One small picture sent to a fake set up by `fake`, to its end.
+fn send_one(fake: Fake) -> (Item, Arc<Mutex<Fake>>) {
+    let dir = tempfile::tempdir().unwrap();
+    let p = dir.path().join("a.png");
+    std::fs::write(&p, [b"\x89PNG\r\n\x1a\n".as_slice(), &[7; 7]].concat()).unwrap();
+    let fake = Arc::new(Mutex::new(fake));
+    let client = Client::new(&serve(fake.clone()), Some("token".into())).unwrap();
+    let (tx, rx) = mpsc::channel();
+    let tx = Mutex::new(tx);
+    let uploads = Uploads::new(
+        client,
+        me(64),
+        Encoding::default(),
+        dir.path().join("scratch"),
+        move || {
+            let _ = tx.lock().unwrap().send(());
+        },
+    );
+    uploads.add(&album(), vec![p]);
+    let item = settle(&uploads, &rx).remove(0);
+    (item, fake)
+}
+
+#[test]
+fn a_proxy_page_at_the_finish_is_finished_again() {
+    let (item, fake) = send_one(Fake {
+        proxy_pages: 2,
+        ..Default::default()
+    });
+    assert_eq!(
+        item.phase,
+        Phase::Done {
+            image: "img0".into()
+        }
+    );
+    assert_eq!(fake.lock().unwrap().finishes, 3);
+}
+
+#[test]
+fn a_finish_the_server_never_takes_ends_in_a_failure() {
+    let (item, fake) = send_one(Fake {
+        never_finish: true,
+        ..Default::default()
+    });
+    assert_eq!(
+        item.phase,
+        Phase::Failed("the server has the whole file but would not finish it".into())
+    );
+    // The first try and each retry, and nothing sent again meanwhile.
+    let fake = fake.lock().unwrap();
+    assert_eq!(fake.finishes, RETRIES + 1);
+    assert_eq!(fake.chunks, 3);
 }
 
 #[test]

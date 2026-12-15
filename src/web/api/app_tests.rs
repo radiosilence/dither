@@ -484,3 +484,37 @@ async fn the_change_feed_says_at_once_whether_anything_moved() {
     let held = opening(&app, &token, Some(&seen)).await;
     assert_eq!(held[0]["mine"], false, "{held:?}");
 }
+
+#[tokio::test]
+async fn a_video_is_shown_by_its_poster_and_played_by_its_file() {
+    if crate::video::tests::tools().await.is_none() {
+        return;
+    }
+    let app = app().await;
+    let dir = tempfile::tempdir().unwrap();
+    let phone = std::fs::read(crate::video::tests::phone_clip(dir.path())).unwrap();
+    let (album, done) = app.upload(&[&phone, &jpeg(40, 30)]).await;
+    let id = done[0].json()["image"]["id"].as_str().unwrap().to_string();
+    assert!(made(&app, &id).await.ready());
+    let token = signed_in(&app, "dev").await;
+
+    let one = app
+        .send(request(
+            "GET",
+            &format!("/api/albums/{album}"),
+            Some(&token),
+            None,
+        ))
+        .await
+        .json();
+    let video = &one["images"][0];
+    assert_eq!(video["kind"], "video");
+    assert_eq!(video["file"], format!("/{id}.mp4"));
+    // What a window can draw, since it cannot draw the file.
+    assert_eq!(video["poster"], format!("/p/{id}.jpg"));
+    assert_eq!(
+        app.get(&format!("/p/{id}.jpg")).await.status,
+        StatusCode::OK
+    );
+    assert!(one["images"][1]["poster"].is_null(), "a picture has none");
+}
