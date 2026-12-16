@@ -1362,6 +1362,8 @@ dependencies = [
  "image",
  "koan-kit",
  "mimalloc",
+ "serde",
+ "serde_json",
  "smallvec",
  "tempfile",
 ]

@@ -273,18 +273,21 @@ impl Uploads {
         self.shared.lock().items.clone()
     }
 
-    /// Send `files` to `album`, in this order.
-    pub fn add(&self, album: &Album, files: impl Into<Files>) {
+    /// Send `files` to `album`, in this order. The items' ids, in the same
+    /// order, for following how each goes.
+    pub fn add(&self, album: &Album, files: impl Into<Files>) -> Vec<u64> {
         let files = files.into();
         if files.paths.is_empty() {
-            return;
+            return Vec::new();
         }
+        let mut ids = Vec::with_capacity(files.paths.len());
         {
             let mut state = self.shared.lock();
             let as_recorded = files.as_recorded.unwrap_or(state.encoding.keep_as_recorded);
             for path in files.paths {
                 let id = state.next;
                 state.next += 1;
+                ids.push(id);
                 let name = path
                     .file_name()
                     .map(|n| n.to_string_lossy().into_owned())
@@ -316,6 +319,7 @@ impl Uploads {
         }
         self.shared.work.notify_all();
         (self.shared.changed)();
+        ids
     }
 
     /// Stop sending `id`, and have the server forget what it has of it.

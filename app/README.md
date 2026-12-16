@@ -84,9 +84,29 @@ optional, and save making a certificate on each run.
 - Photos are chosen in Apple's picker, which runs outside the app, so it asks for
   no access to the library. Photos supplies JPEG and H.264 copies, or the originals
   when videos are kept as recorded.
-- An extension can neither sign in nor open its app, so "Share → dither" only
-  copies files into the `group.cc.blit.dither` app group. The app makes an album of
-  each share when it is next in front, and finishes an interrupted one into the
-  same album.
+- "Share → dither" copies what it is handed into the `group.cc.blit.dither` app
+  group and opens the app at it (`dither://shared/<share>`), or says to open it
+  where iOS will not. The app makes the share an untitled album and starts
+  sending at once, and opens "new post": each picture or video with its upload's
+  progress, each removable; a new album with a title and a caption for one thing
+  or a description for several, or one of your albums, newest first, with a
+  caption for one thing. Post lands on the new album, and on the picture or video
+  once it is up when it is the only one; into one of your albums, what was sent
+  moves there once it is all up. Discard, after asking, stops the uploads and
+  deletes the album. A share stays in the app group, marked with its album and
+  what it was posted as, until it is posted, so one iOS stopped halfway goes on at
+  the next launch, or opens "new post" again if it was not posted; so does one
+  that arrived while signed out. An album not posted yet says "finish posting".
+- While anything is being sent the app holds a background task, so leaving it does
+  not stop an upload at once; iOS ends it after a while, and the rest goes when the
+  app is next in front.
+- A picture or video's page has "share", which hands its page's address and its
+  file (a picture as it was sent, a JPEG or PNG, which apps post as a photo; a video's MP4, fetched when asked, with its progress and
+  a stop) to the share sheet, so an app that posts links gets the address and one
+  that posts media the file; a fetch that fails, takes over five minutes or is
+  stopped hands over the address alone, as "share link" does. While the server
+  is still making it the page says so, with its progress, is read again every five
+  seconds while it shows, and the file is offered once it is made. A public
+  album's page has "share" for its address.
 - Saved passwords for dither.win are offered through `webcredentials:dither.win`,
   which the server confirms at `/.well-known/apple-app-site-association`.

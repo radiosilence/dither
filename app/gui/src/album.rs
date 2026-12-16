@@ -90,6 +90,7 @@ impl AlbumPage {
         let watch = vec![
             cx.observe(&library, |_, _, cx| cx.notify()),
             cx.observe(&pictures(cx), |_, _, cx| cx.notify()),
+            cx.observe(&crate::shared::shares(cx), |_, _, cx| cx.notify()),
         ];
         read_album(&library, &id, cx);
         Self {
@@ -184,7 +185,26 @@ impl AlbumPage {
                 );
             }
         }
+        if let Some(share) = crate::shared::shares(cx).read(cx).unposted(&album.id) {
+            // Shared from another app and not posted yet: its compose
+            // screen says what it is.
+            let name = share.name.clone();
+            header = header.action(
+                Button::new("finish-post", ButtonKind::Prominent)
+                    .label("finish posting")
+                    .on_click(move |_, _, cx| go(Route::Compose(name.clone()), cx)),
+            );
+        }
         if !album.private {
+            if crate::share_out::SHARES {
+                let link = album.share.clone();
+                header = header.action(
+                    Button::new("share", ButtonKind::Prominent)
+                        .icon(Icon::Share)
+                        .label("share")
+                        .on_click(move |_, _, cx| crate::share_out::link(&link, cx)),
+                );
+            }
             header = header.action(CopyButton::new(
                 "copy-link",
                 "copy link",

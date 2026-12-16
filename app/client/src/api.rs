@@ -740,6 +740,55 @@ impl Client {
         Ok(bytes)
     }
 
+    /// A file the server named (a display copy, to hand to another app),
+    /// written to `to` as it arrives, `progress` told the bytes so far and
+    /// the whole when the server says. At most `most` bytes, within `time`
+    /// for the whole request; set `stop` and it ends at the next piece.
+    /// Whatever ended it early, nothing is left at `to`.
+    pub fn download(
+        &self,
+        path: &str,
+        to: &std::path::Path,
+        most: u64,
+        time: Duration,
+        stop: &crate::Stop,
+        mut progress: impl FnMut(u64, Option<u64>),
+    ) -> Result<()> {
+        let written = (|| {
+            let mut res = Self::send(self.request(reqwest::Method::GET, path)?.timeout(time))?;
+            let whole = res.content_length();
+            if whole.is_some_and(|n| n > most) {
+                return Err(Error::Answer(format!("{path} is too large to hand over")));
+            }
+            let mut file = std::fs::File::create(to).map_err(|e| Error::Answer(e.to_string()))?;
+            let mut piece = vec![0u8; 64 << 10];
+            let mut got = 0u64;
+            loop {
+                if stop.stopped() {
+                    return Err(Error::Answer("stopped".into()));
+                }
+                let n = res
+                    .read(&mut piece)
+                    .map_err(|e| Error::Network(e.to_string()))?;
+                if n == 0 {
+                    break;
+                }
+                got += n as u64;
+                if got > most {
+                    return Err(Error::Answer(format!("{path} is too large to hand over")));
+                }
+                std::io::Write::write_all(&mut file, &piece[..n])
+                    .map_err(|e| Error::Answer(e.to_string()))?;
+                progress(got, whole);
+            }
+            file.sync_all().map_err(|e| Error::Answer(e.to_string()))
+        })();
+        if written.is_err() {
+            let _ = std::fs::remove_file(to);
+        }
+        written
+    }
+
     // Uploads: the browser's uploader's requests.
 
     pub fn begin(&self, uploads: &str, files: &[Declared], as_recorded: bool) -> Result<Batch> {
@@ -1023,6 +1072,92 @@ mod tests {
         let older = read(serde_json::json!({ "kind": "video", "as_recorded": true }));
         assert!(!older.converted_from_recorded);
         assert!(older.converted_note().is_none());
+    }
+
+    /// A server answering one request with `body`, on loopback.
+    fn serving(body: &'static [u8]) -> String {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        std::thread::spawn(move || {
+            if let Some(Ok(mut stream)) = listener.incoming().next() {
+                let mut buf = [0; 4096];
+                let _ = stream.read(&mut buf);
+                let _ = write!(
+                    stream,
+                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    body.len()
+                );
+                let _ = stream.write_all(body);
+            }
+        });
+        format!("http://{addr}")
+    }
+
+    #[test]
+    fn a_download_is_written_whole_and_told_as_it_comes() {
+        let dir = tempfile::tempdir().unwrap();
+        let to = dir.path().join("a.mp4");
+        let c = Client::new(&serving(b"moving pictures"), None).unwrap();
+        let mut heard = Vec::new();
+        c.download(
+            "/d/a.mp4",
+            &to,
+            1 << 20,
+            Duration::from_secs(10),
+            &crate::Stop::new(),
+            |got, whole| heard.push((got, whole)),
+        )
+        .unwrap();
+        assert_eq!(std::fs::read(&to).unwrap(), b"moving pictures");
+        assert_eq!(heard.last(), Some(&(15, Some(15))));
+    }
+
+    #[test]
+    fn a_download_too_large_or_stopped_leaves_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let to = dir.path().join("a.mp4");
+        let c = Client::new(&serving(b"moving pictures"), None).unwrap();
+        let none = |_, _| {};
+        assert!(
+            c.download(
+                "/d/a.mp4",
+                &to,
+                4,
+                Duration::from_secs(10),
+                &crate::Stop::new(),
+                none
+            )
+            .is_err()
+        );
+        assert!(!to.exists());
+        let stop = crate::Stop::new();
+        stop.stop();
+        let c = Client::new(&serving(b"moving pictures"), None).unwrap();
+        assert!(
+            c.download(
+                "/d/a.mp4",
+                &to,
+                1 << 20,
+                Duration::from_secs(10),
+                &stop,
+                none
+            )
+            .is_err()
+        );
+        assert!(!to.exists());
+        // Never another host's, whatever it is named.
+        assert!(
+            c.download(
+                "//elsewhere.example/a.mp4",
+                &to,
+                1 << 20,
+                Duration::from_secs(10),
+                &crate::Stop::new(),
+                none
+            )
+            .is_err()
+        );
     }
 
     #[test]

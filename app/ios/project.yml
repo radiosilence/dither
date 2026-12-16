@@ -62,8 +62,9 @@ targets:
         com.apple.developer.associated-domains:
           - webcredentials:dither.win
 
-  # Takes pictures and videos shared from another app and leaves them in the
-  # app group for the app to send. See `ShareViewController`.
+  # Takes pictures and videos shared from another app, leaves them in the app
+  # group and opens the app on them (`dither://`, in Info.plist), where they
+  # are posted. See `ShareViewController`.
   DitherShare:
     type: app-extension
     platform: iOS
