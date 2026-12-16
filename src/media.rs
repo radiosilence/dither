@@ -89,6 +89,11 @@ const TIFF_ROW: u64 = 16 << 20;
 /// The most strips or tiles a TIFF may be in: 100 megapixels in the smallest
 /// tiles there are take fewer.
 const TIFF_CHUNKS: u64 = 1 << 19;
+/// How many times the bytes of its picture a TIFF may unpack to, once that is
+/// more than `TIFF_PADDING`.
+const TIFF_WASTE: u128 = 8;
+/// What any TIFF may unpack to, however small its picture.
+const TIFF_PADDING: u128 = 256 << 20;
 /// The most tags a TIFF's directory may hold.
 const TIFF_TAGS: u64 = 4096;
 
@@ -253,9 +258,22 @@ fn open_tiff(bytes: &[u8]) -> Result<tiff::decoder::Decoder<Cursor<&[u8]>>, Reje
         ));
     }
     // A tile may be wider than the image, and its rows are allocated whole.
-    let (width, _) = tiff.dimensions().map_err(refused)?;
+    let (width, height) = tiff.dimensions().map_err(refused)?;
     if tiff.chunk_dimensions().0 > width.max(1 << 16) {
         return Err(Reject::Broken("the image's tiles are too wide".into()));
+    }
+    // The decoder unpacks the whole of each row, padding and extra channels
+    // included, and any number of tiles or strips may share one small piece
+    // of the file.
+    let chunk = tiff.chunk_dimensions().0.max(1);
+    let deep = u128::from(height) * u128::from(colour.bit_depth()).div_ceil(8);
+    let unpacked =
+        deep * u128::from(width.div_ceil(chunk)) * u128::from(chunk) * u128::from(samples);
+    let picture = deep * u128::from(width) * u128::from(colour.num_samples());
+    if unpacked > TIFF_PADDING.max(TIFF_WASTE * picture) {
+        return Err(Reject::Unsupported(
+            "this TIFF is mostly padding or extra channels: save it without them",
+        ));
     }
     Ok(tiff)
 }
@@ -1132,6 +1150,47 @@ mod tests {
             cost(&long, long.len() as u64, 1_000_000),
             Err(Reject::Unsupported(_))
         ));
+    }
+
+    #[test]
+    fn a_tiff_that_unpacks_to_far_more_than_its_picture_is_refused() {
+        use tiff::tags::Tag;
+        // Every tile is the same few bytes of the file.
+        let tiled = |width: u32, height: u32, tile: u32, samples: u16| {
+            let mut out = Cursor::new(Vec::new());
+            let mut encoder = tiff::encoder::TiffEncoder::new(&mut out).unwrap();
+            let mut dir = encoder.image_directory().unwrap();
+            let tiles = (width.div_ceil(tile) * height.div_ceil(16)) as usize;
+            dir.write_tag(Tag::ImageWidth, width).unwrap();
+            dir.write_tag(Tag::ImageLength, height).unwrap();
+            dir.write_tag(Tag::BitsPerSample, &vec![8u16; samples.into()][..])
+                .unwrap();
+            dir.write_tag(Tag::Compression, 8u16).unwrap();
+            dir.write_tag(Tag::PhotometricInterpretation, 2u16).unwrap();
+            dir.write_tag(Tag::SamplesPerPixel, samples).unwrap();
+            if samples > 3 {
+                dir.write_tag(Tag::ExtraSamples, &vec![0u16; samples as usize - 3][..])
+                    .unwrap();
+            }
+            dir.write_tag(Tag::TileWidth, tile).unwrap();
+            dir.write_tag(Tag::TileLength, 16u32).unwrap();
+            dir.write_tag(Tag::TileOffsets, &vec![8u32; tiles][..])
+                .unwrap();
+            dir.write_tag(Tag::TileByteCounts, &vec![8u32; tiles][..])
+                .unwrap();
+            dir.finish().unwrap();
+            cost(&out.into_inner(), 0, 100_000_000)
+        };
+        for (width, height, tile, samples) in [(1, 5000, 65_536, 3), (4096, 4096, 256, 40)] {
+            let err = tiled(width, height, tile, samples).unwrap_err();
+            assert!(err.to_string().contains("padding"), "{err}");
+        }
+        // A small picture in one tile, a large one, and one with a few masks.
+        for (width, height, tile, samples) in
+            [(10, 10, 256, 3), (9001, 9001, 512, 3), (4096, 4096, 256, 8)]
+        {
+            tiled(width, height, tile, samples).unwrap();
+        }
     }
 
     #[test]
