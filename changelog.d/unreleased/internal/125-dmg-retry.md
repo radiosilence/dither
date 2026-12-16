@@ -1,0 +1,1 @@
+- **The Mac DMG is retried.** `hdiutil` fails now and then on a busy runner, so the bundle task tries three times and says why each failed.

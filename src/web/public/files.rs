@@ -71,6 +71,25 @@ pub async fn not_found() -> Response {
     response
 }
 
+/// The app dither publishes, as Apple names it: its team and bundle.
+pub const APPLE_APP: &str = "2256Q92VF2.cc.blit.dither";
+
+/// Apple's association file: the app may fill in and save this site's
+/// passwords (`webcredentials`), so the system's AutoFill and a password
+/// manager offer the site's login in the app's sign-in. The app names the
+/// domain in its entitlements; the two together are the association.
+pub async fn apple_app_site_association() -> Response {
+    let body = serde_json::json!({ "webcredentials": { "apps": [APPLE_APP] } });
+    (
+        [
+            (header::CONTENT_TYPE, "application/json"),
+            (header::CACHE_CONTROL, "public, max-age=3600"),
+        ],
+        body.to_string(),
+    )
+        .into_response()
+}
+
 pub async fn robots() -> Response {
     (
         [(header::CONTENT_TYPE, "text/plain; charset=utf-8")],

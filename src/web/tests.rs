@@ -1100,6 +1100,14 @@ async fn crawlers_are_welcome_and_the_probe_answers() {
     let app = app().await;
     assert!(app.get("/robots.txt").await.text().contains("Allow: /"));
     assert_eq!(app.get("/healthz").await.text(), "ok");
+    // The app's sign-in is offered this site's saved passwords.
+    let association = app.get(crate::web::paths::APPLE_APP_SITE_ASSOCIATION).await;
+    assert_eq!(association.header("content-type"), "application/json");
+    let body: serde_json::Value = serde_json::from_str(&association.text()).unwrap();
+    assert_eq!(
+        body["webcredentials"]["apps"][0],
+        crate::web::public::files::APPLE_APP
+    );
     let css = app.get(&crate::web::assets::css_url()).await;
     assert_eq!(
         css.header("cache-control"),

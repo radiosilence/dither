@@ -161,6 +161,10 @@ pub fn router(state: AppState) -> Router {
         .route(paths::IMAGE, get(public::pages::image))
         .route("/healthz", get(|| async { "ok" }))
         .route("/robots.txt", get(public::files::robots))
+        .route(
+            paths::APPLE_APP_SITE_ASSOCIATION,
+            get(public::files::apple_app_site_association),
+        )
         .route("/favicon.ico", get(assets::favicon))
         .route("/assets/datastar.js", get(askama_datastar::script::serve))
         .route("/assets/geist-mono.woff2", get(koan_kit_web::font::serve))

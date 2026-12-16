@@ -1,0 +1,1 @@
+- **Saved passwords at the app's sign-in.** dither answers `/.well-known/apple-app-site-association` naming the iOS app, which claims `webcredentials:dither.win`, so iOS's AutoFill and a password manager offer dither.win's login there.
