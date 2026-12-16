@@ -1,0 +1,1 @@
+- **The app's Apple builds run on `xcode-27`.** The larger macOS runner kōan uses, since GitHub's standard `macos-26` runners kept leaving them unstarted.
