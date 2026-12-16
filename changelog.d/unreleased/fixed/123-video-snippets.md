@@ -1,0 +1,1 @@
+- **A video shares as its poster.** Its Markdown and BBCode are its poster linked to its page, where it plays, rather than an image tag pointing at a video, which nothing shows.
