@@ -50,8 +50,11 @@ WORKER_TOKEN=…                # the same one
 ```
 
 Each release publishes static Linux binaries and the container image
-`ghcr.io/radiosilence/dither`, which includes ffmpeg. For Kubernetes, the Pulumi
-package `@radiosilence/dither-pulumi` provides `createDither` and
+`ghcr.io/radiosilence/dither`, which includes ffmpeg. The image runs as UID 65532
+and needs a volume at `/data` that it can write to: persistent for `serve`, scratch
+space for `worker`.
+
+For Kubernetes, the Pulumi package `@radiosilence/dither-pulumi` provides `createDither` and
 `createDitherWorker`; their options are documented in
 [the source](deploy/pulumi/src/dither.ts).
 
@@ -82,8 +85,14 @@ hides the origin and the name stays out of public configuration.
 
 ### Behind a CDN
 
-List the CDN's address ranges in `TRUSTED_PROXIES`, or its edges are counted as
-the visitors. If your reverse proxy discards the CDN's `X-Forwarded-For`, also set
+dither uses the client's address to limit sign-in attempts and to count visitors.
+List the CDN's address ranges in `TRUSTED_PROXIES`; otherwise everyone behind one
+edge shares its allowance of sign-in attempts and counts as one address. A reverse
+proxy that reaches dither from a public address must be listed too, since
+`X-Forwarded-For` is believed for sign-in limits only from private, loopback and
+trusted addresses.
+
+If your reverse proxy discards the CDN's `X-Forwarded-For`, also set
 `ADDRESS_HEADER` to the header carrying the client's address (Cloudflare's is
 `CF-Connecting-IP`). In that case, trust only proxies that set the header: any
 other would let a client choose its own address.
@@ -186,7 +195,7 @@ Set through environment variables. A missing or malformed value stops startup.
 | `STORAGE` | required | `s3://bucket[/prefix]`, or `memory:///` for development. Workers do not use it. |
 | `AWS_ENDPOINT`, `AWS_REGION`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` | — | For an `s3://` store. R2's region is `auto`. |
 | `AWS_ALLOW_HTTP` | `false` | `true` for a bucket reached over plain HTTP, such as one in the same cluster. |
-| `STATE_DIR` | `data/state` | The database, uploads in progress and the disk cache. Must be a local disk. |
+| `STATE_DIR` | `data/state` | The database, uploads in progress and the disk cache. Must be a local disk. The image sets `/data/state`. |
 | `MIN_FREE_BYTES` | 15% of the disk | Uploads are refused below this much free space. It also limits what ffmpeg may write on a worker's disk. |
 | `CACHE_BYTES` | 256 MiB | Recently served images kept in memory. |
 | `DISK_CACHE_BYTES` | 0 | Recently used files kept on disk, for a bucket that is far away. |

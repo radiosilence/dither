@@ -108,7 +108,9 @@ referring hosts per image or album, grouping the rest.
 
 The client's address is the last `X-Forwarded-For` entry outside
 `TRUSTED_PROXIES`. `ADDRESS_HEADER` is read only when the last entry is a trusted
-proxy, so a request that skipped the CDN cannot choose its address.
+proxy, so a request that skipped the CDN cannot choose its address. Sign-in limits
+use the same address, but believe it only from a private, loopback or trusted peer
+and otherwise use the peer's own.
 
 ## Signing in
 
