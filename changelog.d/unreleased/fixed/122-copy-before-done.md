@@ -1,0 +1,1 @@
+- **An upload is done once its copy is gone.** The copy made of a photo for sending is deleted before the upload says it is done, so nothing is left behind to find in between.

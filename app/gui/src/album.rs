@@ -80,19 +80,18 @@ pub struct AlbumPage {
 }
 
 impl AlbumPage {
+    /// Reads the album again from the server: it is showing once more.
+    pub fn reload(&self, cx: &mut App) {
+        read_album(&self.library, &self.id, cx);
+    }
+
     pub fn new(id: String, cx: &mut Context<Self>) -> Self {
         let library = library(cx);
         let watch = vec![
             cx.observe(&library, |_, _, cx| cx.notify()),
             cx.observe(&pictures(cx), |_, _, cx| cx.notify()),
         ];
-        library.update(cx, |lib, cx| {
-            let href = lib
-                .album(&id)
-                .map(|a| a.href.clone())
-                .unwrap_or_else(|| format!("/api/albums/{id}"));
-            lib.read_album(&href, cx);
-        });
+        read_album(&library, &id, cx);
         Self {
             id,
             library,
@@ -673,6 +672,17 @@ impl Render for AlbumPage {
             .children(self.selection(window, cx))
             .into_any_element()
     }
+}
+
+/// Asks the server for album `id`, its pictures included.
+fn read_album(library: &Entity<Library>, id: &str, cx: &mut App) {
+    library.update(cx, |lib, cx| {
+        let href = lib
+            .album(id)
+            .map(|a| a.href.clone())
+            .unwrap_or_else(|| format!("/api/albums/{id}"));
+        lib.read_album(&href, cx);
+    });
 }
 
 #[cfg(test)]

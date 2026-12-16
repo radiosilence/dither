@@ -28,24 +28,18 @@ pub struct ImagePage {
 }
 
 impl ImagePage {
+    /// Reads the picture again from the server: it is showing once more.
+    pub fn reload(&self, cx: &mut App) {
+        read_image(&self.library, &self.album, &self.id, cx);
+    }
+
     pub fn new(album: String, id: String, cx: &mut Context<Self>) -> Self {
         let library = library(cx);
         let watch = vec![
             cx.observe(&library, |_, _, cx| cx.notify()),
             cx.observe(&pictures(cx), |_, _, cx| cx.notify()),
         ];
-        library.update(cx, |lib, cx| {
-            let href = lib
-                .images
-                .get(&id)
-                .map(|d| d.image.href.clone())
-                .or_else(|| {
-                    let album = lib.details.get(&album)?;
-                    Some(album.images.iter().find(|i| i.id == id)?.href.clone())
-                })
-                .unwrap_or_else(|| format!("/api/images/{id}"));
-            lib.read_image(&href, cx);
-        });
+        read_image(&library, &album, &id, cx);
         Self {
             album,
             id,
@@ -378,4 +372,20 @@ impl Render for ImagePage {
             .child(form.build(&look))
             .into_any_element()
     }
+}
+
+/// Asks the server for picture `id` in `album`.
+fn read_image(library: &Entity<Library>, album: &str, id: &str, cx: &mut App) {
+    library.update(cx, |lib, cx| {
+        let href = lib
+            .images
+            .get(id)
+            .map(|d| d.image.href.clone())
+            .or_else(|| {
+                let album = lib.details.get(album)?;
+                Some(album.images.iter().find(|i| i.id == id)?.href.clone())
+            })
+            .unwrap_or_else(|| format!("/api/images/{id}"));
+        lib.read_image(&href, cx);
+    });
 }

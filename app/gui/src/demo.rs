@@ -43,7 +43,10 @@ pub fn fill(lib: &mut Library) {
                     // One name longer than a phone's tile, as a camera's
                     // panorama is, for the tile to cut.
                     name: if i == 1 {
-                        "DSCF2058-Pano-Rendered-and-Exported.jpg".into()
+                        format!(
+                            "DSCF2058-Pano-Rendered-and-Exported.{}",
+                            if video { "MOV" } else { "HEIC" }
+                        )
                     } else {
                         format!(
                             "IMG_{:04}.{}",

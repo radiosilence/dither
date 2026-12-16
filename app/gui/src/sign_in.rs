@@ -1,7 +1,7 @@
 //! Signing in: a username and a password, on dither.win unless another
-//! server is asked for. The
-//! password is sent once for a session token and kept nowhere; the token is
-//! kept in `config.local.toml`, readable by this account alone.
+//! server is asked for. The password is sent once for a session token and
+//! kept nowhere; the token is kept in `config.local.toml`, readable by this
+//! account alone.
 
 use koan_kit::app::input::TextContentType;
 use koan_kit::app::*;

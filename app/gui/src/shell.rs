@@ -169,7 +169,7 @@ impl Shell {
         // Somewhere already in the history is gone back to, not stacked.
         if let Some(at) = self.history.iter().position(|(r, _)| *r == route) {
             self.history.truncate(at + 1);
-            self.arrived_at(cx);
+            self.returned(cx);
             return;
         }
         let page = self.page(&route, cx);
@@ -204,6 +204,18 @@ impl Shell {
             }
             Route::Settings => Showing::Settings,
         }
+    }
+
+    /// A page kept in the history is showing again: what it shows is read
+    /// again, as it may have changed while it was underneath (a picture
+    /// deleted, a caption written).
+    fn returned(&mut self, cx: &mut Context<Self>) {
+        match self.history.last().map(|(_, page)| page.clone()) {
+            Some(Showing::Album(page)) => page.update(cx, |page, cx| page.reload(cx)),
+            Some(Showing::Image(page)) => page.update(cx, |page, cx| page.reload(cx)),
+            _ => {}
+        }
+        self.arrived_at(cx);
     }
 
     /// The page showing has come to the front, opened or gone back to: the
@@ -288,7 +300,7 @@ impl Stacked for Shell {
     fn went_back(&mut self, cx: &mut Context<Self>) {
         if self.history.len() > 1 {
             self.history.pop();
-            self.arrived_at(cx);
+            self.returned(cx);
         }
     }
 }
