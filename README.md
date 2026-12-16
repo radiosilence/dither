@@ -468,7 +468,10 @@ the album it goes into, so one iOS stopped halfway is finished into the same
 album at the next launch, and one whose album could not be made is tried
 again. A share is sent as it came: a
 HEIC is made a JPEG with ImageIO, and a video goes to the server as any
-video from a phone does.
+video from a phone does. The sign-in offers dither.win's saved passwords from
+the system's AutoFill or a password manager: the app claims
+`webcredentials:dither.win`, and the server answers
+`/.well-known/apple-app-site-association` naming the app.
 
 ## The web UI
 

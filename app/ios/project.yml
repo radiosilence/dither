@@ -50,12 +50,17 @@ targets:
           -framework Security -framework SystemConfiguration
           -framework SafariServices -framework UniformTypeIdentifiers
           -framework ImageIO
-    # Where the share extension leaves what it was handed.
     entitlements:
       path: ../target/ios-project/dither.entitlements
       properties:
+        # Where the share extension leaves what it was handed.
         com.apple.security.application-groups:
           - group.cc.blit.dither
+        # dither.win's saved passwords offered at sign-in, from the
+        # system's AutoFill or a password manager; the site names the app
+        # in its /.well-known/apple-app-site-association.
+        com.apple.developer.associated-domains:
+          - webcredentials:dither.win
 
   # Takes pictures and videos shared from another app and leaves them in the
   # app group for the app to send. See `ShareViewController`.

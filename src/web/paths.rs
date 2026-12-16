@@ -12,6 +12,8 @@ pub const IMAGE: &str = "/{slug}";
 pub const THUMB: &str = "/t/{file}";
 pub const DISPLAY: &str = "/d/{file}";
 pub const PREVIEW: &str = "/p/{file}";
+/// Apple's association file, which links the app to this site's logins.
+pub const APPLE_APP_SITE_ASSOCIATION: &str = "/.well-known/apple-app-site-association";
 
 /// An album's public page.
 pub fn public_album(id: &str) -> String {
