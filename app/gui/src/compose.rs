@@ -478,6 +478,6 @@ impl Render for ComposePage {
                 ),
             );
         }
-        form.build(&look).into_any_element()
+        form.build(&look).under_bar().into_any_element()
     }
 }

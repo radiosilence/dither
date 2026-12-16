@@ -83,6 +83,7 @@ impl Render for SettingsPage {
             .sections(updates)
             .section(about)
             .build(&look)
+            .under_bar()
     }
 }
 

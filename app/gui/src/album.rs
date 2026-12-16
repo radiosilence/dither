@@ -644,6 +644,7 @@ impl Render for AlbumPage {
                 .is_some_and(|a| !a.albums.iter().any(|a| a.id == self.id));
         if gone {
             return Collection::new("album", &self.width)
+                .under_bar()
                 .empty(
                     EmptyState::new(Icon::Album, "this album is gone")
                         .detail("it was deleted, here or elsewhere"),
@@ -668,7 +669,9 @@ impl Render for AlbumPage {
             }
         };
         let header = self.header(&detail, writes, window, cx);
-        let mut collection = Collection::new("album", &self.width).header(header);
+        let mut collection = Collection::new("album", &self.width)
+            .under_bar()
+            .header(header);
         let rows = sending::rows(Some(&self.id), cx);
         if !rows.is_empty() {
             collection = collection.section(CollectionSection::rows(

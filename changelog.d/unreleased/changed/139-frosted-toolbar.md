@@ -1,0 +1,1 @@
+- **The app's toolbar is frosted.** Pages scroll under it and blur as they pass, where they used to stop at a line.

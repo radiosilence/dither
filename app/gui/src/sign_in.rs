@@ -7,7 +7,7 @@ use koan_kit::app::input::TextContentType;
 use koan_kit::app::*;
 use koan_kit::components::{
     Button, ButtonKind, FieldState, FieldWidth, Form, FormRow, FormSection, InputEvent, Stack,
-    Text, TextField, Toggle,
+    Text, TextField, Toggle, bar_inset,
 };
 use koan_kit::theme::{Look, Space, Tone, TypeRole};
 
@@ -175,6 +175,7 @@ impl Render for SignInPage {
             .size_full()
             .flex()
             .flex_col()
+            .pt(bar_inset(window, cx))
             .child(
                 div()
                     .px(look.space(Space::Xl))

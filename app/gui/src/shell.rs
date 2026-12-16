@@ -13,8 +13,9 @@ use std::path::PathBuf;
 use koan_kit::app::*;
 use koan_kit::components::sheet::{self, Layer};
 use koan_kit::components::{
-    Banner, Clear, DropTarget as _, Elastic, KoanInsets as _, PageStack, Refresh, Stacked, Toolbar,
-    ToolbarButton, ToolbarTitle, draws_decorations, landed, moves_window, window_buttons,
+    Banner, Clear, DropTarget as _, Elastic, Frost, PageStack, Refresh, Stacked, Toolbar,
+    ToolbarButton, ToolbarTitle, bar_inset, bar_probe, draws_decorations, landed, moves_window,
+    page_shown, system_insets, window_buttons,
 };
 use koan_kit::theme::{Icon, Look, Tone};
 
@@ -285,7 +286,10 @@ impl Shell {
             window,
             cx,
         );
-        let mut toolbar = Toolbar::new().under_window_buttons(true).principal(strip);
+        let mut toolbar = Toolbar::new()
+            .flush()
+            .under_window_buttons(true)
+            .principal(strip);
         if signed_in && self.history.len() > 1 {
             toolbar = toolbar.leading(
                 ToolbarButton::new("back", Icon::Back, "back")
@@ -365,13 +369,14 @@ impl Render for Shell {
             let library = self.library.read(cx);
             (library.signed_in() && matches!(route, Route::Albums | Route::Album(_))).then(|| {
                 Refresh {
-                    top: Pixels::ZERO,
+                    top: bar_inset(window, cx),
                     busy: library.reading > 0,
                     color: look.palette.muted.hsla(),
                     start: std::rc::Rc::new(|_, cx| read_again(cx)),
                 }
             })
         };
+        page_shown(key(&route), window, cx);
         self.elastic.refresh(key(&route), pull, window, cx);
         let library = self.library.read(cx);
         let page: AnyView = match self.history.last() {
@@ -400,6 +405,7 @@ impl Render for Shell {
                 library.update(cx, |lib, cx| lib.dismiss_notice(cx))
             })
         });
+        let insets = system_insets(Clear::Keyboard, window);
         div()
             .id("shell")
             .relative()
@@ -407,12 +413,12 @@ impl Render for Shell {
             .flex()
             .flex_col()
             .bg(look.palette.bg.hsla())
-            // On a phone: clear of the status bar, the home indicator and
-            // the keyboard. Nothing on the desktop.
-            .clear_of_system(Clear::Keyboard, window)
-            .child(self.toolbar(window, cx))
-            .children(problem)
-            .children(notice)
+            // On a phone: clear of the notch, the home indicator and the
+            // keyboard, with the page running up under the status bar.
+            // Nothing on the desktop.
+            .pl(insets.left)
+            .pr(insets.right)
+            .pb(insets.bottom)
             .child(
                 // Files dragged from outside light the page they would land
                 // in, only while they can: signed in, with writes allowed.
@@ -435,6 +441,27 @@ impl Render for Shell {
                         self.elastic
                             .wrap(self.stack.draw(page, under, &look), window, cx),
                     ),
+            )
+            // The bar over the page, which scrolls under it: frosted while it
+            // does, up under the status bar, with the banners below it.
+            .child(
+                div()
+                    .id("bar")
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .right_0()
+                    .flex()
+                    .flex_col()
+                    .occlude()
+                    .pt(insets.top)
+                    .pl(insets.left)
+                    .pr(insets.right)
+                    .child(Frost::bar())
+                    .child(bar_probe())
+                    .child(self.toolbar(window, cx))
+                    .children(problem)
+                    .children(notice),
             )
             .children(sheet::presented(window, cx).map(|s| sheet::layered(Layer::Sheet, s)))
             .children(sheet::overlay(window, cx).map(|q| sheet::layered(Layer::Question, q)))
