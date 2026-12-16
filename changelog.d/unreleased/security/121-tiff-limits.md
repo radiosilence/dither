@@ -1,0 +1,1 @@
+- **TIFF limits.** A crafted TIFF can no longer take far more memory than was set aside for it, and TIFFs with 32-bit integer channels or reversed bit order are refused rather than stored as the wrong picture.

@@ -81,11 +81,89 @@ fn decoder(bytes: &[u8], source: Source) -> Result<impl ImageDecoder + '_, Rejec
 const TIFF_KIND: &str =
     "this kind of TIFF isn't supported: save it as RGB, without JPEG compression";
 
+/// The longest TIFF colour profile kept.
+const TIFF_PROFILE: u64 = 4 << 20;
+/// The longest row held whole to drop a TIFF's extra channels from it.
+const TIFF_ROW: u64 = 16 << 20;
+
+/// The tags of a TIFF's first directory, each with how many values it says it
+/// has, without reading any. `None` when the directory runs past `bytes`.
+fn tiff_tags(bytes: &[u8]) -> Option<Vec<(u16, u64)>> {
+    let little = bytes.starts_with(b"II");
+    let uint = |at: u64, len: u64| {
+        let at = usize::try_from(at).ok()?;
+        let raw = bytes.get(at..at.checked_add(len as usize)?)?;
+        let join = |n: u64, b: &u8| n << 8 | u64::from(*b);
+        Some(if little {
+            raw.iter().rev().fold(0, join)
+        } else {
+            raw.iter().fold(0, join)
+        })
+    };
+    // BigTIFF widens every offset and count to eight bytes.
+    let big = uint(2, 2)? == 43;
+    let (directory, counted, entry, wide) = if big {
+        (uint(8, 8)?, 8, 20, 8)
+    } else {
+        (uint(4, 4)?, 2, 12, 4)
+    };
+    let first = directory.checked_add(counted)?;
+    (0..uint(directory, counted)?)
+        .map(|n| {
+            let at = first.checked_add(n.checked_mul(entry)?)?;
+            Some((uint(at, 2)? as u16, uint(at.checked_add(4)?, wide)?))
+        })
+        .collect()
+}
+
+/// Refuses a TIFF with more values in a tag than any picture needs. The
+/// decoder reads a tag into a list that takes many times the file's bytes,
+/// the first of them before it can be given a limit.
+fn check_tiff_tags(bytes: &[u8]) -> Result<Vec<(u16, u64)>, Reject> {
+    use tiff::tags::Tag;
+    let tags = tiff_tags(bytes)
+        .ok_or_else(|| Reject::Broken("the image can't be read: it ends early".into()))?;
+    for &(tag, count) in &tags {
+        let most = match Tag::from_u16_exhaustive(tag) {
+            Tag::StripOffsets | Tag::StripByteCounts | Tag::TileOffsets | Tag::TileByteCounts => {
+                1 << 17
+            }
+            Tag::NewSubfileType
+            | Tag::ImageWidth
+            | Tag::ImageLength
+            | Tag::BitsPerSample
+            | Tag::Compression
+            | Tag::PhotometricInterpretation
+            | Tag::FillOrder
+            | Tag::Orientation
+            | Tag::SamplesPerPixel
+            | Tag::RowsPerStrip
+            | Tag::PlanarConfiguration
+            | Tag::Predictor
+            | Tag::TileWidth
+            | Tag::TileLength
+            | Tag::ExtraSamples
+            | Tag::SampleFormat
+            | Tag::ChromaSubsampling => 64,
+            Tag::JPEGTables => 1 << 16,
+            // Never read, or as bytes.
+            _ => continue,
+        };
+        if count > most {
+            return Err(Reject::Broken(
+                "the image can't be read: one of its tags is too long".into(),
+            ));
+        }
+    }
+    Ok(tags)
+}
+
 /// A TIFF opened at its first image, once it is one `image` decodes rightly
 /// and within its limits.
 fn open_tiff(bytes: &[u8]) -> Result<tiff::decoder::Decoder<Cursor<&[u8]>>, Reject> {
-    use tiff::tags::{CompressionMethod, Predictor, Tag};
-    const DNG_VERSION: Tag = Tag::Unknown(50706);
+    use tiff::tags::{CompressionMethod, Predictor, SampleFormat, Tag};
+    const DNG_VERSION: u16 = 50706;
+    let tags = check_tiff_tags(bytes)?;
     let refused = |e| match e {
         tiff::TiffError::UnsupportedError(_) => Reject::Unsupported(TIFF_KIND),
         e => Reject::Broken(format!("the image can't be read: {e}")),
@@ -98,7 +176,7 @@ fn open_tiff(bytes: &[u8]) -> Result<tiff::decoder::Decoder<Cursor<&[u8]>>, Reje
         .find_tag_unsigned::<u32>(Tag::NewSubfileType)
         .map_err(refused)?
         .is_some_and(|t| t & 1 == 1);
-    if reduced || tiff.find_tag(DNG_VERSION).map_err(refused)?.is_some() {
+    if reduced || tags.iter().any(|(tag, _)| *tag == DNG_VERSION) {
         return Err(Reject::Unsupported(
             "camera raw files aren't supported: export it as JPEG or TIFF",
         ));
@@ -112,6 +190,21 @@ fn open_tiff(bytes: &[u8]) -> Result<tiff::decoder::Decoder<Cursor<&[u8]>>, Reje
     if compression == Some(CompressionMethod::ModernJPEG.to_u16()) {
         return Err(Reject::Unsupported(TIFF_KIND));
     }
+    // The decoder takes bits in the usual order whatever the file says.
+    let reversed = tiff
+        .find_tag_unsigned::<u16>(Tag::FillOrder)
+        .map_err(refused)?
+        == Some(2);
+    // 32-bit channels are read as floating point, though a file that names no
+    // format means integers.
+    let colour = tiff.colortype().map_err(refused)?;
+    let float = tiff
+        .find_tag_unsigned_vec::<u16>(Tag::SampleFormat)
+        .map_err(refused)?
+        .is_some_and(|f| f.first() == Some(&SampleFormat::IEEEFP.to_u16()));
+    if reversed || (colour.bit_depth() == 32 && !float) {
+        return Err(Reject::Unsupported(TIFF_KIND));
+    }
     // The decoder drops channels it has no use for before it undoes the
     // predictor, which counts them.
     let predicted = tiff
@@ -122,7 +215,11 @@ fn open_tiff(bytes: &[u8]) -> Result<tiff::decoder::Decoder<Cursor<&[u8]>>, Reje
         .find_tag_unsigned::<u16>(Tag::SamplesPerPixel)
         .map_err(refused)?
         .unwrap_or(1);
-    if predicted && samples > tiff.colortype().map_err(refused)?.num_samples() {
+    // And it holds a row with all its channels to do so.
+    let row = u64::from(tiff.chunk_dimensions().0)
+        * u64::from(samples)
+        * u64::from(colour.bit_depth()).div_ceil(8);
+    if samples > colour.num_samples() && (predicted || row > TIFF_ROW) {
         return Err(Reject::Unsupported(
             "this TIFF has extra channels dither can't read: save it without them",
         ));
@@ -133,6 +230,16 @@ fn open_tiff(bytes: &[u8]) -> Result<tiff::decoder::Decoder<Cursor<&[u8]>>, Reje
         return Err(Reject::Broken("the image's tiles are too wide".into()));
     }
     Ok(tiff)
+}
+
+/// The length of a TIFF's colour profile, 0 for none or one too long to keep.
+fn tiff_profile(bytes: &[u8]) -> u64 {
+    let profile = tiff::tags::Tag::IccProfile.to_u16();
+    tiff_tags(bytes)
+        .into_iter()
+        .flatten()
+        .find(|&(tag, len)| tag == profile && len <= TIFF_PROFILE)
+        .map_or(0, |(_, len)| len)
 }
 
 fn check_size(w: u32, h: u32, max_pixels: u64) -> Result<(), Reject> {
@@ -157,7 +264,8 @@ fn check_size(w: u32, h: u32, max_pixels: u64) -> Result<(), Reject> {
 /// them, as much again while a photo turns upright, the display copy with
 /// the resizer's and encoder's working rows, and the preview with its
 /// flattened copy. A TIFF's cleaned copy is made from a PNG, held beside it,
-/// and either may be as large as its pixels. A header that runs past `head`
+/// and either may be as large as its pixels; with them go a row of its extra
+/// channels and its profile, which every copy carries. A header that runs past `head`
 /// reads as broken.
 pub fn cost(head: &[u8], size: u64, max_pixels: u64) -> Result<u64, Reject> {
     let source = sanitize::sniff(head).map_err(Reject::Unsupported)?;
@@ -171,7 +279,11 @@ pub fn cost(head: &[u8], size: u64, max_pixels: u64) -> Result<u64, Reject> {
     let files = match source {
         // Pixels that do not compress, a filter byte a row and the chunks
         // around them.
-        Source::Tiff => size + 2 * (decoded + decoded / 64 + u64::from(h) + 4096),
+        Source::Tiff => {
+            size + 2 * (decoded + decoded / 64 + u64::from(h) + 4096)
+                + TIFF_ROW
+                + 8 * tiff_profile(head)
+        }
         _ => 2 * size,
     };
     Ok(files + decoded.max(eight) + eight + copies + preview)
@@ -307,10 +419,12 @@ fn tiff_to_png(bytes: &[u8], max_pixels: u64) -> Result<Vec<u8>, Reject> {
     };
     // Not from `decoder`, which holds a profile to the size of the pixels and
     // so loses a small picture's.
-    let icc = tags
-        .get_tag_u8_vec(Tag::IccProfile)
-        .ok()
-        .filter(|p| p.get(16..20) == Some(model));
+    let mut icc = vec![0; tiff_profile(bytes) as usize];
+    let read = tags
+        .image_ifd()
+        .find_tag_bytes(Tag::IccProfile, &mut icc, 0)
+        .is_ok_and(|n| n == Some(icc.len()));
+    let icc = (read && icc.get(16..20) == Some(model)).then_some(icc);
     let img = DynamicImage::from_decoder(decoder)
         .map_err(|e| Reject::Broken(format!("the image can't be decoded: {e}")))?;
     let img = if premultiplied { straight(img) } else { img };
@@ -901,9 +1015,91 @@ mod tests {
     }
 
     #[test]
+    fn a_tiff_tag_too_long_is_refused_unread() {
+        // Orientation, which takes one value; and strip offsets, which take
+        // one a strip.
+        for (tag, len) in [(274, 65), (273, (1 << 17) + 1)] {
+            let long = vec![0u8; len];
+            let mut input = tiff(8, 8, &[(700, &long)], 1, 0);
+            let at = input
+                .windows(8)
+                .position(|w| w[..4] == [0xBC, 0x02, 1, 0] && w[4..] == (len as u32).to_le_bytes())
+                .unwrap();
+            input[at..at + 2].copy_from_slice(&(tag as u16).to_le_bytes());
+            let err = process(&input, 1_000_000).err().unwrap();
+            assert!(err.to_string().contains("too long"), "{tag}: {err}");
+        }
+        assert_eq!(tiff_tags(b"II*\0\x08\0\0\0\xFF\xFF"), None);
+        assert_eq!(tiff_tags(b"MM\0*\xFF\xFF\xFF\xFF"), None);
+        let mut big = b"MM\0+\0\x08\0\0\0\0\0\0\0\0\0\x10".to_vec();
+        big.extend_from_slice(b"\0\0\0\0\0\0\0\x01\x01\x12\0\x03\0\0\0\0\0\0\0\x07");
+        assert_eq!(tiff_tags(&big), Some(vec![(274, 7)]));
+        big[16..24].fill(0xFF);
+        assert_eq!(tiff_tags(&big), None);
+    }
+
+    #[test]
+    fn a_tiff_row_of_extra_channels_too_long_to_hold_is_refused() {
+        let wide = |width: u32| {
+            let mut out = Cursor::new(Vec::new());
+            let mut encoder = tiff::encoder::TiffEncoder::new(&mut out).unwrap();
+            let mut image = encoder
+                .new_image::<tiff::encoder::colortype::RGB8>(width, 1)
+                .unwrap();
+            image
+                .extra_samples(&[tiff::tags::ExtraSamples::Unspecified; 37])
+                .unwrap();
+            image.write_data(&vec![9; width as usize * 40]).unwrap();
+            out.into_inner()
+        };
+        assert!(process(&wide(1000), 1_000_000).is_ok());
+        let long = wide((TIFF_ROW / 40 + 1) as u32);
+        assert!(matches!(
+            cost(&long, long.len() as u64, 1_000_000),
+            Err(Reject::Unsupported(_))
+        ));
+    }
+
+    #[test]
+    fn a_tiff_profile_counts_towards_its_cost_and_one_too_long_is_left_off() {
+        let mut profile = vec![0u8; 1 << 20];
+        profile[16..20].copy_from_slice(b"RGB ");
+        let cost_with = |profile: &[u8]| {
+            let input = tiff(8, 8, &[(34675, profile)], 1, 0);
+            cost(&input, 0, 1_000_000).unwrap()
+        };
+        assert_eq!(cost_with(&profile) - cost_with(&[0]), 8 * ((1 << 20) - 1));
+        profile.resize(TIFF_PROFILE as usize + 1, 0);
+        let input = tiff(8, 8, &[(34675, &profile)], 1, 0);
+        let p = process(&input, 1_000_000).unwrap();
+        let mut decoder = decoder(&p.original, Source::Png).unwrap();
+        assert_eq!(decoder.icc_profile().unwrap(), None);
+    }
+
+    #[test]
+    fn thirty_two_bit_integers_are_not_taken_for_floating_point() {
+        let mut out = Cursor::new(Vec::new());
+        tiff::encoder::TiffEncoder::new(&mut out)
+            .unwrap()
+            .write_image::<tiff::encoder::colortype::RGB32>(8, 8, &[1 << 30; 192])
+            .unwrap();
+        let mut input = out.into_inner();
+        // SampleFormat (339), as a tag nobody reads.
+        let at = input
+            .windows(8)
+            .position(|w| w == [0x53, 0x01, 3, 0, 3, 0, 0, 0])
+            .unwrap();
+        input[at..at + 2].copy_from_slice(&340u16.to_le_bytes());
+        let err = process(&input, 1_000_000).err().unwrap();
+        assert!(matches!(err, Reject::Unsupported(_)), "{err}");
+    }
+
+    #[test]
     fn a_tiff_the_decoder_would_misread_is_refused_as_unsupported() {
         use tiff::tags::Tag;
-        let refused: [&[(Tag, u16)]; 3] = [
+        let refused: [&[(Tag, u16)]; 4] = [
+            // Bits in reverse.
+            &[(Tag::FillOrder, 2)],
             // A channel that is no alpha, under a predictor.
             &[(Tag::ExtraSamples, 0), (Tag::Predictor, 2)],
             // JPEG strips, then YCbCr.
