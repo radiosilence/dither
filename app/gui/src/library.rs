@@ -4,12 +4,20 @@
 //! threads of its own ([`crate::work`]) and notifies them when an answer
 //! lands. The server's change feed says when to read again, so nothing
 //! here asks on a timer.
+//!
+//! What was read is kept between launches ([`dither_client::cache`]): the
+//! app opens on the albums as it last saw them, with the session started on
+//! the account as the server last described it, and reads everything again
+//! behind that. Once the albums are read, each album whose kept copy is older
+//! than the list says is read too, a few at a time, so opening one draws it
+//! at once rather than waiting on the server.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::Duration;
 
 use dither_client::api::{Album, AlbumDetail, AlbumEdit, Albums, ImageDetail, Me, Status};
+use dither_client::cache::Cache;
 use dither_client::changes::{self, Change};
 use dither_client::config::{self, Account, Config, Encoding};
 use dither_client::encode::Tools;
@@ -17,6 +25,7 @@ use dither_client::upload::{Files, Item, Uploads};
 use dither_client::{Client, Error, Stop};
 use futures::StreamExt as _;
 use futures::channel::mpsc;
+use futures::stream;
 use koan_kit::app::*;
 
 use crate::work::blocking;
@@ -29,6 +38,23 @@ pub struct Session {
     pub me: Me,
 }
 
+impl Session {
+    /// What is kept between launches for this account on this server.
+    pub fn cache(&self) -> Cache {
+        Cache::new(
+            &config::library(),
+            self.client.server().as_str(),
+            &self.me.account.username,
+        )
+    }
+}
+
+/// A write to the kept library, done in order on the writer's thread.
+type Keep = Box<dyn FnOnce(&Cache) + Send>;
+
+/// How many albums are read at once behind the albums' list.
+const READ_AHEAD: usize = 4;
+
 pub struct Library {
     pub config: Config,
     pub session: Option<Session>,
@@ -39,8 +65,18 @@ pub struct Library {
     /// Something worth saying that is not a problem: the app was updated.
     pub notice: Option<String>,
     pub albums: Option<Albums>,
-    /// Each album as last read, by id.
+    /// Each album as last read, by id: here or, kept, at an earlier launch.
     pub details: HashMap<String, AlbumDetail>,
+    /// The albums whose pages were opened this run: read again on every
+    /// change, where the rest are read again once the list says they moved.
+    opened: HashSet<String>,
+    /// The albums being read behind the list, so none is asked for twice.
+    reading_ahead: HashSet<String>,
+    /// Writes to the kept library, in order, on a thread of its own.
+    keeping: Option<std::sync::mpsc::Sender<Keep>>,
+    /// The server has answered for the kept session since it was started
+    /// on what was kept: until it has, a refresh asks it again.
+    confirmed: bool,
     /// Each picture as last read, by id.
     pub images: HashMap<String, ImageDetail>,
     /// Videos' progress on the server, in thousandths, by image.
@@ -93,6 +129,10 @@ impl Library {
             notice: None,
             albums: None,
             details: HashMap::new(),
+            opened: HashSet::new(),
+            reading_ahead: HashSet::new(),
+            keeping: None,
+            confirmed: false,
             images: HashMap::new(),
             progress: HashMap::new(),
             uploads: None,
@@ -127,7 +167,8 @@ impl Library {
             .or_else(|| self.albums.as_ref()?.albums.iter().find(|a| a.id == id))
     }
 
-    /// The account kept from last time, if its session still holds.
+    /// The account kept from last time: what was kept of it drawn at once,
+    /// and the session started on it, then confirmed with the server.
     fn resume(&mut self, cx: &mut Context<Self>) {
         let Some(account) = self.config.settings.account.clone() else {
             return;
@@ -140,11 +181,56 @@ impl Library {
             }
         };
         self.opening = true;
+        let cache = Cache::new(&config::library(), &account.server, &account.username);
         cx.spawn(async move |this, cx| {
-            // The session is renewed here, before anything else holds the
-            // client, so the old one can be ended once the new is kept
-            // without cutting off a request in flight. A renewal that fails
-            // leaves the session as it was: it is asked for again next time.
+            let kept = blocking(move || (cache.me(), cache.albums(), cache.details())).await;
+            this.update(cx, |lib, cx| {
+                let Some((me, albums, details)) = kept else {
+                    return;
+                };
+                if !lib.still(&account) {
+                    return;
+                }
+                if lib.albums.is_none() {
+                    lib.albums = albums;
+                }
+                for (id, detail) in details {
+                    lib.details.entry(id).or_insert(detail);
+                }
+                // The server described this account before: start on that,
+                // so the albums are drawn now rather than after a round trip.
+                if let (Some(me), None) = (me, &lib.session) {
+                    lib.start(
+                        Session {
+                            client: client.clone(),
+                            me,
+                        },
+                        cx,
+                    );
+                }
+                lib.confirm(account, client, cx);
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Whether `account` is still the one kept, whatever its token became:
+    /// nothing signed it out, or in another, while the server was asked.
+    fn still(&self, account: &Account) -> bool {
+        self.config
+            .settings
+            .account
+            .as_ref()
+            .is_some_and(|a| a.server == account.server && a.username == account.username)
+    }
+
+    /// Asks the server whether the kept session for `account` still holds,
+    /// renewing it in its last week, and starts it if it has not started
+    /// on what was kept.
+    fn confirm(&mut self, account: Account, client: Client, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
             let opened = blocking(move || {
                 let mut client = client;
                 let me = client.me()?;
@@ -154,17 +240,44 @@ impl Library {
             })
             .await;
             this.update(cx, |lib, cx| {
+                if !lib.still(&account) {
+                    return;
+                }
                 lib.opening = false;
+                lib.confirmed = matches!(opened, Some(Ok(_)));
                 match opened {
-                    Some(Ok((client, me, renewed))) => {
-                        if let Some(old) = renewed {
-                            lib.renewed(&account, &client, old, cx);
+                    Some(Ok((client, me, renewed))) => match lib.session.clone() {
+                        // Started on what was kept: the old token may be in
+                        // use by an upload or the feed, so it is left to run
+                        // out rather than ended.
+                        Some(mut session) => {
+                            if let Some(old) = renewed {
+                                lib.take_renewed(&old, client, cx);
+                                session = lib.session.clone().unwrap_or(session);
+                            }
+                            if session.me != me {
+                                session.me = me;
+                                if let Some(uploads) = &lib.uploads {
+                                    uploads.set_session(session.client.clone(), session.me.clone());
+                                }
+                                lib.keep(session.me.clone(), |cache, me| cache.keep_me(&me));
+                                lib.session = Some(session);
+                            }
                         }
-                        lib.start(Session { client, me }, cx)
-                    }
+                        // Nothing holds the client yet, so the session it
+                        // replaced can be ended once the new one is kept.
+                        None => {
+                            if let Some(old) = renewed {
+                                lib.renewed(&account, &client, old, cx);
+                            }
+                            lib.start(Session { client, me }, cx)
+                        }
+                    },
                     Some(Err(Error::SignedOut)) => lib.ended(cx),
-                    // The server is down or this machine is offline: the
-                    // account stays, and Sign In says why it waits.
+                    // The server is down or this device is offline: the
+                    // account stays, the kept albums are drawn if there are
+                    // any, and the banner (or Sign In) says why it waits.
+                    // Refreshing asks again.
                     Some(Err(e)) => lib.problem = Some(e.to_string()),
                     None => {}
                 }
@@ -173,6 +286,28 @@ impl Library {
             .ok();
         })
         .detach();
+    }
+
+    /// `job` with the kept library of `session`'s account, on the writer's
+    /// thread, after every write asked for before it.
+    fn keep<T: Send + 'static>(&mut self, value: T, job: impl FnOnce(&Cache, T) + Send + 'static) {
+        let Some(session) = self.session.as_ref().filter(|_| !self.demo) else {
+            return;
+        };
+        let keeping = self.keeping.get_or_insert_with(|| {
+            let cache = session.cache();
+            let (tx, rx) = std::sync::mpsc::channel::<Keep>();
+            std::thread::Builder::new()
+                .name("dither-keep".into())
+                .spawn(move || {
+                    for job in rx {
+                        job(&cache);
+                    }
+                })
+                .expect("a thread");
+            tx
+        });
+        let _ = keeping.send(Box::new(move |cache| job(cache, value)));
     }
 
     /// Keep a renewed session's token, then end the session it replaced. The
@@ -230,6 +365,7 @@ impl Library {
                         if let Err(e) = lib.config.set_account(Some(account)) {
                             lib.problem = Some(format!("signed in, but {e}"));
                         }
+                        lib.confirmed = true;
                         lib.start(Session { client, me }, cx);
                     }
                     Some(Err(e)) => lib.problem = Some(e.to_string()),
@@ -262,6 +398,19 @@ impl Library {
         if let Some(feed) = self.feed.take() {
             feed.stop();
         }
+        // What was kept of the account goes with it: the next to sign in
+        // here may be someone else. The writer clears it after any write
+        // still waiting, and then ends.
+        self.keep((), |cache, ()| cache.clear());
+        self.keeping = None;
+        if let (None, Some(account)) = (&self.session, &self.config.settings.account) {
+            let cache = Cache::new(&config::library(), &account.server, &account.username);
+            std::thread::spawn(move || cache.clear());
+        }
+        self.opening = false;
+        self.confirmed = false;
+        self.opened.clear();
+        self.reading_ahead.clear();
         self.session = None;
         self.uploads = None;
         self.sending.clear();
@@ -279,6 +428,7 @@ impl Library {
     fn start(&mut self, session: Session, cx: &mut Context<Self>) {
         self.problem = None;
         self.session = Some(session.clone());
+        self.keep(session.me.clone(), |cache, me| cache.keep_me(&me));
         self.follow(&session, cx);
         self.keep_renewed(session.client.token().unwrap_or_default().to_string(), cx);
         let (tx, mut rx) = mpsc::unbounded::<()>();
@@ -447,17 +597,28 @@ impl Library {
         cx.notify();
     }
 
-    /// Reads again everything a page shows: the albums, and each album
-    /// and picture already read.
+    /// Reads again everything a page shows: the albums (and behind them
+    /// each album the list says moved), each album opened and each picture
+    /// read. Signed in but not yet confirmed, as when the server could not
+    /// be reached at launch, it asks the server about the session again.
     pub fn refresh(&mut self, cx: &mut Context<Self>) {
+        if !self.opening
+            && !self.confirmed
+            && let (Some(account), Some(session)) =
+                (self.config.settings.account.clone(), &self.session)
+        {
+            self.opening = true;
+            self.confirm(account, session.client.clone(), cx);
+        }
         self.read_albums(cx);
         let albums: Vec<String> = self
             .details
             .values()
+            .filter(|d| self.opened.contains(&d.album.id))
             .map(|d| d.album.href.clone())
             .collect();
         for href in albums {
-            self.read_album(&href, cx);
+            self.fetch_album(&href, cx);
         }
         let images: Vec<String> = self.images.values().map(|d| d.image.href.clone()).collect();
         for href in images {
@@ -517,11 +678,94 @@ impl Library {
         self.call(
             cx,
             |s| s.client.albums(&s.me),
-            |lib, albums, _| lib.albums = Some(albums),
+            |lib, albums, cx| {
+                lib.keep(albums.clone(), |cache, albums| cache.keep_albums(&albums));
+                lib.albums = Some(albums);
+                lib.read_ahead(cx);
+            },
         );
     }
 
+    /// Reads, a few at a time, every album whose copy here is older than
+    /// the list says, or that has none, so its page draws at once. An album
+    /// gone from the list is let go.
+    fn read_ahead(&mut self, cx: &mut Context<Self>) {
+        let (Some(albums), Some(session)) = (&self.albums, self.session.clone()) else {
+            return;
+        };
+        let listed: HashSet<&str> = albums.albums.iter().map(|a| a.id.as_str()).collect();
+        let gone: Vec<String> = self
+            .details
+            .keys()
+            .filter(|id| !listed.contains(id.as_str()))
+            .cloned()
+            .collect();
+        let stale: Vec<(String, String)> = albums
+            .albums
+            .iter()
+            .filter(|a| {
+                self.details
+                    .get(&a.id)
+                    .is_none_or(|d| d.album.updated_at != a.updated_at || d.album.count != a.count)
+            })
+            .filter(|a| !self.reading_ahead.contains(&a.id))
+            .map(|a| (a.id.clone(), a.href.clone()))
+            .collect();
+        for id in gone {
+            self.details.remove(&id);
+            self.keep(id, |cache, id| cache.forget_album(&id));
+        }
+        if stale.is_empty() {
+            return;
+        }
+        self.reading_ahead
+            .extend(stale.iter().map(|(id, _)| id.clone()));
+        cx.spawn(async move |this, cx| {
+            let mut read = stream::iter(stale)
+                .map(|(id, href)| {
+                    let client = session.client.clone();
+                    async move { (id, blocking(move || client.album(&href)).await) }
+                })
+                .buffer_unordered(READ_AHEAD);
+            while let Some((id, detail)) = read.next().await {
+                let alive = this.update(cx, |lib, cx| {
+                    lib.reading_ahead.remove(&id);
+                    // An error here is left for the page, which reads the
+                    // album itself when it opens.
+                    if let Some(Ok(detail)) = detail {
+                        lib.landed(detail);
+                        cx.notify();
+                    }
+                });
+                if alive.is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
+    /// An album as read: held, and kept for next time.
+    fn landed(&mut self, detail: AlbumDetail) {
+        self.keep(detail.clone(), |cache, detail| cache.keep_album(&detail));
+        self.details.insert(detail.album.id.clone(), detail);
+    }
+
+    /// An album deleted, here or elsewhere: its page says so.
+    fn gone(&mut self, id: &str) {
+        self.details.remove(id);
+        self.keep(id.to_string(), |cache, id| cache.forget_album(&id));
+    }
+
+    /// Reads album `href` for its page, and again on every change while the
+    /// app runs.
     pub fn read_album(&mut self, href: &str, cx: &mut Context<Self>) {
+        let id = href.rsplit('/').next().unwrap_or_default().to_string();
+        self.opened.insert(id);
+        self.fetch_album(href, cx);
+    }
+
+    fn fetch_album(&mut self, href: &str, cx: &mut Context<Self>) {
         let href = href.to_string();
         let id = href.rsplit('/').next().unwrap_or_default().to_string();
         self.call(
@@ -531,13 +775,8 @@ impl Library {
                 read => read.map(Some),
             },
             move |lib, detail, _| match detail {
-                Some(detail) => {
-                    lib.details.insert(detail.album.id.clone(), detail);
-                }
-                // Deleted elsewhere: its page says so.
-                None => {
-                    lib.details.remove(&id);
-                }
+                Some(detail) => lib.landed(detail),
+                None => lib.gone(&id),
             },
         );
     }
@@ -669,7 +908,7 @@ impl Library {
             cx,
             move |s| s.client.delete_album(&album),
             move |lib, (), cx| {
-                lib.details.remove(&id);
+                lib.gone(&id);
                 lib.read_albums(cx);
             },
         );

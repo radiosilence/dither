@@ -8,12 +8,12 @@ use koan_kit::app::*;
 use koan_kit::components::sheet;
 use koan_kit::components::{
     Button, ButtonKind, Collection, CollectionSection, CollectionWidth, CoverArt, EmptyState,
-    PageHeader, SectionHeading, Text, TileArt, TileGrid, TileSleeve,
+    PageHeader, SectionHeading, Spinner, Text, TileArt, TileGrid,
 };
 use koan_kit::theme::{Icon, Look, Space, Tone, TypeRole};
 
 use crate::library::{Library, library};
-use crate::pictures::pictures;
+use crate::pictures::{Art, pictures};
 use crate::sending;
 use crate::shell::{Route, go};
 
@@ -74,31 +74,15 @@ fn into_new_album(files: dither_client::upload::Files, cx: &mut App) {
 
 /// A picture's art at `side` points, fetched for the window's scale; cut
 /// square for a tile with `square`.
-pub fn art(
-    path: Option<&str>,
-    side: Pixels,
-    square: bool,
-    window: &Window,
-    cx: &mut App,
-) -> CoverArt {
+pub fn art(path: Option<&str>, side: Pixels, square: bool, window: &Window, cx: &mut App) -> Art {
     let Some(path) = path.filter(|p| !p.is_empty()) else {
-        return CoverArt::Missing;
+        return Art {
+            cover: CoverArt::Missing,
+            arrival: None,
+        };
     };
     let pixels = (f32::from(side) * window.scale_factor()).ceil() as u32;
     pictures(cx).update(cx, |p, cx| p.art(path, pixels, square, cx))
-}
-
-pub fn sleeve(art: CoverArt) -> TileSleeve {
-    match art {
-        CoverArt::Image(image) => TileSleeve::Image {
-            image,
-            arrival: None,
-            ground: None,
-        },
-        CoverArt::Colour(colour) => TileSleeve::Colour(colour),
-        CoverArt::Loading => TileSleeve::Loading,
-        _ => TileSleeve::Missing,
-    }
 }
 
 /// A tile: its art over a line in `Control` and one in `Meta`.
@@ -123,6 +107,21 @@ pub fn tile(art: TileArt, side: Pixels, title: String, line: String, look: &Look
                 .truncate()
                 .child(line),
         )
+}
+
+/// A page still waiting on the server for anything to draw: the ensō
+/// turning over what it waits for, centred.
+pub fn waiting(id: &'static str, words: &'static str, look: &Look) -> AnyElement {
+    div()
+        .size_full()
+        .flex()
+        .flex_col()
+        .items_center()
+        .justify_center()
+        .gap(look.space(Space::M))
+        .child(Spinner::new(look.spaced(28.0)).announced(id, words))
+        .child(Text::new(TypeRole::Meta).tone(Tone::Muted).child(words))
+        .into_any_element()
 }
 
 pub fn count(n: u64) -> String {
@@ -190,10 +189,10 @@ impl Render for AlbumsPage {
                 rows,
             ));
         }
+        // Only before the albums were ever read here: after that the app
+        // opens on those kept from last time.
         let Some(albums) = albums else {
-            return collection
-                .empty(EmptyState::new(Icon::Pending, "reading your albums"))
-                .into_any_element();
+            return waiting("albums-waiting", "reading your albums", &look);
         };
         if albums.albums.is_empty() {
             return collection
@@ -222,7 +221,7 @@ impl Render for AlbumsPage {
                     TileArt::new(
                         SharedString::from(format!("album-art-{id}")),
                         grid.side,
-                        sleeve(art),
+                        art.sleeve(),
                     ),
                     grid.side,
                     title(album),

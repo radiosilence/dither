@@ -2,13 +2,14 @@
 //! to copy, and what the server knows of it. A video plays in the browser:
 //! GPUI draws no video, so its picture opens the file's page there.
 
-use dither_client::api::{Image, ImageDetail, Status, failure};
+use dither_client::api::{Image, Status, failure};
 use dither_client::upload::{clock, human};
 use koan_kit::app::*;
 use koan_kit::components::sheet::{self, Confirm};
 use koan_kit::components::{
-    Button, ButtonKind, CopyText, Cover, EmptyState, FieldState, Form, FormRow, FormSection,
-    InputEvent, ProgressBar, ProgressRow, Spinner, Stack, Text, TextArea, form_buttons,
+    Button, ButtonKind, CopyText, Cover, CoverArt, EmptyState, FieldState, Form, FormRow,
+    FormSection, InputEvent, ProgressBar, ProgressRow, Spinner, Stack, Text, TextArea,
+    form_buttons,
 };
 use koan_kit::theme::{Icon, Look, Space, Tone, TypeRole};
 
@@ -21,6 +22,10 @@ use crate::shell::{Route, back, showing, step};
 /// How often a picture or video the server is still making is read again
 /// while it shows, besides what the change feed says.
 const POLL: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// The side, in points, of the thumbnail that stands in for a picture while
+/// its large copy comes.
+const STAND_IN: f32 = 256.0;
 
 pub struct ImagePage {
     album: String,
@@ -243,7 +248,16 @@ impl ImagePage {
         };
         let side = shown.width.max(shown.height);
         let path = image.still();
-        let picture = Cover::sized(art(Some(path), side, false, window, cx), shown).id("picture");
+        // The thumbnail, kept from the album's page, stands in while the
+        // large copy comes, so the picture is there at once and sharpens.
+        let mut cover = art(Some(path), side, false, window, cx).cover;
+        if matches!(cover, CoverArt::Loading | CoverArt::Missing) && image.status == Status::Ready {
+            let thumb = art(Some(&image.thumb), look.spaced(STAND_IN), false, window, cx).cover;
+            if matches!(thumb, CoverArt::Image(_)) || matches!(cover, CoverArt::Loading) {
+                cover = thumb;
+            }
+        }
+        let picture = Cover::sized(cover, shown).id("picture");
         let file = image.share.file.clone();
         let mut picture = div().id("picture-frame").child(picture);
         if image.is_video() && image.status == Status::Ready {
@@ -264,23 +278,35 @@ impl Render for ImagePage {
         let look = Look::of(window, cx);
         let lib = self.library.read(cx);
         let writes = lib.writes();
-        let Some(ImageDetail { image, views }) = lib.images.get(&self.id).cloned() else {
+        // Drawn from its album at once while the picture is read, its views
+        // waiting on that.
+        let read = lib
+            .images
+            .get(&self.id)
+            .cloned()
+            .map(|d| (d.image, Some(d.views)));
+        let held = || {
+            let album = lib.details.get(&self.album)?;
+            let image = album.images.iter().find(|i| i.id == self.id)?;
+            Some((image.clone(), None))
+        };
+        let Some((image, views)) = read.or_else(held) else {
             let gone = lib
                 .details
                 .get(&self.album)
                 .is_some_and(|a| !a.images.iter().any(|i| i.id == self.id));
-            let empty = if gone {
-                EmptyState::new(Icon::Album, "this picture is gone")
-                    .detail("it was deleted or moved")
-            } else {
-                EmptyState::new(Icon::Pending, "reading the picture")
-            };
+            if !gone {
+                return crate::albums::waiting("picture-waiting", "reading the picture", &look);
+            }
             return div()
                 .size_full()
                 .flex()
                 .items_center()
                 .justify_center()
-                .child(empty)
+                .child(
+                    EmptyState::new(Icon::Album, "this picture is gone")
+                        .detail("it was deleted or moved"),
+                )
                 .into_any_element();
         };
         let title = if image.caption.trim().is_empty() {
@@ -367,10 +393,13 @@ impl Render for ImagePage {
         } else if image.as_recorded {
             about = about.row(line("kept", "as recorded"));
         }
-        about = about.row(line(
-            "views",
-            format!("{} · {} this month", views.all.views, views.recent.views),
-        ));
+        about = about.row(match views {
+            Some(views) => line(
+                "views",
+                format!("{} · {} this month", views.all.views, views.recent.views),
+            ),
+            None => FormRow::new("views").control(Spinner::new(look.spaced(12.0))),
+        });
         // Each link under its name, so they line up however long they are.
         let link = |name: &'static str, text: &str| {
             FormRow::new(name).stacked().control(CopyText::new(

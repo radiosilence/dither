@@ -7,13 +7,13 @@ use dither_client::upload::{clock, human};
 use koan_kit::app::*;
 use koan_kit::components::sheet::{self, Confirm};
 use koan_kit::components::{
-    Button, ButtonKind, Collection, CollectionSection, CollectionWidth, CopyButton, CoverArt,
-    DragChip, DropTarget as _, EmptyState, KoanContextMenu as _, MenuEntry, PageHeader, RowMetrics,
-    SectionHeading, SelectionBar, Text, TileArt, TileGrid, Toggle, landed,
+    Button, ButtonKind, Collection, CollectionSection, CollectionWidth, CopyButton, DragChip,
+    DropTarget as _, EmptyState, KoanContextMenu as _, MenuEntry, PageHeader, RowMetrics,
+    SectionHeading, SelectionBar, Text, TileArt, TileGrid, TileSleeve, Toggle, landed,
 };
 use koan_kit::theme::{Icon, Look, Tone, TypeRole};
 
-use crate::albums::{art, count, sleeve, tile, title};
+use crate::albums::{art, count, tile, title};
 use crate::library::{Library, library};
 use crate::pictures::pictures;
 use crate::sending;
@@ -59,16 +59,15 @@ impl Render for MovingPreview {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let look = Look::of(window, cx);
         let side = RowMetrics::nav_art(&look);
-        let chip = DragChip::new(self.label.clone()).sleeve(art(
-            Some(&self.thumb),
-            side,
-            true,
-            window,
-            cx,
-        ));
+        let chip = DragChip::new(self.label.clone())
+            .sleeve(art(Some(&self.thumb), side, true, window, cx).cover);
         div().pl(self.at.x).pt(self.at.y).child(chip)
     }
 }
+
+/// The most waiting tiles drawn for an album not read yet: a screen or two,
+/// which its pictures replace.
+const WAITING_TILES: u64 = 60;
 
 pub struct AlbumPage {
     id: String,
@@ -362,10 +361,10 @@ impl AlbumPage {
         let picked = self.picking.as_ref().map(|p| p.contains(&image.id));
         // The worker makes the thumbnail: until it has, there is none to
         // ask for.
-        let art = match image.status {
-            Status::Ready => art(Some(&image.thumb), grid.side, true, window, cx),
-            Status::Failed => CoverArt::Missing,
-            _ => CoverArt::Loading,
+        let sleeve = match image.status {
+            Status::Ready => art(Some(&image.thumb), grid.side, true, window, cx).sleeve(),
+            Status::Failed => TileSleeve::Missing,
+            _ => TileSleeve::Loading,
         };
         let name = if image.caption.trim().is_empty() {
             image.name.clone()
@@ -379,7 +378,7 @@ impl AlbumPage {
             TileArt::new(
                 SharedString::from(format!("image-art-{id}")),
                 grid.side,
-                sleeve(art),
+                sleeve,
             )
             .codec(codec)
             .badge(badge)
@@ -643,16 +642,30 @@ impl Render for AlbumPage {
                 .albums
                 .as_ref()
                 .is_some_and(|a| !a.albums.iter().any(|a| a.id == self.id));
-        let Some(detail) = detail else {
-            let empty = if gone {
-                EmptyState::new(Icon::Album, "this album is gone")
-                    .detail("it was deleted, here or elsewhere")
-            } else {
-                EmptyState::new(Icon::Pending, "reading the album")
-            };
+        if gone {
             return Collection::new("album", &self.width)
-                .empty(empty)
+                .empty(
+                    EmptyState::new(Icon::Album, "this album is gone")
+                        .detail("it was deleted, here or elsewhere"),
+                )
                 .into_any_element();
+        }
+        // Not read yet, which the albums read ahead make rare: drawn from the
+        // albums' list, a waiting tile for each picture it says there are,
+        // so the page is whole at once and its pictures arrive in place.
+        let (detail, waiting) = match (detail, library.album(&self.id).cloned()) {
+            (Some(detail), _) => (detail, None),
+            (None, Some(album)) => {
+                let count = album.count.min(WAITING_TILES) as usize;
+                let detail = AlbumDetail {
+                    album,
+                    ..AlbumDetail::default()
+                };
+                (detail, Some(count))
+            }
+            (None, None) => {
+                return crate::albums::waiting("album-waiting", "reading the album", &look);
+            }
         };
         let header = self.header(&detail, writes, window, cx);
         let mut collection = Collection::new("album", &self.width).header(header);
@@ -663,7 +676,28 @@ impl Render for AlbumPage {
                 rows,
             ));
         }
-        if detail.images.is_empty() {
+        if let Some(count) = waiting.filter(|n| *n > 0) {
+            let grid = self
+                .width
+                .grid(&look)
+                .unwrap_or_else(|| TileGrid::for_width(look.spaced(900.0), &look.scale));
+            let tiles: Vec<AnyElement> = (0..count)
+                .map(|n| {
+                    let art = TileArt::new(
+                        SharedString::from(format!("image-waiting-{n}")),
+                        grid.side,
+                        TileSleeve::Loading,
+                    );
+                    // A space holds each line's height for the words to come.
+                    tile(art, grid.side, "\u{a0}".into(), "\u{a0}".into(), &look).into_any_element()
+                })
+                .collect();
+            collection = collection.section(CollectionSection::tiles(
+                SectionHeading::new("pictures").count(detail.album.count.to_string()),
+                grid,
+                tiles,
+            ));
+        } else if detail.images.is_empty() {
             collection = collection.empty(
                 EmptyState::new(Icon::Album, "nothing in it yet")
                     .detail("drop pictures or videos on the window, or upload them"),
