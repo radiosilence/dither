@@ -1,0 +1,1 @@
+- **The Mac app is released and updates itself.** Each release carries `Dither.dmg`, also installed with `brew install --cask radiosilence/tap/dither`, and `dither@main` follows builds from main. New versions are installed as the app quits, which Settings can turn off. The app now shares the server's version.
