@@ -1,5 +1,33 @@
 # Changelog
 
+## 0.21.0
+
+### Added
+
+- **Share → dither opens a compose screen in the app, sending while you write.** On iOS a share opens dither at once, makes it an album and starts uploading, while you title and caption it, take things out, or choose one of your albums; post lands on the album, or on the picture or video once it is up, which says while the server is still making it. A picture or video's page shares its link and its file to other apps (a video's MP4 fetched when asked), an album's page its link, and uploads keep going for a while when you leave the app.
+- **The Mac app is released and updates itself.** Each release carries `Dither.dmg`, also installed with `brew install --cask radiosilence/tap/dither`, and `dither@main` follows builds from main. New versions are installed as the app quits, which Settings can turn off. The app now shares the server's version.
+
+### Security
+
+- **TIFF limits.** A crafted TIFF can no longer take far more memory than was set aside for it, and TIFFs with 32-bit integer channels or reversed bit order are refused rather than stored as the wrong picture.
+- **TIFF directories.** A crafted BigTIFF can no longer get past the limits on a TIFF's tags, a small TIFF that unpacks to far more than its picture is refused, and TIFFs in up to 524,288 strips or tiles are accepted.
+
+### Changed
+
+- **The accent is kōan's mint again.** Controls, links, the video player and the icons (the favicon, the home-screen icon and the apps' icons) use the web kit's mint instead of magenta, in both colour schemes.
+- **Sheets stretch at their ends.** In the app, a sheet taller than the screen pulled past its first or last line stretches and springs back, as the pages do.
+- **The app opens on what it last showed.** Albums, each album and the account are kept between launches and pictures are kept on disk once fetched, so a launch draws the library at once, with no sign-in page in between, and reads it again behind it; albums the list says moved are read ahead, so opening one draws it at once, and one not read yet is drawn from the list with a waiting tile per picture. Pictures fade in where they arrive rather than popping in, a picture's page shows its thumbnail while the large copy comes, and every wait left is kōan's ensō. Signing out deletes what was kept.
+
+### Fixed
+
+- **A page going back takes its text with it.** In the app on a phone, the text of a page being left stayed where it was, over the page under it, while its pictures and icons slid away.
+
+### Internal
+
+- **TestFlight from main only, and the whole Xcode log kept when a build fails.** The app's pull request uploaded too while it was open; a failed simulator build, archive or export now keeps xcodebuild's full log as an artifact.
+- **A shorter README.** It covers running and using dither; the internals are in `ARCHITECTURE.md`, the API in `docs/api.md` and the app in `app/README.md`.
+- **Pull requests run the checks on Linux and build nothing.** The Mac and iOS apps, the static binaries and the image are built on main alone, so a pull request no longer holds a macOS runner that main's builds wait for.
+
 ## 0.20.0
 
 ### Added

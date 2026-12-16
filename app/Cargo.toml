@@ -6,6 +6,6 @@ members = ["client", "gui"]
 
 [workspace.package]
 # The server's: the two are released together (`mise run versions`).
-version = "0.20.0"
+version = "0.21.0"
 edition = "2024"
 license = "MIT"
