@@ -2,14 +2,19 @@
 //! a problem's banner over it, and the sheet and question over everything.
 //! Files dropped on the window go to the album showing, or to a new album
 //! from the albums page.
+//!
+//! On a touch screen the pages are a navigation stack (koan-kit's
+//! `PageStack`): a page opened slides in over the one it left, back slides it
+//! away, and a swipe from the leading edge takes it back under the finger.
+//! Every page in the history is kept, so the one under is there to show.
 
 use std::path::PathBuf;
 
 use koan_kit::app::*;
 use koan_kit::components::sheet::{self, Layer};
 use koan_kit::components::{
-    Banner, Clear, DropTarget as _, KoanInsets as _, Toolbar, ToolbarButton, ToolbarTitle,
-    draws_decorations, landed, moves_window, window_buttons,
+    Banner, Clear, DropTarget as _, KoanInsets as _, PageStack, Stacked, Toolbar, ToolbarButton,
+    ToolbarTitle, draws_decorations, landed, moves_window, window_buttons,
 };
 use koan_kit::theme::{Icon, Look, Tone};
 
@@ -57,6 +62,7 @@ impl Route {
     }
 }
 
+#[derive(Clone)]
 enum Showing {
     Albums,
     Album(Entity<AlbumPage>),
@@ -65,8 +71,14 @@ enum Showing {
 }
 
 pub struct Shell {
-    history: Vec<Route>,
-    showing: Showing,
+    /// Where the window has been, and the page drawn for each: the last is
+    /// the one showing.
+    history: Vec<(Route, Showing)>,
+    /// The pages' motion on a touch screen.
+    stack: PageStack,
+    /// Whether the window is a touch screen's, as it last drew: there the
+    /// pages slide.
+    touch: bool,
     library: Entity<Library>,
     sign_in: Entity<SignInPage>,
     albums: Entity<AlbumsPage>,
@@ -90,10 +102,11 @@ pub fn go(route: Route, cx: &mut App) {
 pub fn step(route: Route, cx: &mut App) {
     if let Some(shell) = cx.try_global::<Handle>().and_then(|h| h.0.upgrade()) {
         shell.update(cx, |shell, cx| {
-            if shell.history.last() != Some(&route) {
+            if shell.route() != route {
+                let page = shell.page(&route, cx);
                 shell.history.pop();
-                shell.history.push(route);
-                shell.arrive(cx);
+                shell.history.push((route, page));
+                cx.notify();
             }
         });
     }
@@ -122,8 +135,7 @@ impl Shell {
                 // Signed out: the next session starts at its albums.
                 if !signed_in && shell.history.len() > 1 {
                     shell.history.truncate(1);
-                    shell.history[0] = Route::Albums;
-                    shell.showing = Showing::Albums;
+                    shell.history[0] = (Route::Albums, Showing::Albums);
                 }
                 cx.notify();
             }),
@@ -131,8 +143,9 @@ impl Shell {
         watch.shrink_to_fit();
         cx.set_global(Handle(cx.entity().downgrade()));
         Self {
-            history: vec![Route::Albums],
-            showing: Showing::Albums,
+            history: vec![(Route::Albums, Showing::Albums)],
+            stack: PageStack::new(),
+            touch: false,
             library,
             sign_in,
             albums,
@@ -141,42 +154,78 @@ impl Shell {
         }
     }
 
+    /// The route showing.
+    fn route(&self) -> Route {
+        self.history
+            .last()
+            .map(|(route, _)| route.clone())
+            .unwrap_or(Route::Albums)
+    }
+
     pub fn show(&mut self, route: Route, cx: &mut Context<Self>) {
-        if self.history.last() == Some(&route) {
+        if self.route() == route {
             return;
         }
         // Somewhere already in the history is gone back to, not stacked.
-        if let Some(at) = self.history.iter().position(|r| *r == route) {
+        if let Some(at) = self.history.iter().position(|(r, _)| *r == route) {
             self.history.truncate(at + 1);
-        } else {
-            self.history.push(route);
+            self.returned(cx);
+            return;
         }
-        self.arrive(cx);
+        let page = self.page(&route, cx);
+        self.history.push((route, page));
+        if self.touch {
+            PageStack::enter(self, cx);
+        }
+        self.arrived_at(cx);
     }
 
+    /// Back to the page before: on a touch screen the page slides away
+    /// first.
     pub fn back(&mut self, cx: &mut Context<Self>) {
-        if self.history.len() > 1 {
-            self.history.pop();
-            self.arrive(cx);
+        if self.touch {
+            PageStack::back(self, cx);
+        } else if self.can_go_back(cx) {
+            self.went_back(cx);
         }
     }
 
-    fn arrive(&mut self, cx: &mut Context<Self>) {
-        let route = self.history.last().cloned().unwrap_or(Route::Albums);
-        self.showing = match route {
-            Route::Albums => {
-                self.library.update(cx, |lib, cx| lib.read_albums(cx));
-                Showing::Albums
+    /// The page drawn for `route`, made for it.
+    fn page(&mut self, route: &Route, cx: &mut Context<Self>) -> Showing {
+        match route {
+            Route::Albums => Showing::Albums,
+            Route::Album(id) => {
+                let id = id.clone();
+                Showing::Album(cx.new(|cx| AlbumPage::new(id, cx)))
             }
-            Route::Album(id) => Showing::Album(cx.new(|cx| AlbumPage::new(id, cx))),
             Route::Image { album, image } => {
+                let (album, image) = (album.clone(), image.clone());
                 Showing::Image(cx.new(|cx| ImagePage::new(album, image, cx)))
             }
-            Route::Settings => {
-                self.library.update(cx, |lib, cx| lib.look_for_tools(cx));
-                Showing::Settings
-            }
-        };
+            Route::Settings => Showing::Settings,
+        }
+    }
+
+    /// A page kept in the history is showing again: what it shows is read
+    /// again, as it may have changed while it was underneath (a picture
+    /// deleted, a caption written).
+    fn returned(&mut self, cx: &mut Context<Self>) {
+        match self.history.last().map(|(_, page)| page.clone()) {
+            Some(Showing::Album(page)) => page.update(cx, |page, cx| page.reload(cx)),
+            Some(Showing::Image(page)) => page.update(cx, |page, cx| page.reload(cx)),
+            _ => {}
+        }
+        self.arrived_at(cx);
+    }
+
+    /// The page showing has come to the front, opened or gone back to: the
+    /// albums are read again and Settings looks for the tools.
+    fn arrived_at(&mut self, cx: &mut Context<Self>) {
+        match self.route() {
+            Route::Albums => self.library.update(cx, |lib, cx| lib.read_albums(cx)),
+            Route::Settings => self.library.update(cx, |lib, cx| lib.look_for_tools(cx)),
+            Route::Album(_) | Route::Image { .. } => {}
+        }
         cx.notify();
     }
 
@@ -188,9 +237,8 @@ impl Shell {
             return;
         }
         landed(cx);
-        match self.history.last() {
-            Some(Route::Album(id)) | Some(Route::Image { album: id, .. }) => {
-                let id = id.clone();
+        match self.route() {
+            Route::Album(id) | Route::Image { album: id, .. } => {
                 self.library
                     .update(cx, |lib, cx| lib.upload(&id, files, cx));
             }
@@ -201,7 +249,7 @@ impl Shell {
     }
 
     fn toolbar(&self, window: &mut Window, cx: &mut Context<Self>) -> Toolbar {
-        let route = self.history.last().cloned().unwrap_or(Route::Albums);
+        let route = self.route();
         let signed_in = self.library.read(cx).signed_in();
         let title = if signed_in { route.title() } else { "sign in" };
         let strip = moves_window(
@@ -240,20 +288,47 @@ impl Shell {
     }
 }
 
+impl Stacked for Shell {
+    fn page_stack(&mut self) -> &mut PageStack {
+        &mut self.stack
+    }
+
+    fn can_go_back(&self, cx: &App) -> bool {
+        self.history.len() > 1 && self.library.read(cx).signed_in()
+    }
+
+    fn went_back(&mut self, cx: &mut Context<Self>) {
+        if self.history.len() > 1 {
+            self.history.pop();
+            self.returned(cx);
+        }
+    }
+}
+
+/// A page as the window draws it.
+fn view(showing: &Showing, shell: &Shell) -> AnyView {
+    match showing {
+        Showing::Albums => shell.albums.clone().into(),
+        Showing::Album(page) => page.clone().into(),
+        Showing::Image(page) => page.clone().into(),
+        Showing::Settings => shell.settings.clone().into(),
+    }
+}
+
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let look = Look::of(window, cx);
+        self.touch = look.touch;
         let library = self.library.read(cx);
-        let page: AnyView = if !library.signed_in() {
-            self.sign_in.clone().into()
-        } else {
-            match &self.showing {
-                Showing::Albums => self.albums.clone().into(),
-                Showing::Album(page) => page.clone().into(),
-                Showing::Image(page) => page.clone().into(),
-                Showing::Settings => self.settings.clone().into(),
-            }
+        let page: AnyView = match self.history.last() {
+            Some((_, showing)) if library.signed_in() => view(showing, self),
+            _ => self.sign_in.clone().into(),
         };
+        // The page under the one in front, while it slides.
+        let under = (library.signed_in() && self.stack.shows_under())
+            .then(|| self.history.iter().rev().nth(1))
+            .flatten()
+            .map(|(_, showing)| view(showing, self).into_any_element());
         let writes = library.signed_in() && library.writes();
         let problem = library
             .signed_in()
@@ -291,7 +366,11 @@ impl Render for Shell {
                                 shell.dropped(paths.paths().to_vec(), cx)
                             }))
                     })
-                    .child(page),
+                    // The swipe from the leading edge, on a touch screen.
+                    .on_back_gesture(cx.listener(|shell, event, window, cx| {
+                        PageStack::gesture(shell, event, window, cx)
+                    }))
+                    .child(self.stack.draw(page, under, &look)),
             )
             .children(sheet::presented(window, cx).map(|s| sheet::layered(Layer::Sheet, s)))
             .children(sheet::overlay(window, cx).map(|q| sheet::layered(Layer::Question, q)))

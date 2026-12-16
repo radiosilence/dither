@@ -787,17 +787,18 @@ fn sender(shared: &Shared) {
         shared.update(id, |i| i.phase = Phase::Sending);
         match send(shared, id, &client, &prepared, &begun, chunk, &stop) {
             Ok(image) => {
-                shared.update(id, |i| {
-                    i.sent = i.size;
-                    i.phase = Phase::Done { image };
-                });
-                // Its made file is no longer needed, nor an owned copy.
+                // Its made file is no longer needed, nor an owned copy: both
+                // go before it is said to be done, so done means gone.
                 if let Some(job) = shared.lock().jobs.get_mut(&id) {
                     job.prepared = None;
                     if job.owned {
                         discard(&job.path);
                     }
                 }
+                shared.update(id, |i| {
+                    i.sent = i.size;
+                    i.phase = Phase::Done { image };
+                });
             }
             Err(None) => {}
             Err(Some(why)) => shared.update(id, |i| i.phase = Phase::Failed(why)),

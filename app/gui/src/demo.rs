@@ -40,11 +40,20 @@ pub fn fill(lib: &mut Library) {
                     album: id.into(),
                     kind: if video { "video" } else { "picture" }.into(),
                     ext: if video { "mp4" } else { "jpg" }.into(),
-                    name: format!(
-                        "IMG_{:04}.{}",
-                        4100 + n * 40 + i,
-                        if video { "MOV" } else { "HEIC" }
-                    ),
+                    // One name longer than a phone's tile, as a camera's
+                    // panorama is, for the tile to cut.
+                    name: if i == 1 {
+                        format!(
+                            "DSCF2058-Pano-Rendered-and-Exported.{}",
+                            if video { "MOV" } else { "HEIC" }
+                        )
+                    } else {
+                        format!(
+                            "IMG_{:04}.{}",
+                            4100 + n * 40 + i,
+                            if video { "MOV" } else { "HEIC" }
+                        )
+                    },
                     caption: if i == 0 {
                         "the first one".into()
                     } else {

@@ -1,8 +1,8 @@
 //! Draws the window offscreen, dark and light side by side, into a PNG:
 //! `cargo run -p dither-gui --example shot -- out.png`. It runs on the
 //! made-up albums (`DITHER_APP_DEMO`) unless `DITHER_APP_SHOT_LIVE` is set;
-//! `DITHER_APP_ROUTE` picks the page and `DITHER_APP_SHOT_SIZE` (`390x844`)
-//! the window.
+//! `DITHER_APP_ROUTE` picks the page, `DITHER_APP_SHOT_TOUCH` draws a phone's
+//! layout and `DITHER_APP_SHOT_SIZE` (`390x844`) the window.
 
 use std::error::Error;
 use std::time::Duration;
@@ -45,6 +45,10 @@ fn main() -> Result<(), Box<dyn Error>> {
     cx.update(|cx| {
         theme::init(cx);
         dither_gui::install(cx);
+        // A phone's layout: stacked rows, touch targets, the page stack.
+        if std::env::var_os("DITHER_APP_SHOT_TOUCH").is_some() {
+            koan_kit::theme::KoanTheme::set_touch(true, cx);
+        }
     });
 
     let mut shots = Vec::new();
@@ -67,7 +71,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             cx.update_window(window.into(), |_, window, _| window.refresh())?;
         }
         cx.run_until_parked();
-        shots.push(cx.capture_screenshot(window.into())?);
+        shots.push(koan_kit::rgba(cx.capture_screenshot(window.into())?));
     }
 
     let (w, h) = (shots[0].width(), shots[0].height());
