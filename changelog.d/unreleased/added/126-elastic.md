@@ -1,0 +1,1 @@
+- **Pages give at their ends, and pull to refresh.** A page pulled past its top or bottom stretches and springs back as iOS's do (koan-kit's `Elastic`), and the albums or an album pulled down from the top are read again, held open with a spinner while they are.

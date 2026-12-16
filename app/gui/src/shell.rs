@@ -13,8 +13,8 @@ use std::path::PathBuf;
 use koan_kit::app::*;
 use koan_kit::components::sheet::{self, Layer};
 use koan_kit::components::{
-    Banner, Clear, DropTarget as _, KoanInsets as _, PageStack, Stacked, Toolbar, ToolbarButton,
-    ToolbarTitle, draws_decorations, landed, moves_window, window_buttons,
+    Banner, Clear, DropTarget as _, Elastic, KoanInsets as _, PageStack, Refresh, Stacked, Toolbar,
+    ToolbarButton, ToolbarTitle, draws_decorations, landed, moves_window, window_buttons,
 };
 use koan_kit::theme::{Icon, Look, Tone};
 
@@ -76,6 +76,9 @@ pub struct Shell {
     history: Vec<(Route, Showing)>,
     /// The pages' motion on a touch screen.
     stack: PageStack,
+    /// The page's ends giving under a finger or a trackpad, as iOS's do,
+    /// and an album or the albums pulled down read again.
+    elastic: Elastic,
     /// Whether the window is a touch screen's, as it last drew: there the
     /// pages slide.
     touch: bool,
@@ -145,6 +148,7 @@ impl Shell {
         Self {
             history: vec![(Route::Albums, Showing::Albums)],
             stack: PageStack::new(),
+            elastic: Elastic::new(),
             touch: false,
             library,
             sign_in,
@@ -305,6 +309,22 @@ impl Stacked for Shell {
     }
 }
 
+/// The page showing, read again from the server: what a pull from its top
+/// asks.
+fn read_again(cx: &mut App) {
+    if let Some(shell) = cx.try_global::<Handle>().and_then(|h| h.0.upgrade()) {
+        shell.update(cx, |shell, cx| shell.returned(cx));
+    }
+}
+
+/// A key for the page `route` shows, which `Elastic` keeps a pull by.
+fn key(route: &Route) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    format!("{route:?}").hash(&mut hasher);
+    hasher.finish()
+}
+
 /// A page as the window draws it.
 fn view(showing: &Showing, shell: &Shell) -> AnyView {
     match showing {
@@ -319,6 +339,21 @@ impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let look = Look::of(window, cx);
         self.touch = look.touch;
+        // The albums and an album are read again when pulled down from the
+        // top.
+        let route = self.route();
+        let pull = {
+            let library = self.library.read(cx);
+            (library.signed_in() && matches!(route, Route::Albums | Route::Album(_))).then(|| {
+                Refresh {
+                    top: Pixels::ZERO,
+                    busy: library.reading > 0,
+                    color: look.palette.muted.hsla(),
+                    start: std::rc::Rc::new(|_, cx| read_again(cx)),
+                }
+            })
+        };
+        self.elastic.refresh(key(&route), pull, window, cx);
         let library = self.library.read(cx);
         let page: AnyView = match self.history.last() {
             Some((_, showing)) if library.signed_in() => view(showing, self),
@@ -370,7 +405,10 @@ impl Render for Shell {
                     .on_back_gesture(cx.listener(|shell, event, window, cx| {
                         PageStack::gesture(shell, event, window, cx)
                     }))
-                    .child(self.stack.draw(page, under, &look)),
+                    .child(
+                        self.elastic
+                            .wrap(self.stack.draw(page, under, &look), window, cx),
+                    ),
             )
             .children(sheet::presented(window, cx).map(|s| sheet::layered(Layer::Sheet, s)))
             .children(sheet::overlay(window, cx).map(|q| sheet::layered(Layer::Question, q)))
