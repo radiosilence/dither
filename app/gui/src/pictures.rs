@@ -100,10 +100,7 @@ impl Pictures {
     /// server: a renewed session keeps them.
     pub fn set_session(&mut self, session: Option<Session>) {
         let same = match (&self.session, &session) {
-            (Some(a), Some(b)) => {
-                a.client.server() == b.client.server()
-                    && a.me.account.username == b.me.account.username
-            }
+            (Some(a), Some(b)) => a.same_account(b),
             (None, None) => true,
             _ => false,
         };

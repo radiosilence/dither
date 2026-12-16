@@ -39,6 +39,13 @@ pub struct Session {
 }
 
 impl Session {
+    /// Whether `other` is a session of the same account on the same server,
+    /// whatever its token: an answer asked for with one is the other's.
+    pub fn same_account(&self, other: &Session) -> bool {
+        self.client.server() == other.client.server()
+            && self.me.account.username == other.me.account.username
+    }
+
     /// What is kept between launches for this account on this server.
     pub fn cache(&self) -> Cache {
         Cache::new(
@@ -185,12 +192,11 @@ impl Library {
         cx.spawn(async move |this, cx| {
             let kept = blocking(move || (cache.me(), cache.albums(), cache.details())).await;
             this.update(cx, |lib, cx| {
-                let Some((me, albums, details)) = kept else {
-                    return;
-                };
                 if !lib.still(&account) {
                     return;
                 }
+                // What could not be read is as if nothing was kept.
+                let (me, albums, details) = kept.unwrap_or_default();
                 if lib.albums.is_none() {
                     lib.albums = albums;
                 }
@@ -252,7 +258,12 @@ impl Library {
                         // out rather than ended.
                         Some(mut session) => {
                             if let Some(old) = renewed {
-                                lib.take_renewed(&old, client, cx);
+                                let token = client.token().unwrap_or_default().to_string();
+                                // The renewal loop `start` began watches the
+                                // old token, and ends when it sees it gone.
+                                if lib.take_renewed(&old, client, cx) {
+                                    lib.keep_renewed(token, cx);
+                                }
                                 session = lib.session.clone().unwrap_or(session);
                             }
                             if session.me != me {
@@ -598,8 +609,9 @@ impl Library {
     }
 
     /// Reads again everything a page shows: the albums (and behind them
-    /// each album the list says moved), each album opened and each picture
-    /// read. Signed in but not yet confirmed, as when the server could not
+    /// each album the list says moved), each album opened or holding a
+    /// picture still being made (a job ending moves neither the album's
+    /// `updated_at` nor its count) and each picture read. Signed in but not yet confirmed, as when the server could not
     /// be reached at launch, it asks the server about the session again.
     pub fn refresh(&mut self, cx: &mut Context<Self>) {
         if !self.opening
@@ -614,7 +626,12 @@ impl Library {
         let albums: Vec<String> = self
             .details
             .values()
-            .filter(|d| self.opened.contains(&d.album.id))
+            .filter(|d| {
+                self.opened.contains(&d.album.id)
+                    || d.images
+                        .iter()
+                        .any(|i| !matches!(i.status, Status::Ready | Status::Failed))
+            })
             .map(|d| d.album.href.clone())
             .collect();
         for href in albums {
@@ -653,9 +670,16 @@ impl Library {
         };
         self.reading += 1;
         cx.spawn(async move |this, cx| {
+            let asked = session.clone();
             let answer = blocking(move || job(&session)).await;
             this.update(cx, |lib, cx| {
                 lib.reading = lib.reading.saturating_sub(1);
+                // Asked for an account signed out since: its answer is not
+                // this library's, nor its refusal.
+                if !lib.session.as_ref().is_some_and(|s| s.same_account(&asked)) {
+                    cx.defer(failed);
+                    return;
+                }
                 match answer {
                     Some(Ok(value)) => done(lib, value, cx),
                     failure => {
@@ -720,6 +744,7 @@ impl Library {
         }
         self.reading_ahead
             .extend(stale.iter().map(|(id, _)| id.clone()));
+        let asked = session.clone();
         cx.spawn(async move |this, cx| {
             let mut read = stream::iter(stale)
                 .map(|(id, href)| {
@@ -729,6 +754,9 @@ impl Library {
                 .buffer_unordered(READ_AHEAD);
             while let Some((id, detail)) = read.next().await {
                 let alive = this.update(cx, |lib, cx| {
+                    if !lib.session.as_ref().is_some_and(|s| s.same_account(&asked)) {
+                        return false;
+                    }
                     lib.reading_ahead.remove(&id);
                     // An error here is left for the page, which reads the
                     // album itself when it opens.
@@ -736,8 +764,9 @@ impl Library {
                         lib.landed(detail);
                         cx.notify();
                     }
+                    true
                 });
-                if alive.is_err() {
+                if !matches!(alive, Ok(true)) {
                     break;
                 }
             }

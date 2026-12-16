@@ -97,8 +97,21 @@ impl Cache {
         Some(bytes)
     }
 
+    /// Keeps a picture, unless the account's directory is gone: a fetch
+    /// that lands after the account signed out leaves nothing behind. The
+    /// directory is made by the account's other writes, which a session's
+    /// start begins with.
     pub fn keep_picture(&self, path: &str, bytes: &[u8]) {
-        write(&self.picture_file(path), bytes);
+        let pictures = self.dir.join("pictures");
+        if !self.dir.is_dir() {
+            return;
+        }
+        match fs::create_dir(&pictures) {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(_) => return,
+        }
+        write_in(&pictures, &self.picture_file(path), bytes);
     }
 
     fn picture_file(&self, path: &str) -> PathBuf {
@@ -189,6 +202,11 @@ fn write(file: &Path, bytes: &[u8]) {
     if fs::create_dir_all(dir).is_err() {
         return;
     }
+    write_in(dir, file, bytes);
+}
+
+/// `write`, in `dir`, which must already be there.
+fn write_in(dir: &Path, file: &Path, bytes: &[u8]) {
     let partial = dir.join(format!(".partial-{:016x}", fastrand::u64(..)));
     let written = fs::File::create(&partial)
         .and_then(|mut f| f.write_all(bytes))
@@ -234,9 +252,20 @@ mod tests {
     }
 
     #[test]
+    fn keeps_no_picture_once_cleared() {
+        let root = tempfile::tempdir().unwrap();
+        let cache = cache(root.path());
+        cache.keep_me(&Me::default());
+        cache.clear();
+        cache.keep_picture("/t/abc.webp", b"webp");
+        assert!(!cache.dir.exists(), "a late fetch made the directory again");
+    }
+
+    #[test]
     fn keeps_pictures_by_path() {
         let root = tempfile::tempdir().unwrap();
         let cache = cache(root.path());
+        cache.keep_me(&Me::default());
         assert!(cache.picture("/t/abc.webp").is_none());
         cache.keep_picture("/t/abc.webp", b"webp");
         assert_eq!(cache.picture("/t/abc.webp").as_deref(), Some(&b"webp"[..]));
@@ -255,6 +284,8 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let ada = cache(root.path());
         let bob = Cache::new(root.path(), "https://dither.example", "bob");
+        ada.keep_me(&Me::default());
+        bob.keep_me(&Me::default());
         ada.keep_picture("/t/abc.webp", b"ada's");
         assert!(bob.picture("/t/abc.webp").is_none());
         // The same server written with or without its slash.
@@ -268,6 +299,7 @@ mod tests {
     fn trims_the_oldest_read_first() {
         let root = tempfile::tempdir().unwrap();
         let cache = cache(root.path());
+        cache.keep_me(&Me::default());
         let day = std::time::Duration::from_secs(86_400);
         for (i, path) in ["/t/a", "/t/b", "/t/c", "/t/d"].iter().enumerate() {
             cache.keep_picture(path, &[0; 100]);
