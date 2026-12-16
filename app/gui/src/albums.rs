@@ -181,7 +181,9 @@ impl Render for AlbumsPage {
                     .on_click(|_, window, cx| new_album(window, cx)),
             );
         }
-        let mut collection = Collection::new("albums", &self.width).header(header);
+        let mut collection = Collection::new("albums", &self.width)
+            .under_bar()
+            .header(header);
         let rows = sending::rows(None, cx);
         if !rows.is_empty() {
             collection = collection.section(CollectionSection::rows(

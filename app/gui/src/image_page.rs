@@ -502,7 +502,7 @@ impl Render for ImagePage {
                 }
                 cx.stop_propagation();
             }))
-            .child(form.build(&look))
+            .child(form.build(&look).under_bar())
             .into_any_element()
     }
 }

@@ -2,12 +2,14 @@
 //! `cargo run -p dither-gui --example shot -- out.png`. It runs on the
 //! made-up albums (`DITHER_APP_DEMO`) unless `DITHER_APP_SHOT_LIVE` is set;
 //! `DITHER_APP_ROUTE` picks the page, `DITHER_APP_SHOT_TOUCH` draws a phone's
-//! layout and `DITHER_APP_SHOT_SIZE` (`390x844`) the window.
+//! layout, `DITHER_APP_SHOT_SIZE` (`390x844`) the window, and
+//! `DITHER_APP_SHOT_SCROLL` (`200`) how far the page is scrolled, in points.
 
 use std::error::Error;
 use std::time::Duration;
 
 use dither_gui::shell::{Route, Shell};
+use gpui::{MouseMoveEvent, PlatformInput, ScrollDelta, ScrollEvent, point};
 use koan_kit::app::AppContext;
 use koan_kit::raw::{HeadlessAppContext, px, size};
 use koan_kit::theme;
@@ -51,6 +53,10 @@ fn main() -> Result<(), Box<dyn Error>> {
         }
     });
 
+    let scroll = std::env::var("DITHER_APP_SHOT_SCROLL")
+        .ok()
+        .and_then(|by| by.parse::<f32>().ok());
+
     let mut shots = Vec::new();
     for dark in [true, false] {
         let route = route.clone();
@@ -71,6 +77,29 @@ fn main() -> Result<(), Box<dyn Error>> {
             cx.update_window(window.into(), |_, window, _| window.refresh())?;
         }
         cx.run_until_parked();
+        if let Some(by) = scroll {
+            let position = point(px(width / 2.0), px(height / 2.0));
+            let moved = PlatformInput::MouseMove(MouseMoveEvent {
+                position,
+                ..Default::default()
+            });
+            let scrolled = PlatformInput::Scroll(ScrollEvent {
+                position,
+                delta: ScrollDelta::Pixels(point(px(0.0), px(-by))),
+                ..Default::default()
+            });
+            for event in [moved, scrolled] {
+                cx.update_window(window.into(), |_, window, cx| {
+                    window.dispatch_event(event, cx);
+                })?;
+                cx.run_until_parked();
+            }
+            // Past the frost's fade.
+            std::thread::sleep(Duration::from_millis(600));
+            cx.advance_clock(Duration::from_secs(1));
+            cx.update_window(window.into(), |_, window, _| window.refresh())?;
+            cx.run_until_parked();
+        }
         shots.push(koan_kit::rgba(cx.capture_screenshot(window.into())?));
     }
 
