@@ -462,26 +462,36 @@ HEIC a JPEG with ImageIO. The copies are the app's, deleted once each is sent
 or put away, and what Photos could not hand over (an iCloud original while
 offline) is said. "from files" beside upload opens the Files app. The app
 runs no ffmpeg there, so the setting for converting videos here is not
-offered. "Share → dither" from Photos or another app (`app/ios/Share`) asks
-what the share is for while it copies it into the `group.cc.blit.dither`
-app group: a new album, the default, with a title and a caption for one
-picture or video or a description (Markdown) for several; or one of the
-account's albums, newest first, with a caption for one thing. The extension
-lists the albums with the session the app leaves in the group while it is
-signed in (`session.json`, readable by the app and its extension alone, and
-deleted at sign-out); without one it offers a new album only. Send opens
-dither at the share (`dither://shared/<share>`), which shows the album as it
-fills and, for one picture or video, its page once it is up, ready to share;
-where iOS will not open the app the extension says to open it. Once the app
-is in front (or already open beside it, which the extension tells) and
-signed in to an account that writes, it sends every share waiting, and one
-from an earlier extension, which asked nothing, makes an untitled album. A
-share stays in the app group until every file is sent, marked with the
-album it goes into, so one iOS stopped halfway is finished into the same
-album at the next launch, and one whose album could not be made is tried
-again. While anything is being sent the app holds a background task, so
-leaving it does not stop an upload at once; iOS ends that after a while, and
-the rest goes when the app is next in front. A share is sent as it came: a
+offered. "Share → dither" from Photos or another app (`app/ios/Share`)
+copies what it is handed into the `group.cc.blit.dither` app group, shows
+"opening dither…" and opens the app at the share
+(`dither://shared/<share>`); where iOS will not open the app it says to open
+it, and an app already open is told anyway. Once signed in to an account
+that writes, the app makes the share an untitled album and starts sending
+it at once, and opens its compose screen ("new post"): each picture or
+video as it arrives, with its upload's progress, each one able to be taken
+out; a new album, the default, with a title and a caption for one picture
+or video or a description (Markdown) for several; or one of the account's
+albums, newest first, with a caption for one thing. Post lands on the new
+album at once, and on the picture or video once it is up when it is the
+only one; into one of the account's albums, what was sent moves there once
+it is all up, and the album is shown. Discard, after asking, stops the
+uploads and deletes the album with whatever was sent. A share stays in the
+app group until it is posted, marked with its album and, once posted, with
+what it was posted as, so one iOS stopped halfway goes on at the next
+launch: into its album as asked, or back on the compose screen if it was
+not posted yet, as is one that arrived while signed out. An unposted album
+says "finish posting". While anything is being sent the app holds a
+background task, so leaving it does not stop an upload at once; iOS ends
+that after a while, and the rest goes when the app is next in front. On a
+picture or video's page "share" hands its page's address and its file (the
+display copy, a video's MP4, fetched when asked, with its progress and a
+stop) to the share sheet, so an app that posts links gets the address and
+one that posts media the file; a fetch that fails, runs past five minutes
+or is stopped hands over the address alone, and "share link" always does.
+While the server is still making it the page says so with its progress, is
+read again every five seconds while it shows, and offers the file once it
+is made. A public album's page has "share" for its address. A share is sent as it came: a
 HEIC is made a JPEG with ImageIO, and a video goes to the server as any
 video from a phone does. The sign-in offers dither.win's saved passwords from
 the system's AutoFill or a password manager: the app claims

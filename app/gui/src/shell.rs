@@ -20,6 +20,7 @@ use koan_kit::theme::{Icon, Look, Tone};
 
 use crate::album::AlbumPage;
 use crate::albums::AlbumsPage;
+use crate::compose::ComposePage;
 use crate::image_page::ImagePage;
 use crate::library::{Library, library};
 use crate::pictures::pictures;
@@ -31,8 +32,13 @@ use crate::sign_in::SignInPage;
 pub enum Route {
     Albums,
     Album(String),
-    Image { album: String, image: String },
+    Image {
+        album: String,
+        image: String,
+    },
     Settings,
+    /// A share from another app, to post (`crate::compose`).
+    Compose(String),
 }
 
 impl Route {
@@ -42,6 +48,7 @@ impl Route {
             Route::Album(_) => "album",
             Route::Image { .. } => "picture",
             Route::Settings => "settings",
+            Route::Compose(_) => "new post",
         }
     }
 
@@ -67,6 +74,7 @@ enum Showing {
     Albums,
     Album(Entity<AlbumPage>),
     Image(Entity<ImagePage>),
+    Compose(Entity<ComposePage>),
     Settings,
 }
 
@@ -212,6 +220,10 @@ impl Shell {
                 let (album, image) = (album.clone(), image.clone());
                 Showing::Image(cx.new(|cx| ImagePage::new(album, image, cx)))
             }
+            Route::Compose(name) => {
+                let name = name.clone();
+                Showing::Compose(cx.new(|cx| ComposePage::new(name, cx)))
+            }
             Route::Settings => Showing::Settings,
         }
     }
@@ -234,7 +246,7 @@ impl Shell {
         match self.route() {
             Route::Albums => self.library.update(cx, |lib, cx| lib.read_albums(cx)),
             Route::Settings => self.library.update(cx, |lib, cx| lib.look_for_tools(cx)),
-            Route::Album(_) | Route::Image { .. } => {}
+            Route::Album(_) | Route::Image { .. } | Route::Compose(_) => {}
         }
         cx.notify();
     }
@@ -337,6 +349,7 @@ fn view(showing: &Showing, shell: &Shell) -> AnyView {
         Showing::Albums => shell.albums.clone().into(),
         Showing::Album(page) => page.clone().into(),
         Showing::Image(page) => page.clone().into(),
+        Showing::Compose(page) => page.clone().into(),
         Showing::Settings => shell.settings.clone().into(),
     }
 }

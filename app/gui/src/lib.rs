@@ -8,6 +8,7 @@
 
 pub mod album;
 pub mod albums;
+pub mod compose;
 pub mod demo;
 pub mod image_page;
 pub mod library;
@@ -15,6 +16,7 @@ pub mod photos;
 pub mod pictures;
 pub mod sending;
 pub mod settings;
+pub mod share_out;
 pub mod shared;
 pub mod shell;
 pub mod sign_in;
@@ -43,6 +45,8 @@ pub fn install(cx: &mut App) {
     cx.set_global(library::Shared(library));
     let pictures = cx.new(|_| pictures::Pictures::new(demo));
     cx.set_global(pictures::Shared(pictures));
+    shared::install(cx);
+    share_out::install(cx);
 }
 
 /// The iOS app's entry point, called from its Swift `main`
@@ -57,6 +61,7 @@ pub extern "C" fn dither_gui_main() {
 pub fn run() {
     let application = koan_kit::app::platform::application().with_assets(theme::icons::Assets);
     photos::sweep();
+    share_out::sweep();
     // The share extension opens the app with the share it left, before the
     // app has started as well as after.
     #[cfg(target_os = "ios")]
@@ -66,7 +71,7 @@ pub fn run() {
         install(cx);
         #[cfg(target_os = "ios")]
         {
-            shared::install(cx);
+            shared::watch(cx);
             sending::keep_running(cx);
         }
         #[cfg(target_os = "macos")]

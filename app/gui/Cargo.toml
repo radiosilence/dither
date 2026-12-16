@@ -27,7 +27,7 @@ futures = "0.3"
 # Pictures decoded off the main thread for the renderer.
 image = { version = "0.25.1", default-features = false, features = ["png", "jpeg", "webp", "gif"] }
 smallvec = "1"
-# What "Share → dither" leaves beside a share, and the session it is handed.
+# What a share was posted as, kept beside it in the app group.
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 

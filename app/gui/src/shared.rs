@@ -1,41 +1,53 @@
-//! What "Share → dither" left for the app on iOS. The share extension
-//! (`app/ios/Share`) copies what it is handed into the app group: each share
-//! into a folder of its own under `Staging/`, named by a UUID, while the
-//! person says what it is for: a new album (its title, and a description
-//! when there are several things) or one of their albums, which it lists
-//! with the session the app hands it ([`hand_over`]), and a caption when
-//! there is one thing. That goes beside the files as `.intent.json`
-//! ([`Intent`]), and the folder is moved whole into `Inbox/`. The extension
-//! then opens `dither://shared/<name>` ([`share_named`]), and tells a running
-//! app with a Darwin notification too, in case the open is refused.
+//! What "Share → dither" leaves for the app on iOS, and posting it. The share
+//! extension (`app/ios/Share`) copies what it is handed into the app group,
+//! each share into a folder of its own under `Staging/`, named by a UUID,
+//! moves the folder whole into `Inbox/` and opens the app at
+//! `dither://shared/<name>` ([`share_named`]). It tells a running app with
+//! a Darwin notification too, in case the open is refused.
 //!
-//! The app, once in front and signed in to an account that writes, moves
-//! each share from `Inbox/` to `Sending/` and sends it, as its own copies
-//! (`Files::owned`), which the uploader deletes as each is sent. A share
-//! stays in `Sending/` until every file has gone, with `.album` naming the
-//! album it goes into once that is made, so a share iOS stopped the app
-//! halfway through is finished into the same album at the next launch, and
-//! one whose album could not be made is tried again. The share the app was
-//! opened for is shown: its album at once, and its picture or video once
-//! sent, when it is the only one. A share without an intent, from an earlier
-//! extension, goes into a new untitled album, as it always did.
+//! The app, once signed in to an account that writes, moves each share from
+//! `Inbox/` to `Sending/` ([`waiting`]), makes it an untitled album at once
+//! and starts sending its files there, as its own copies (`Files::owned`),
+//! which the uploader deletes as each is sent. `.album` beside the files
+//! names that album ([`mark`]). Meanwhile the compose screen
+//! (`crate::compose`) shows what is being sent, and the person titles and
+//! captions it, takes things out, or chooses one of their albums instead;
+//! "post" writes what they chose as `.intent.json` ([`Intent`]). Once every
+//! file is sent, a new album takes its title, description and caption, or
+//! what was sent moves into the album chosen and the temporary one is
+//! deleted; the folder goes, and the page posted to is shown, a video's
+//! while the server is still making it.
+//!
+//! A share stays in `Sending/` until then, so one iOS stopped the app
+//! halfway through goes on at the next launch: into its album, posted as it
+//! was asked, or back on the compose screen if it was not posted yet. Shares
+//! that arrive while signed out wait for the next sign-in, and one from an
+//! earlier extension, which named nothing, is composed like any other.
 
-use std::io::Write as _;
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, SystemTime};
 
+use dither_client::api::{Album, AlbumEdit, Error};
+use dither_client::upload::{Files, Phase};
+use futures::StreamExt as _;
+use futures::channel::mpsc;
+use koan_kit::app::platform::AppLifecyclePhase;
+use koan_kit::app::*;
 use serde::{Deserialize, Serialize};
+
+use crate::library::{Session, library};
+use crate::shell::{Route, go, showing, step};
+use crate::work::blocking;
 
 /// What marks the album a share goes into: its id, then its uploads address.
 const MARK: &str = ".album";
 
-/// What the person asked of a share in the extension.
+/// What the share was posted as. Its being there is what posted means.
 const INTENT: &str = ".intent.json";
 
-/// The session the extension lists albums with, in the group's top folder.
-const SESSION: &str = "session.json";
-
-/// More than any intent the extension writes: anything larger is not one.
+/// More than any intent the app writes: anything larger is not one.
 const INTENT_MAX: u64 = 256 * 1024;
 
 /// How old an unfinished copy in `Staging/` is before it counts as one the
@@ -49,13 +61,14 @@ pub struct Marked {
     pub uploads: String,
 }
 
-/// What the person asked of a share: where it goes, and the words for it.
+/// What a share was posted as: a new album, or one of the account's.
 /// `caption` is the one picture or video's, and is empty when several were
 /// shared; `description` is a new album's.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "lowercase")]
 pub enum Intent {
-    /// A new album, titled `title` (the server's own title when empty).
+    /// The album the share went into, titled `title` (left untitled when
+    /// empty).
     New {
         #[serde(default)]
         title: String,
@@ -64,11 +77,9 @@ pub enum Intent {
         #[serde(default)]
         caption: String,
     },
-    /// The account's album `id`, whose uploads go to `uploads`, as its
-    /// listing named them.
+    /// The account's album `id`, which what was sent moves into.
     Album {
         id: String,
-        uploads: String,
         #[serde(default)]
         caption: String,
     },
@@ -76,31 +87,12 @@ pub enum Intent {
 
 impl Intent {
     /// The intent written as `text`, when it is one: an album named by an
-    /// id the server could have made and an address on the server.
+    /// id the server could have made.
     pub fn parse(text: &str) -> Option<Intent> {
         let intent: Intent = serde_json::from_str(text).ok()?;
-        if let Intent::Album { id, uploads, .. } = &intent {
-            let id_ok =
-                id.len() <= 64 && !id.is_empty() && id.bytes().all(|b| b.is_ascii_alphanumeric());
-            let uploads_ok = uploads.starts_with('/') && !uploads.starts_with("//");
-            if !id_ok || !uploads_ok {
-                return None;
-            }
-        }
-        Some(intent)
-    }
-
-    pub fn title(&self) -> &str {
-        match self {
-            Intent::New { title, .. } => title,
-            Intent::Album { .. } => "",
-        }
-    }
-
-    pub fn description(&self) -> &str {
-        match self {
-            Intent::New { description, .. } => description,
-            Intent::Album { .. } => "",
+        match &intent {
+            Intent::Album { id, .. } if !album_id(id) => None,
+            _ => Some(intent),
         }
     }
 
@@ -110,16 +102,29 @@ impl Intent {
         }
     }
 
-    /// The album it names, when it names one.
-    pub fn album(&self) -> Option<Marked> {
-        match self {
-            Intent::Album { id, uploads, .. } => Some(Marked {
-                id: id.clone(),
-                uploads: uploads.clone(),
-            }),
-            Intent::New { .. } => None,
-        }
+    /// A new album's title and description, as an edit: `None` when it
+    /// changes nothing.
+    pub fn edit(&self) -> Option<AlbumEdit> {
+        let Intent::New {
+            title, description, ..
+        } = self
+        else {
+            return None;
+        };
+        let words = |s: &str| Some(s.trim().to_string()).filter(|s| !s.is_empty());
+        let edit = AlbumEdit {
+            title: words(title),
+            description: words(description),
+            ..AlbumEdit::default()
+        };
+        (edit.title.is_some() || edit.description.is_some()).then_some(edit)
     }
+}
+
+/// Whether `id` could be one of the server's album ids, which go into an
+/// address.
+fn album_id(id: &str) -> bool {
+    id.len() <= 64 && !id.is_empty() && id.bytes().all(|b| b.is_ascii_alphanumeric())
 }
 
 /// The share named by a link the extension opened the app with,
@@ -135,54 +140,14 @@ pub fn share_named(url: &str) -> Option<String> {
     uuid.then(|| name.to_string())
 }
 
-/// What the extension lists the account's albums with: the server, the
-/// session's token, and the albums' address there.
-#[derive(Debug, Serialize, PartialEq, Eq)]
-pub struct Handover<'a> {
-    pub server: &'a str,
-    pub token: &'a str,
-    pub albums: &'a str,
-}
-
-/// Hands the session to the extension in `group`, or takes it back with
-/// `None`. Written beside and moved into place, so the extension never
-/// reads half of one, and readable by this user alone.
-pub fn hand_over(group: &Path, session: Option<&Handover>) -> std::io::Result<()> {
-    let path = group.join(SESSION);
-    let Some(session) = session else {
-        return match std::fs::remove_file(&path) {
-            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
-            _ => Ok(()),
-        };
-    };
-    let next = group.join(format!(".{SESSION}.next"));
-    let _ = std::fs::remove_file(&next);
-    let mut file = {
-        let mut open = std::fs::OpenOptions::new();
-        open.write(true).create_new(true);
-        #[cfg(unix)]
-        std::os::unix::fs::OpenOptionsExt::mode(&mut open, 0o600);
-        open.open(&next)?
-    };
-    let written = serde_json::to_vec(session)
-        .map_err(std::io::Error::other)
-        .and_then(|json| file.write_all(&json))
-        .and_then(|()| file.sync_all())
-        .and_then(|()| std::fs::rename(&next, &path));
-    if written.is_err() {
-        let _ = std::fs::remove_file(&next);
-    }
-    written
-}
-
-/// One share to send: its folder under `Sending/`, its files in name order,
-/// its album once made, and what the person asked of it.
+/// One share in `Sending/`: its folder, the files it has still to send in
+/// name order, its album once made, and what it was posted as once it was.
 #[derive(Debug)]
 pub struct Waiting {
     pub folder: PathBuf,
     pub files: Vec<PathBuf>,
     pub album: Option<Marked>,
-    pub intent: Option<Intent>,
+    pub posted: Option<Intent>,
 }
 
 impl Waiting {
@@ -193,22 +158,12 @@ impl Waiting {
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_default()
     }
-
-    /// The album it goes into: the one made for it, or the one asked for.
-    pub fn destination(&self) -> Option<Marked> {
-        self.album.clone().or_else(|| self.intent.as_ref()?.album())
-    }
-
-    /// The caption for its one picture or video, when it is one and has one.
-    pub fn caption(&self) -> Option<String> {
-        let caption = self.intent.as_ref()?.caption().trim();
-        (self.files.len() == 1 && !caption.is_empty()).then(|| caption.to_string())
-    }
 }
 
 /// Moves what the extension finished into `Sending/` and lists the shares
-/// there that `busy` does not already hold. A share whose files have all
-/// gone is removed, and so is a copy in `Staging/` older than `stale`.
+/// there that `busy` does not already hold. A share with no files and no
+/// album is removed, and so is a copy in `Staging/` older than `stale`. One
+/// whose files have all been sent stays while it has an album, to be posted.
 pub fn waiting(group: &Path, busy: impl Fn(&Path) -> bool, stale: Duration) -> Vec<Waiting> {
     let sending = group.join("Sending");
     let _ = std::fs::create_dir_all(&sending);
@@ -228,52 +183,84 @@ pub fn waiting(group: &Path, busy: impl Fn(&Path) -> bool, stale: Duration) -> V
     }
     let mut waiting = Vec::new();
     for folder in folders(&sending) {
-        let mut files: Vec<PathBuf> = std::fs::read_dir(&folder)
-            .into_iter()
-            .flatten()
-            .flatten()
-            .map(|entry| entry.path())
-            .filter(|path| {
-                path.is_file()
-                    && !path
-                        .file_name()
-                        .is_some_and(|n| n.to_string_lossy().starts_with('.'))
-            })
-            .collect();
-        if files.is_empty() {
-            let _ = std::fs::remove_dir_all(&folder);
-            continue;
-        }
         if busy(&folder) {
             continue;
         }
-        files.sort();
+        let files = files_in(&folder);
         let album = read_mark(&folder);
-        let intent = read_intent(&folder);
+        if files.is_empty() && album.is_none() {
+            let _ = std::fs::remove_dir_all(&folder);
+            continue;
+        }
+        let posted = read_intent(&folder);
         waiting.push(Waiting {
             folder,
             files,
             album,
-            intent,
+            posted,
         });
     }
     waiting.sort_by(|a, b| a.folder.cmp(&b.folder));
     waiting
 }
 
+/// The files a share's folder still holds, in name order: what the app
+/// writes beside them starts with a dot.
+fn files_in(folder: &Path) -> Vec<PathBuf> {
+    let mut files: Vec<PathBuf> = std::fs::read_dir(folder)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|path| {
+            path.is_file()
+                && !path
+                    .file_name()
+                    .is_some_and(|n| n.to_string_lossy().starts_with('.'))
+        })
+        .collect();
+    files.sort();
+    files
+}
+
+/// `text` as `folder/name`, written beside and moved into place, so it is
+/// never read half written.
+fn write_whole(folder: &Path, name: &str, text: &[u8]) -> std::io::Result<()> {
+    let next = folder.join(format!("{name}.next"));
+    std::fs::write(&next, text)?;
+    std::fs::rename(&next, folder.join(name)).inspect_err(|_| {
+        let _ = std::fs::remove_file(&next);
+    })
+}
+
 /// Records the album the share in `folder` goes into.
 pub fn mark(folder: &Path, album: &Marked) -> std::io::Result<()> {
-    std::fs::write(
-        folder.join(MARK),
-        format!("{}\n{}\n", album.id, album.uploads),
+    write_whole(
+        folder,
+        MARK,
+        format!("{}\n{}\n", album.id, album.uploads).as_bytes(),
     )
+}
+
+/// Records that the share in `folder` was posted, as `intent`.
+pub fn write_intent(folder: &Path, intent: &Intent) -> std::io::Result<()> {
+    let json = serde_json::to_vec(intent).map_err(std::io::Error::other)?;
+    write_whole(folder, INTENT, &json)
+}
+
+/// Removes the share in `folder`: it was posted, or put away.
+pub fn remove(folder: &Path) -> std::io::Result<()> {
+    match std::fs::remove_dir_all(folder) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
+        _ => Ok(()),
+    }
 }
 
 fn read_mark(folder: &Path) -> Option<Marked> {
     let text = std::fs::read_to_string(folder.join(MARK)).ok()?;
     let mut lines = text.lines();
     let (id, uploads) = (lines.next()?.trim(), lines.next()?.trim());
-    (!id.is_empty() && !uploads.is_empty()).then(|| Marked {
+    (album_id(id) && uploads.starts_with('/') && !uploads.starts_with("//")).then(|| Marked {
         id: id.into(),
         uploads: uploads.into(),
     })
@@ -297,11 +284,85 @@ fn folders(dir: &Path) -> Vec<PathBuf> {
         .collect()
 }
 
-/// Watches for shares: when the app comes to the front, when it signs in,
-/// when the extension says one arrived, and when it opens the app for one.
-#[cfg(target_os = "ios")]
-pub fn install(cx: &mut koan_kit::app::App) {
-    ios::install(cx);
+/// A share the app has taken this run.
+#[derive(Debug, Clone)]
+pub struct Share {
+    pub name: String,
+    pub folder: PathBuf,
+    /// Its album, untitled until posted, once made.
+    pub album: Option<Marked>,
+    /// The uploads of its files this run, by the uploader's ids.
+    pub items: Vec<u64>,
+    /// What it was posted as, once it was.
+    pub posted: Option<Intent>,
+    /// Why it is stuck: its album could not be made, or posting it could
+    /// not be finished. It waits to be tried again.
+    pub problem: Option<String>,
+    /// How many of its uploads were sent when last looked, so its album is
+    /// read again as each arrives.
+    sent: usize,
+    /// Its posting is being finished.
+    finishing: bool,
+}
+
+/// The shares taken this run, for the compose screen to show.
+#[derive(Default)]
+pub struct Shares {
+    list: Vec<Share>,
+    /// The folders of shares posted or put away this run, which are not
+    /// taken again while their folders are being removed.
+    gone: HashSet<PathBuf>,
+    /// Whether the shares waiting have been looked at since signing in: the
+    /// first look opens the compose screen on one not posted yet.
+    looked: bool,
+}
+
+impl Shares {
+    pub fn get(&self, name: &str) -> Option<&Share> {
+        self.list.iter().find(|s| s.name == name)
+    }
+
+    fn get_mut(&mut self, name: &str) -> Option<&mut Share> {
+        self.list.iter_mut().find(|s| s.name == name)
+    }
+
+    /// The share not posted yet whose album is `album`.
+    pub fn unposted(&self, album: &str) -> Option<&Share> {
+        self.list
+            .iter()
+            .find(|s| s.posted.is_none() && s.album.as_ref().is_some_and(|a| a.id == album))
+    }
+
+    /// Whether `album` is a share's own, until it is posted: not one to
+    /// post another share to.
+    pub fn holds(&self, album: &str) -> bool {
+        self.list
+            .iter()
+            .any(|s| s.album.as_ref().is_some_and(|a| a.id == album))
+    }
+}
+
+struct Handle(Entity<Shares>);
+impl Global for Handle {}
+
+/// Sets up the shares, before anything asks for them.
+pub fn install(cx: &mut App) {
+    let shares = cx.new(|_| Shares::default());
+    cx.set_global(Handle(shares));
+}
+
+pub fn shares(cx: &App) -> Entity<Shares> {
+    cx.global::<Handle>().0.clone()
+}
+
+/// Where `arrived` tells the app.
+static ARRIVED: Mutex<Option<mpsc::UnboundedSender<()>>> = Mutex::new(None);
+
+/// The share the extension last opened the app for, until it is shown.
+static WANTED: Mutex<Option<String>> = Mutex::new(None);
+
+fn lock<T>(m: &'static Mutex<T>) -> MutexGuard<'static, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
 }
 
 /// Called by the Swift `main` when the extension posts that a share arrived,
@@ -309,390 +370,530 @@ pub fn install(cx: &mut koan_kit::app::App) {
 #[cfg(target_os = "ios")]
 #[unsafe(no_mangle)]
 pub extern "C" fn dither_share_arrived() {
-    ios::arrived();
+    arrived();
+}
+
+fn arrived() {
+    let tx = lock(&ARRIVED).clone();
+    if let Some(tx) = tx {
+        tx.unbounded_send(()).ok();
+    }
 }
 
 /// The links the app was opened with: the share the extension names, if it
-/// names one, is the one to show once sent. Called before the app has
-/// started as well as after.
-#[cfg(target_os = "ios")]
+/// names one, is the one to compose. Called before the app has started as
+/// well as after.
 pub fn opened(urls: Vec<String>) {
-    ios::opened(urls);
+    let Some(name) = urls.iter().rev().find_map(|url| share_named(url)) else {
+        return;
+    };
+    *lock(&WANTED) = Some(name);
+    arrived();
 }
 
-/// Hands `session` to the share extension, or takes it back with `None`,
-/// so it can list the account's albums. Only the iOS app has an extension.
-pub fn keep_session(session: Option<&crate::library::Session>) {
-    #[cfg(target_os = "ios")]
-    ios::keep_session(session);
-    #[cfg(not(target_os = "ios"))]
-    let _ = session;
+/// The app group's container, which the Swift `main` finds and passes on,
+/// since only the system knows where it is. Only the iOS app has one.
+fn group() -> Option<PathBuf> {
+    std::env::var_os("DITHER_SHARE_GROUP").map(PathBuf::from)
 }
 
-#[cfg(target_os = "ios")]
-mod ios {
-    use std::collections::HashSet;
-    use std::path::PathBuf;
-    use std::sync::{Mutex, MutexGuard};
+/// Whether shares can be sent now: signed in to an account that writes.
+fn ready(cx: &App) -> bool {
+    let lib = library(cx).read(cx);
+    !lib.demo && lib.session.is_some() && lib.writes()
+}
 
-    use dither_client::api::{Album, AlbumEdit, Image};
-    use dither_client::upload::{Files, Phase};
-    use futures::StreamExt as _;
-    use futures::channel::mpsc;
-    use koan_kit::app::App;
-    use koan_kit::app::platform::AppLifecyclePhase;
-
-    use super::{Handover, Marked, STALE, Waiting, hand_over, mark, share_named, waiting};
-    use crate::library::{Session, library};
-    use crate::shell::{Route, go, showing};
-    use crate::work::blocking;
-
-    /// The shares this run has handed to the uploader or is making an album
-    /// for, so a second look does not send them twice.
-    static BUSY: Mutex<Option<HashSet<PathBuf>>> = Mutex::new(None);
-
-    /// Where `arrived` tells the app.
-    static ARRIVED: Mutex<Option<mpsc::UnboundedSender<()>>> = Mutex::new(None);
-
-    /// The share the extension last opened the app for, until it is shown.
-    static WANTED: Mutex<Option<String>> = Mutex::new(None);
-
-    /// The shares this run has started sending, followed until their files
-    /// are on the server: to show the album of one the extension opens the
-    /// app for after it was started, and to caption and show a lone picture
-    /// or video once sent.
-    static FOLLOWED: Mutex<Vec<Followed>> = Mutex::new(Vec::new());
-
-    struct Followed {
-        /// The share's folder name.
-        name: String,
-        album: String,
-        /// Its uploads' items.
-        items: Vec<u64>,
-        /// The caption for its one picture or video.
-        caption: Option<String>,
-        /// Whether its album was opened for it, so it is shown once sent.
-        shown: bool,
-    }
-
-    fn lock<T>(m: &'static Mutex<T>) -> MutexGuard<'static, T> {
-        m.lock().unwrap_or_else(|e| e.into_inner())
-    }
-
-    fn busy() -> MutexGuard<'static, Option<HashSet<PathBuf>>> {
-        lock(&BUSY)
-    }
-
-    pub fn arrived() {
-        let tx = lock(&ARRIVED).clone();
-        if let Some(tx) = tx {
-            tx.unbounded_send(()).ok();
-        }
-    }
-
-    pub fn opened(urls: Vec<String>) {
-        let Some(name) = urls.iter().rev().find_map(|url| share_named(url)) else {
-            return;
-        };
-        *lock(&WANTED) = Some(name);
-        arrived();
-    }
-
-    /// The app group's container, which the Swift `main` finds and passes
-    /// on, since only the system knows where it is.
-    fn group() -> Option<PathBuf> {
-        std::env::var_os("DITHER_SHARE_GROUP").map(PathBuf::from)
-    }
-
-    pub fn keep_session(session: Option<&Session>) {
-        let Some(group) = group() else { return };
-        let server = session.map(|s| s.client.server().as_str().trim_end_matches('/').to_string());
-        let handover = session.zip(server.as_deref()).and_then(|(s, server)| {
-            Some(Handover {
-                server,
-                token: s.client.token()?,
-                albums: &s.me.links.albums,
-            })
-        });
-        if let Err(e) = hand_over(&group, handover.as_ref()) {
-            eprintln!("dither: handing the session to the share extension: {e}");
-        }
-    }
-
-    /// Whether shares can be sent now: signed in to an account that writes.
-    fn ready(cx: &App) -> bool {
-        let lib = library(cx).read(cx);
-        !lib.demo && lib.session.is_some() && lib.writes()
-    }
-
-    pub fn install(cx: &mut App) {
-        let (tx, mut rx) = mpsc::unbounded();
-        *lock(&ARRIVED) = Some(tx);
-        cx.spawn(async move |cx| {
-            while rx.next().await.is_some() {
-                cx.update(|cx| {
-                    show_wanted(cx);
-                    collect(cx);
-                });
-            }
-        })
-        .detach();
-        cx.on_app_lifecycle(|phase, cx| {
-            if matches!(
-                phase,
-                AppLifecyclePhase::Foreground | AppLifecyclePhase::Active
-            ) {
+/// Takes shares as they come: when the app comes to the front, when it
+/// signs in, when the extension says one arrived, and when it opens the app
+/// for one; and follows each until it is posted.
+pub fn watch(cx: &mut App) {
+    let (tx, mut rx) = mpsc::unbounded();
+    *lock(&ARRIVED) = Some(tx);
+    cx.spawn(async move |cx| {
+        while rx.next().await.is_some() {
+            cx.update(|cx| {
+                show_wanted(cx);
                 collect(cx);
-            }
-        })
-        .detach();
-        let mut was_ready = false;
-        let library = library(cx);
-        cx.observe(&library, move |_, cx| {
-            let now = ready(cx);
-            if now && !was_ready {
-                collect(cx);
-            } else if !now && was_ready {
-                // Signing out drops the uploads, which delete the copies they
-                // held; whatever is still in `Sending/` goes at the next
-                // sign-in.
-                busy().take();
-                lock(&FOLLOWED).clear();
-            }
-            was_ready = now;
-            cx.defer(follow);
-        })
-        .detach();
-        collect(cx);
-    }
-
-    /// Sends what is waiting. Nothing is sent while signed out: it waits in
-    /// the app group.
-    fn collect(cx: &mut App) {
-        if !ready(cx) {
-            return;
+            });
         }
-        let Some(group) = group() else { return };
-        let held = busy().clone().unwrap_or_default();
-        cx.spawn(async move |cx| {
-            let shares = blocking(move || waiting(&group, |f| held.contains(f), STALE))
-                .await
-                .unwrap_or_default();
-            cx.update(|cx| send(shares, cx));
-        })
-        .detach();
-    }
+    })
+    .detach();
+    cx.on_app_lifecycle(|phase, cx| {
+        if matches!(
+            phase,
+            AppLifecyclePhase::Foreground | AppLifecyclePhase::Active
+        ) {
+            collect(cx);
+        }
+    })
+    .detach();
+    let mut was_ready = false;
+    let lib = library(cx);
+    cx.observe(&lib, move |_, cx| {
+        let now = ready(cx);
+        if now && !was_ready {
+            collect(cx);
+        } else if !now && was_ready {
+            // Signing out drops the uploads; the shares are taken again at
+            // the next sign-in, from what is left in `Sending/`.
+            shares(cx).update(cx, |s, cx| {
+                s.list.clear();
+                s.looked = false;
+                cx.notify();
+            });
+        }
+        was_ready = now;
+        cx.defer(follow);
+    })
+    .detach();
+    collect(cx);
+}
 
-    /// Each share into its album: the one made for it, the one asked for,
-    /// or a new one. The share the extension opened the app for is shown;
-    /// without one, the last share new this time, as before there was one.
-    fn send(shares: Vec<Waiting>, cx: &mut App) {
-        let wanted = lock(&WANTED).clone();
-        let last_new = shares.iter().rposition(|s| s.album.is_none());
-        for (n, share) in shares.into_iter().enumerate() {
-            if !busy().get_or_insert_default().insert(share.folder.clone()) {
+/// Takes what is waiting. Nothing is taken while signed out: it waits in the
+/// app group.
+fn collect(cx: &mut App) {
+    if !ready(cx) {
+        return;
+    }
+    let Some(group) = group() else { return };
+    let held: HashSet<PathBuf> = {
+        let s = shares(cx).read(cx);
+        s.list
+            .iter()
+            .map(|share| share.folder.clone())
+            .chain(s.gone.iter().cloned())
+            .collect()
+    };
+    cx.spawn(async move |cx| {
+        let found = blocking(move || waiting(&group, |f| held.contains(f), STALE))
+            .await
+            .unwrap_or_default();
+        cx.update(|cx| take(found, cx));
+    })
+    .detach();
+}
+
+/// Each share found into its album, made for it now when it has none; and
+/// the compose screen opened on the share the extension opened the app for,
+/// or, on the first look since signing in, on one not posted yet.
+fn take(found: Vec<Waiting>, cx: &mut App) {
+    if !ready(cx) {
+        return;
+    }
+    let entity = shares(cx);
+    let mut fresh = Vec::new();
+    let first_look = entity.update(cx, |s, cx| {
+        for w in found {
+            if s.list.iter().any(|x| x.folder == w.folder) || s.gone.contains(&w.folder) {
                 continue;
             }
-            let show = match &wanted {
-                Some(name) => *name == share.name(),
-                None => Some(n) == last_new,
-            };
-            match share.destination() {
-                Some(album) => start(share, album, show, cx),
-                None => make_album(share, show, cx),
-            }
+            let name = w.name();
+            fresh.push((name.clone(), w.files, w.album.is_some()));
+            s.list.push(Share {
+                name,
+                folder: w.folder,
+                album: w.album,
+                items: Vec::new(),
+                posted: w.posted,
+                problem: None,
+                sent: 0,
+                finishing: false,
+            });
+        }
+        cx.notify();
+        !std::mem::replace(&mut s.looked, true)
+    });
+    for (name, files, marked) in fresh {
+        if marked {
+            start(&name, files, cx);
+        } else {
+            make_album(&name, files, cx);
         }
     }
+    if !show_wanted(cx) && first_look && !matches!(showing(cx), Some(Route::Compose(_))) {
+        let next = entity
+            .read(cx)
+            .list
+            .iter()
+            .find(|s| s.posted.is_none())
+            .map(|s| s.name.clone());
+        if let Some(name) = next {
+            go(Route::Compose(name), cx);
+        }
+    }
+    follow(cx);
+}
 
-    /// A new album for `share`, titled as asked and described, marked on
-    /// the share so it is not made twice, and then sent to.
-    fn make_album(share: Waiting, show: bool, cx: &mut App) {
-        let title = share
-            .intent
-            .as_ref()
-            .map(|i| i.title().trim().to_string())
-            .unwrap_or_default();
-        let description = share
-            .intent
-            .as_ref()
-            .map(|i| i.description().trim().to_string())
-            .unwrap_or_default();
-        let again = share.folder.clone();
-        library(cx).update(cx, |lib, cx| {
-            lib.create_album_or(
-                title,
-                Files::default(),
-                cx,
-                move |album, cx| {
-                    let marked = Marked {
-                        id: album.id.clone(),
-                        uploads: album.uploads.clone(),
-                    };
-                    let folder = share.folder.clone();
-                    let kept = marked.clone();
-                    cx.spawn(async move |_| {
-                        blocking(move || mark(&folder, &kept)).await;
-                    })
-                    .detach();
-                    if !description.is_empty() {
-                        describe(album, description, cx);
+/// The compose screen on the share the extension opened the app for, once
+/// it has been taken. False while it has not.
+fn show_wanted(cx: &mut App) -> bool {
+    let Some(wanted) = lock(&WANTED).clone() else {
+        return false;
+    };
+    if shares(cx).read(cx).get(&wanted).is_none() {
+        return false;
+    }
+    lock(&WANTED).take();
+    go(Route::Compose(wanted), cx);
+    true
+}
+
+/// An untitled album for share `name`, marked on its folder so it is not
+/// made twice, and then sent `files`.
+fn make_album(name: &str, files: Vec<PathBuf>, cx: &mut App) {
+    let (made, failed) = (name.to_string(), name.to_string());
+    library(cx).update(cx, |lib, cx| {
+        lib.create_album_or(
+            String::new(),
+            Files::default(),
+            cx,
+            move |album, cx| {
+                let marked = Marked {
+                    id: album.id,
+                    uploads: album.uploads,
+                };
+                let Some(folder) = shares(cx).read(cx).get(&made).map(|s| s.folder.clone()) else {
+                    // Put away while its album was made.
+                    delete_album(marked.id, cx);
+                    return;
+                };
+                let kept = marked.clone();
+                cx.spawn(async move |cx| {
+                    if let Some(Err(e)) = blocking(move || mark(&folder, &kept)).await {
+                        eprintln!("dither: marking a share's album: {e}");
                     }
-                    start(share, marked, show, cx);
-                },
-                move |_| {
-                    busy().get_or_insert_default().remove(&again);
-                },
-            )
-        });
-    }
+                    cx.update(|cx| {
+                        let taken = shares(cx).update(cx, |s, cx| {
+                            let share = s.get_mut(&made)?;
+                            share.album = Some(marked.clone());
+                            cx.notify();
+                            Some(())
+                        });
+                        match taken {
+                            Some(()) => start(&made, files, cx),
+                            None => delete_album(marked.id, cx),
+                        }
+                    });
+                })
+                .detach();
+            },
+            move |cx| {
+                shares(cx).update(cx, |s, cx| {
+                    if let Some(share) = s.get_mut(&failed) {
+                        share.problem = Some("its album couldn't be made".into());
+                        cx.notify();
+                    }
+                });
+            },
+        )
+    });
+}
 
-    fn describe(album: Album, description: String, cx: &mut App) {
-        let edit = AlbumEdit {
-            description: Some(description),
-            ..AlbumEdit::default()
-        };
-        let href = album.href.clone();
-        library(cx).update(cx, |lib, cx| {
-            lib.call(
-                cx,
-                move |s| s.client.edit_album(&album, &edit),
-                move |lib, (), cx| lib.read_album(&href, cx),
-            );
-        });
-    }
-
-    /// Sends `share` into `album`, opening the album when it is to be shown,
-    /// and follows a share of one picture or video to caption and show it.
-    fn start(share: Waiting, album: Marked, show: bool, cx: &mut App) {
-        let name = share.name();
-        let caption = share.caption();
-        let files = Files {
-            paths: share.files,
+/// Sends `files` into share `name`'s album, and reads the album for the
+/// compose screen.
+fn start(name: &str, files: Vec<PathBuf>, cx: &mut App) {
+    let entity = shares(cx);
+    let Some(album) = entity.read(cx).get(name).and_then(|s| s.album.clone()) else {
+        return;
+    };
+    let Some(uploads) = library(cx).read(cx).uploads().cloned() else {
+        return;
+    };
+    let to = Album {
+        id: album.id.clone(),
+        uploads: album.uploads,
+        ..Album::default()
+    };
+    let items = uploads.add(
+        &to,
+        Files {
+            paths: files,
             as_recorded: None,
             owned: true,
-        };
-        let lib = library(cx);
-        let Some(uploads) = lib.read(cx).uploads().cloned() else {
-            busy().get_or_insert_default().remove(&share.folder);
-            return;
-        };
-        let to = Album {
-            id: album.id.clone(),
-            uploads: album.uploads,
-            ..Album::default()
-        };
-        let items = uploads.add(&to, files);
-        let show = take_wanted(&name) || show;
-        if show {
-            go(Route::Album(album.id.clone()), cx);
+        },
+    );
+    entity.update(cx, |s, cx| {
+        if let Some(share) = s.get_mut(name) {
+            share.items.extend(items);
+            cx.notify();
         }
-        lock(&FOLLOWED).push(Followed {
-            name,
-            album: album.id,
-            items,
-            caption,
-            shown: show,
-        });
-    }
+    });
+    read_album(&album.id, cx);
+}
 
-    /// Whether `name` is the share the extension opened the app for, which
-    /// is then no longer waited for.
-    fn take_wanted(name: &str) -> bool {
-        let mut wanted = lock(&WANTED);
-        let is = wanted.as_deref() == Some(name);
-        if is {
-            wanted.take();
+fn read_album(id: &str, cx: &mut App) {
+    library(cx).update(cx, |lib, cx| {
+        let href = lib
+            .album(id)
+            .map(|a| a.href.clone())
+            .unwrap_or_else(|| album_at(id).href);
+        lib.read_album(&href, cx);
+    });
+}
+
+fn delete_album(id: String, cx: &mut App) {
+    library(cx).update(cx, |lib, cx| {
+        lib.call(
+            cx,
+            move |s| gone_is_fine(s.client.delete_album(&album_at(&id))),
+            |lib, (), cx| lib.read_albums(cx),
+        );
+    });
+}
+
+/// Album `id` as far as asking the server about it goes: its address is
+/// the one every album has, as the album page reads one by.
+fn album_at(id: &str) -> Album {
+    Album {
+        id: id.to_string(),
+        href: format!("/api/albums/{id}"),
+        ..Album::default()
+    }
+}
+
+fn gone_is_fine(done: Result<(), Error>) -> Result<(), Error> {
+    match done {
+        Err(Error::NotFound) => Ok(()),
+        done => done,
+    }
+}
+
+/// Posts share `name` as `intent`: a new album's title and description are
+/// set at once, and the rest is done once every file is sent.
+pub fn post(name: &str, intent: Intent, cx: &mut App) {
+    let entity = shares(cx);
+    let Some(share) = entity.read(cx).get(name).cloned() else {
+        return;
+    };
+    let Some(album) = share.album else { return };
+    if let Some(edit) = intent.edit() {
+        library(cx).update(cx, |lib, cx| lib.edit_album(&album.id, edit, cx));
+    }
+    entity.update(cx, |s, cx| {
+        if let Some(share) = s.get_mut(name) {
+            share.posted = Some(intent.clone());
+            share.problem = None;
+            cx.notify();
         }
-        is
-    }
+    });
+    let folder = share.folder;
+    cx.spawn(async move |cx| {
+        if let Some(Err(e)) = blocking(move || write_intent(&folder, &intent)).await {
+            eprintln!("dither: keeping what a share was posted as: {e}");
+        }
+        cx.update(follow);
+    })
+    .detach();
+}
 
-    /// The extension opened the app for a share already being sent: its
-    /// album is shown now.
-    fn show_wanted(cx: &mut App) {
-        let Some(wanted) = lock(&WANTED).clone() else {
-            return;
-        };
-        let album = {
-            let mut followed = lock(&FOLLOWED);
-            let Some(share) = followed.iter_mut().find(|f| f.name == wanted) else {
-                return;
-            };
-            share.shown = true;
-            share.album.clone()
-        };
-        take_wanted(&wanted);
-        go(Route::Album(album), cx);
+/// Puts share `name` away: its uploads stopped, its album deleted with
+/// whatever was sent into it, and its folder removed.
+pub fn discard(name: &str, cx: &mut App) {
+    let entity = shares(cx);
+    let Some(share) = entity.read(cx).get(name).cloned() else {
+        return;
+    };
+    entity.update(cx, |s, cx| {
+        s.list.retain(|x| x.name != share.name);
+        s.gone.insert(share.folder.clone());
+        cx.notify();
+    });
+    let lib = library(cx);
+    if let Some(uploads) = lib.read(cx).uploads().cloned() {
+        for id in &share.items {
+            uploads.cancel(*id);
+        }
     }
+    let (folder, album) = (share.folder, share.album);
+    lib.update(cx, |lib, cx| {
+        lib.call(
+            cx,
+            move |s| {
+                if let Some(album) = album {
+                    gone_is_fine(s.client.delete_album(&album_at(&album.id)))?;
+                }
+                // Left when it could not be removed: it comes back at the
+                // next launch, to be put away again.
+                remove(&folder).map_err(|e| Error::Answer(e.to_string()))
+            },
+            |lib, (), cx| lib.read_albums(cx),
+        );
+    });
+}
 
-    /// Captions and shows each followed share's picture or video once it is
-    /// on the server, and stops following one that failed or was put away.
-    fn follow(cx: &mut App) {
-        let lib = library(cx);
-        let items = lib
-            .read(cx)
-            .uploads()
-            .map(|u| u.items())
+/// Tries share `name` again after what stopped it: its album made, or its
+/// posting finished.
+pub fn retry(name: &str, cx: &mut App) {
+    let entity = shares(cx);
+    let Some(share) = entity.read(cx).get(name).cloned() else {
+        return;
+    };
+    entity.update(cx, |s, cx| {
+        if let Some(share) = s.get_mut(name) {
+            share.problem = None;
+            cx.notify();
+        }
+    });
+    if share.album.is_some() {
+        follow(cx);
+        return;
+    }
+    let (name, folder) = (share.name, share.folder);
+    cx.spawn(async move |cx| {
+        let files = blocking(move || files_in(&folder))
+            .await
             .unwrap_or_default();
-        let mut sent = Vec::new();
-        lock(&FOLLOWED).retain(|f| {
-            let phases: Vec<&Phase> = f
+        cx.update(|cx| make_album(&name, files, cx));
+    })
+    .detach();
+}
+
+/// Reads each share's album again as its files arrive, and finishes posting
+/// each posted share once every file is sent.
+fn follow(cx: &mut App) {
+    let Some(items) = library(cx).read(cx).uploads().map(|u| u.items()) else {
+        return;
+    };
+    let mut reread = Vec::new();
+    let mut done = Vec::new();
+    shares(cx).update(cx, |s, cx| {
+        let mut changed = false;
+        for share in &mut s.list {
+            let Some(album) = &share.album else { continue };
+            // An upload no longer listed ended and was put away.
+            let phases: Vec<&Phase> = share
                 .items
                 .iter()
                 .filter_map(|id| items.iter().find(|i| i.id == *id))
                 .map(|i| &i.phase)
                 .collect();
-            if let ([Phase::Done { image }], [_]) = (phases.as_slice(), f.items.as_slice()) {
-                sent.push((f.album.clone(), image.clone(), f.caption.clone(), f.shown));
-                return false;
+            let sent = phases
+                .iter()
+                .filter(|p| matches!(p, Phase::Done { .. }))
+                .count();
+            if sent != share.sent {
+                share.sent = sent;
+                reread.push(album.id.clone());
+                changed = true;
             }
-            phases.iter().any(|phase| !phase.ended())
-        });
-        for (album, image, caption, shown) in sent {
-            let route = Route::Image {
-                album,
-                image: image.clone(),
-            };
-            let Some(caption) = caption else {
-                if shown {
-                    show_sent(route, cx);
-                }
-                continue;
-            };
-            // A picture just sent has not been read, so its address is the
-            // one every picture has, as `image_page` reads one by.
-            let image = Image {
-                href: format!("/api/images/{image}"),
-                ..Image::default()
-            };
-            let (after, failed) = (route.clone(), route);
-            lib.update(cx, |lib, cx| {
-                lib.call_or(
-                    cx,
-                    move |s| s.client.set_caption(&image, &caption),
-                    move |_, (), cx| {
-                        if shown {
-                            cx.defer(move |cx| show_sent(after, cx));
-                        }
-                    },
-                    move |cx| {
-                        if shown {
-                            show_sent(failed, cx);
-                        }
-                    },
-                );
-            });
+            let over = phases.iter().all(|p| p.ended());
+            let failed = phases.iter().any(|p| matches!(p, Phase::Failed(_)));
+            if share.posted.is_some()
+                && over
+                && !failed
+                && !share.finishing
+                && share.problem.is_none()
+            {
+                share.finishing = true;
+                done.push(share.clone());
+                changed = true;
+            }
+        }
+        if changed {
+            cx.notify();
+        }
+    });
+    for id in reread {
+        read_album(&id, cx);
+    }
+    for share in done {
+        finish(share, cx);
+    }
+}
+
+/// Finishes posting `share`, every file of which is sent, then shows what
+/// it was posted to if its compose screen still shows.
+fn finish(share: Share, cx: &mut App) {
+    let (Some(album), Some(intent)) = (share.album, share.posted) else {
+        return;
+    };
+    let (name, stuck) = (share.name.clone(), share.name);
+    let folder = share.folder;
+    library(cx).update(cx, |lib, cx| {
+        lib.call_or(
+            cx,
+            move |s| {
+                let route = posted(s, &album.id, &intent)?;
+                remove(&folder).map_err(|e| Error::Answer(e.to_string()))?;
+                Ok(route)
+            },
+            move |lib, route, cx| {
+                lib.refresh(cx);
+                cx.defer(move |cx| finished(&name, route, cx));
+            },
+            move |cx| {
+                shares(cx).update(cx, |s, cx| {
+                    if let Some(share) = s.get_mut(&stuck) {
+                        share.finishing = false;
+                        share.problem = Some("posting it couldn't be finished".into());
+                        cx.notify();
+                    }
+                });
+            },
+        );
+    });
+}
+
+/// What posting the share whose album is `album` as `intent` leaves to do
+/// once its files are on the server, and the page to show for it: the one
+/// picture or video posted into a new album, the new album with several,
+/// or the album they were moved to.
+fn posted(s: &Session, album: &str, intent: &Intent) -> Result<Option<Route>, Error> {
+    let detail = match s.client.album(&album_at(album).href) {
+        Ok(detail) => detail,
+        // Deleted meanwhile, elsewhere: nothing is left to post.
+        Err(Error::NotFound) => return Ok(None),
+        Err(e) => return Err(e),
+    };
+    let caption = intent.caption().trim();
+    if let ([one], false) = (detail.images.as_slice(), caption.is_empty()) {
+        s.client.set_caption(one, caption)?;
+    }
+    match intent {
+        Intent::New { .. } => {
+            if let Some(edit) = intent.edit() {
+                s.client.edit_album(&detail.album, &edit)?;
+            }
+            Ok(Some(match detail.images.as_slice() {
+                [one] => Route::Image {
+                    album: detail.album.id.clone(),
+                    image: one.id.clone(),
+                },
+                _ => Route::Album(detail.album.id.clone()),
+            }))
+        }
+        Intent::Album { id, .. } => {
+            let ids: Vec<String> = detail.images.iter().map(|i| i.id.clone()).collect();
+            if !ids.is_empty() {
+                s.client.move_images(&s.me, &ids, Some(id), "")?;
+            }
+            gone_is_fine(s.client.delete_album(&detail.album))?;
+            Ok(Some(Route::Album(id.clone())))
         }
     }
+}
 
-    /// Shows a share's picture or video, sent, if its album is still what
-    /// shows: someone who has moved on is not taken back.
-    fn show_sent(route: Route, cx: &mut App) {
-        let Route::Image { album, .. } = &route else {
-            return;
-        };
-        if showing(cx) == Some(Route::Album(album.clone())) {
-            go(route, cx);
+/// Share `name` is posted and its folder gone: it is let go, and what it
+/// was posted to shown in place of its compose screen, or of its new album,
+/// if that still shows.
+fn finished(name: &str, route: Option<Route>, cx: &mut App) {
+    shares(cx).update(cx, |s, cx| {
+        if let Some(folder) = s.get(name).map(|share| share.folder.clone()) {
+            s.gone.insert(folder);
         }
+        s.list.retain(|x| x.name != name);
+        cx.notify();
+    });
+    let Some(route) = route else { return };
+    let here = showing(cx);
+    // A new album was shown as soon as it was posted: its one picture or
+    // video takes its place once there.
+    let posted_into = match &route {
+        Route::Image { album, .. } => here == Some(Route::Album(album.clone())),
+        _ => false,
+    };
+    if here == Some(Route::Compose(name.to_string())) || posted_into {
+        step(route, cx);
     }
 }
 
@@ -710,6 +911,13 @@ mod tests {
         folder
     }
 
+    fn marked(id: &str) -> Marked {
+        Marked {
+            id: id.into(),
+            uploads: format!("/api/albums/{id}/uploads"),
+        }
+    }
+
     #[test]
     fn a_finished_share_is_moved_to_sending_and_listed_in_order() {
         let group = tempfile::tempdir().unwrap();
@@ -718,48 +926,62 @@ mod tests {
         let shares = waiting(group.path(), |_| false, STALE);
         assert_eq!(shares.len(), 2);
         assert!(shares[0].folder.ends_with("Sending/a"));
+        assert_eq!(shares[0].name(), "a");
         assert!(shares[1].files[0].ends_with("1.jpg"));
-        assert!(shares.iter().all(|s| s.album.is_none()));
+        assert!(
+            shares
+                .iter()
+                .all(|s| s.album.is_none() && s.posted.is_none())
+        );
         assert_eq!(fs::read_dir(group.path().join("Inbox")).unwrap().count(), 0);
     }
 
     #[test]
-    fn a_share_being_sent_is_not_listed_again() {
+    fn a_share_being_sent_is_not_listed_again_nor_removed() {
         let group = tempfile::tempdir().unwrap();
-        let folder = share(&group.path().join("Sending"), "a", &["1.jpg"]);
+        let folder = share(&group.path().join("Sending"), "a", &[]);
         assert!(waiting(group.path(), |f| f == folder, STALE).is_empty());
-        assert!(folder.exists(), "kept while it is sent");
+        assert!(folder.exists(), "kept while it is being posted");
     }
 
     #[test]
     fn a_marked_share_goes_on_into_its_album() {
         let group = tempfile::tempdir().unwrap();
         let folder = share(&group.path().join("Sending"), "a", &["2.jpg"]);
-        let album = Marked {
-            id: "w1xn5c".into(),
-            uploads: "/api/albums/w1xn5c/uploads".into(),
-        };
-        mark(&folder, &album).unwrap();
+        mark(&folder, &marked("w1xn5c")).unwrap();
         let shares = waiting(group.path(), |_| false, STALE);
         assert_eq!(shares.len(), 1);
-        assert_eq!(shares[0].album.as_ref(), Some(&album));
+        assert_eq!(shares[0].album, Some(marked("w1xn5c")));
         assert_eq!(shares[0].files.len(), 1, "the mark is not a file to send");
     }
 
     #[test]
-    fn a_share_with_nothing_left_to_send_is_removed() {
+    fn a_share_sent_whole_but_not_posted_stays_to_be_posted() {
         let group = tempfile::tempdir().unwrap();
         let folder = share(&group.path().join("Sending"), "a", &[]);
-        mark(
-            &folder,
-            &Marked {
-                id: "a".into(),
-                uploads: "/u".into(),
-            },
-        )
-        .unwrap();
-        assert!(waiting(group.path(), |_| true, STALE).is_empty());
+        mark(&folder, &marked("w1xn5c")).unwrap();
+        let shares = waiting(group.path(), |_| false, STALE);
+        assert_eq!(shares.len(), 1);
+        assert!(shares[0].files.is_empty());
+        assert!(folder.exists());
+    }
+
+    #[test]
+    fn a_share_with_nothing_to_send_and_no_album_is_removed() {
+        let group = tempfile::tempdir().unwrap();
+        let folder = share(&group.path().join("Sending"), "a", &[]);
+        assert!(waiting(group.path(), |_| false, STALE).is_empty());
         assert!(!folder.exists());
+    }
+
+    #[test]
+    fn a_mark_naming_an_unlikely_album_is_none() {
+        let group = tempfile::tempdir().unwrap();
+        let folder = share(&group.path().join("Sending"), "a", &["1.jpg"]);
+        for text in ["../x\n/u\n", "w1xn5c\n//elsewhere.test/u\n", "w1xn5c\n"] {
+            fs::write(folder.join(MARK), text).unwrap();
+            assert_eq!(read_mark(&folder), None, "{text}");
+        }
     }
 
     #[test]
@@ -780,43 +1002,64 @@ mod tests {
     }
 
     #[test]
+    fn a_posted_share_reads_back_as_posted_and_nothing_is_left_beside_it() {
+        let group = tempfile::tempdir().unwrap();
+        let folder = share(&group.path().join("Sending"), "a", &["1.jpg"]);
+        mark(&folder, &marked("w1xn5c")).unwrap();
+        let intent = Intent::New {
+            title: "the sea".into(),
+            description: String::new(),
+            caption: "a gull".into(),
+        };
+        write_intent(&folder, &intent).unwrap();
+        write_intent(&folder, &intent).unwrap();
+        let shares = waiting(group.path(), |_| false, STALE);
+        assert_eq!(shares[0].posted.as_ref(), Some(&intent));
+        assert_eq!(shares[0].files.len(), 1, "the intent is not a file to send");
+        let names: Vec<String> = fs::read_dir(&folder)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(names.len(), 3, "{names:?}");
+        remove(&folder).unwrap();
+        remove(&folder).unwrap();
+        assert!(!folder.exists());
+    }
+
+    #[test]
     fn an_intent_for_a_new_album_reads_with_its_words() {
         let intent = Intent::parse(
-            r#"{"kind":"new","title":"the sea","description":"*waves*","caption":""}"#,
+            r#"{"kind":"new","title":" the sea ","description":"*waves*","caption":""}"#,
         )
         .unwrap();
-        assert_eq!(intent.title(), "the sea");
-        assert_eq!(intent.description(), "*waves*");
-        assert_eq!(intent.album(), None);
+        let edit = intent.edit().unwrap();
+        assert_eq!(edit.title.as_deref(), Some("the sea"));
+        assert_eq!(edit.description.as_deref(), Some("*waves*"));
         let bare = Intent::parse(r#"{"kind":"new"}"#).unwrap();
-        assert_eq!((bare.title(), bare.caption()), ("", ""));
+        assert_eq!(bare.caption(), "");
+        assert!(bare.edit().is_none(), "an untitled album stays as it is");
     }
 
     #[test]
-    fn an_intent_for_an_album_names_it() {
-        let intent = Intent::parse(
-            r#"{"kind":"album","id":"w1xn5c","uploads":"/api/albums/w1xn5c/uploads","caption":"hi"}"#,
-        )
-        .unwrap();
+    fn an_intent_for_an_album_names_it_and_edits_nothing() {
+        let intent = Intent::parse(r#"{"kind":"album","id":"w1xn5c","caption":"hi"}"#).unwrap();
         assert_eq!(
-            intent.album(),
-            Some(Marked {
+            intent,
+            Intent::Album {
                 id: "w1xn5c".into(),
-                uploads: "/api/albums/w1xn5c/uploads".into(),
-            })
+                caption: "hi".into()
+            }
         );
-        assert_eq!(intent.caption(), "hi");
-        assert_eq!(intent.title(), "");
+        assert!(intent.edit().is_none());
     }
 
     #[test]
-    fn an_intent_naming_an_unlikely_album_or_address_is_none() {
+    fn an_intent_naming_an_unlikely_album_is_none() {
         for text in [
-            r#"{"kind":"album","id":"../x","uploads":"/api/albums/x/uploads"}"#,
-            r#"{"kind":"album","id":"","uploads":"/api/albums/x/uploads"}"#,
-            r#"{"kind":"album","id":"w1xn5c","uploads":"//elsewhere.test/u"}"#,
-            r#"{"kind":"album","id":"w1xn5c","uploads":"https://elsewhere.test/u"}"#,
-            r#"{"kind":"album","id":"w1xn5c"}"#,
+            r#"{"kind":"album","id":"../x"}"#,
+            r#"{"kind":"album","id":""}"#,
+            r#"{"kind":"album","id":"a/b"}"#,
+            r#"{"kind":"album"}"#,
             r#"{"kind":"delete"}"#,
             "not json",
         ] {
@@ -844,70 +1087,5 @@ mod tests {
         ] {
             assert_eq!(share_named(&url), None, "{url}");
         }
-    }
-
-    #[test]
-    fn a_share_reads_its_intent_and_captions_only_one_thing() {
-        let group = tempfile::tempdir().unwrap();
-        let one = share(&group.path().join("Inbox"), "a", &["1.jpg"]);
-        fs::write(one.join(INTENT), r#"{"kind":"new","caption":" a gull "}"#).unwrap();
-        let two = share(&group.path().join("Inbox"), "b", &["1.jpg", "2.jpg"]);
-        fs::write(two.join(INTENT), r#"{"kind":"new","caption":"two"}"#).unwrap();
-        let shares = waiting(group.path(), |_| false, STALE);
-        assert_eq!(shares[0].files.len(), 1, "the intent is not a file to send");
-        assert_eq!(shares[0].caption().as_deref(), Some("a gull"));
-        assert_eq!(shares[0].name(), "a");
-        assert_eq!(shares[1].caption(), None);
-    }
-
-    #[test]
-    fn a_share_goes_into_the_album_made_for_it_before_the_one_asked_for() {
-        let group = tempfile::tempdir().unwrap();
-        let folder = share(&group.path().join("Sending"), "a", &["1.jpg"]);
-        fs::write(
-            folder.join(INTENT),
-            r#"{"kind":"album","id":"asked","uploads":"/api/albums/asked/uploads"}"#,
-        )
-        .unwrap();
-        let asked = &waiting(group.path(), |_| false, STALE)[0];
-        assert_eq!(asked.destination().unwrap().id, "asked");
-        let made = Marked {
-            id: "made".into(),
-            uploads: "/api/albums/made/uploads".into(),
-        };
-        mark(&folder, &made).unwrap();
-        let marked = &waiting(group.path(), |_| false, STALE)[0];
-        assert_eq!(marked.destination(), Some(made));
-    }
-
-    #[test]
-    fn the_session_is_handed_over_for_this_user_alone_and_taken_back() {
-        let group = tempfile::tempdir().unwrap();
-        let path = group.path().join(SESSION);
-        let session = Handover {
-            server: "https://dither.test",
-            token: "secret",
-            albums: "/api/albums",
-        };
-        hand_over(group.path(), Some(&session)).unwrap();
-        hand_over(group.path(), Some(&session)).unwrap();
-        let read: serde_json::Value =
-            serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
-        assert_eq!(read["token"], "secret");
-        assert_eq!(read["albums"], "/api/albums");
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt as _;
-            let mode = fs::metadata(&path).unwrap().permissions().mode();
-            assert_eq!(mode & 0o777, 0o600);
-        }
-        assert_eq!(
-            fs::read_dir(group.path()).unwrap().count(),
-            1,
-            "nothing left beside it"
-        );
-        hand_over(group.path(), None).unwrap();
-        assert!(!path.exists());
-        hand_over(group.path(), None).unwrap();
     }
 }

@@ -4,9 +4,10 @@
 // functions called here are declared in Bridge.h.
 //
 // It also holds what Rust asks of UIKit that GPUI does not offer: Apple's
-// Photos picker, for choosing what to upload (`gui::photos`), and the
-// background task that keeps uploads going when the app leaves the front
-// (`gui::sending::keep_running`).
+// Photos picker, for choosing what to upload (`gui::photos`); the share
+// sheet, for posting a picture, video or album elsewhere (`gui::share_out`);
+// and the background task that keeps uploads going when the app leaves the
+// front (`gui::sending::keep_running`).
 
 import PhotosUI
 import UIKit
@@ -45,6 +46,19 @@ private final class Copies: @unchecked Sendable {
     }
 }
 
+/// The controller in front, to present over.
+@MainActor
+private func topController() -> UIViewController? {
+    let windows = UIApplication.shared.connectedScenes
+        .compactMap { $0 as? UIWindowScene }
+        .flatMap(\.windows)
+    var top = (windows.first { $0.isKeyWindow } ?? windows.first)?.rootViewController
+    while let presented = top?.presentedViewController {
+        top = presented
+    }
+    return top
+}
+
 /// Apple's Photos picker. It runs outside the app, so it asks for no access
 /// to the library. In its compatible mode it hands over a HEIC photo as a
 /// JPEG and an HEVC video as H.264; asked for originals, it hands over what
@@ -63,23 +77,11 @@ private final class PhotoPicker: NSObject {
         configuration.selection = .ordered
         let picker = PHPickerViewController(configuration: configuration)
         picker.delegate = self
-        guard let top = Self.top() else {
+        guard let top = topController() else {
             dither_photos_picked(nil, 0)
             return
         }
         top.present(picker, animated: true)
-    }
-
-    /// The controller in front, to present over.
-    private static func top() -> UIViewController? {
-        let windows = UIApplication.shared.connectedScenes
-            .compactMap { $0 as? UIWindowScene }
-            .flatMap(\.windows)
-        var top = (windows.first { $0.isKeyWindow } ?? windows.first)?.rootViewController
-        while let presented = top?.presentedViewController {
-            top = presented
-        }
-        return top
     }
 
     /// What to ask a provider for: a video as a movie, a picture as a JPEG
@@ -149,6 +151,45 @@ func ditherPickPhotos(_ originals: Bool) {
     }
 }
 
+/// The system's share sheet with `link`, a page's address, and `file`, a
+/// copy of the picture or video made to be shared, when there is one: an app
+/// that posts links (Narwhal) takes the address, and one that posts media
+/// (WhatsApp) the file, as real media. The file is handed over by its URL so
+/// it is streamed, and its folder is deleted once the sheet is done with it.
+/// Called by Rust on the main thread.
+@_cdecl("dither_share")
+func ditherShare(_ link: UnsafePointer<CChar>, _ file: UnsafePointer<CChar>?) {
+    let link = String(cString: link)
+    let file = file.map { URL(fileURLWithPath: String(cString: $0)) }
+    MainActor.assumeIsolated {
+        var items: [Any] = []
+        if let url = URL(string: link) {
+            items.append(url)
+        }
+        if let file {
+            items.append(file)
+        }
+        let done: @Sendable () -> Void = {
+            if let file {
+                try? FileManager.default.removeItem(at: file.deletingLastPathComponent())
+            }
+        }
+        guard !items.isEmpty, let top = topController() else {
+            return done()
+        }
+        let sheet = UIActivityViewController(activityItems: items, applicationActivities: nil)
+        sheet.completionWithItemsHandler = { _, _, _, _ in done() }
+        if let popover = sheet.popoverPresentationController {
+            // On an iPad it stands over the middle of the window.
+            popover.sourceView = top.view
+            popover.sourceRect = CGRect(
+                x: top.view.bounds.midX, y: top.view.bounds.midY, width: 1, height: 1)
+            popover.permittedArrowDirections = []
+        }
+        top.present(sheet, animated: true)
+    }
+}
+
 /// The background task held while anything is being sent, so leaving the
 /// app does not stop an upload at once. The system ends it after a while,
 /// and the uploads go on when the app is next in front.
@@ -186,7 +227,7 @@ func ditherUploadsEnd() {
 
 /// The app group "Share → dither" leaves its shares in (`Share/`). Only the
 /// system knows where its container is, so it is found here and handed to
-/// Rust, which sends the shares and hands the extension its session
+/// Rust, which sends the shares and opens its compose screen on them
 /// (`app/gui/src/shared.rs`); the extension's notification that one arrived
 /// is passed on as it comes. It opens the app at `dither://shared/<share>`
 /// (Info.plist's URL type), which GPUI hands to Rust.

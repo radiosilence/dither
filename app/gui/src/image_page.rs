@@ -8,14 +8,19 @@ use koan_kit::app::*;
 use koan_kit::components::sheet::{self, Confirm};
 use koan_kit::components::{
     Button, ButtonKind, CopyText, Cover, EmptyState, FieldState, Form, FormRow, FormSection,
-    InputEvent, Stack, Text, TextArea,
+    InputEvent, ProgressBar, ProgressRow, Spinner, Stack, Text, TextArea, form_buttons,
 };
 use koan_kit::theme::{Icon, Look, Space, Tone, TypeRole};
 
 use crate::albums::art;
 use crate::library::{Library, library};
 use crate::pictures::pictures;
-use crate::shell::{Route, back, step};
+use crate::share_out::{self, SHARES, outbound};
+use crate::shell::{Route, back, showing, step};
+
+/// How often a picture or video the server is still making is read again
+/// while it shows, besides what the change feed says.
+const POLL: std::time::Duration = std::time::Duration::from_secs(5);
 
 pub struct ImagePage {
     album: String,
@@ -24,6 +29,8 @@ pub struct ImagePage {
     caption: Option<Entity<FieldState>>,
     /// Where ← and → are heard, while the caption is not being typed in.
     focus: FocusHandle,
+    /// Reading it again while the server makes it.
+    poll: Option<Task<()>>,
     _watch: Vec<Subscription>,
 }
 
@@ -38,6 +45,7 @@ impl ImagePage {
         let watch = vec![
             cx.observe(&library, |_, _, cx| cx.notify()),
             cx.observe(&pictures(cx), |_, _, cx| cx.notify()),
+            cx.observe(&outbound(cx), |_, _, cx| cx.notify()),
         ];
         read_image(&library, &album, &id, cx);
         Self {
@@ -46,8 +54,84 @@ impl ImagePage {
             library,
             caption: None,
             focus: cx.focus_handle(),
+            poll: None,
             _watch: watch,
         }
+    }
+
+    /// Reads the picture again every [`POLL`] while the server is making
+    /// it and its page is the one showing, until it is made or fails.
+    fn keep_polling(&mut self, making: bool, cx: &mut Context<Self>) {
+        if !making {
+            self.poll = None;
+            return;
+        }
+        if self.poll.is_some() {
+            return;
+        }
+        self.poll = Some(cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(POLL).await;
+                let read = this.update(cx, |page, cx| {
+                    let here = Route::Image {
+                        album: page.album.clone(),
+                        image: page.id.clone(),
+                    };
+                    if showing(cx) == Some(here) {
+                        page.reload(cx);
+                    }
+                });
+                if read.is_err() {
+                    break;
+                }
+            }
+        }));
+    }
+
+    /// Sending it on to another app: its page's address, and its file
+    /// once the server has made it, with the file's fetch while it runs.
+    fn share(&self, image: &Image, look: &Look, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if !SHARES || image.status == Status::Failed {
+            return None;
+        }
+        if let Some(f) = outbound(cx)
+            .read(cx)
+            .fetching
+            .as_ref()
+            .filter(|f| f.image == image.id)
+        {
+            let detail = match f.whole {
+                Some(whole) => format!("{} of {}", human(f.got), human(whole)),
+                None => human(f.got),
+            };
+            let fraction = f.whole.filter(|w| *w > 0).map(|w| f.got as f32 / w as f32);
+            return Some(
+                ProgressRow::new("share-fetching", "getting the file to share")
+                    .detail(format!("{detail} · stop to share the link alone"))
+                    .fraction(fraction)
+                    .on_stop(|_, _, cx| share_out::stop(cx))
+                    .into_any_element(),
+            );
+        }
+        let link = image.share.page.clone();
+        let link_button = Button::new("share-link", ButtonKind::Bordered)
+            .icon(Icon::Share)
+            .label("share link")
+            .on_click(move |_, _, cx| share_out::link(&link, cx))
+            .into_any_element();
+        let ready = share_out::has_file(image);
+        let file = image.clone();
+        let file_button = Button::new("share-file", ButtonKind::Prominent)
+            .icon(Icon::Share)
+            .label(if ready {
+                "share"
+            } else {
+                "share: ready when processed"
+            })
+            .disabled(!ready)
+            .on_click(move |_, _, cx| share_out::file(&file, cx))
+            .into_any_element();
+        Some(form_buttons(vec![file_button, link_button], look))
     }
 
     /// The pictures before and after this one in its album's order.
@@ -213,17 +297,13 @@ impl Render for ImagePage {
                 ),
                 Tone::Bad,
             )),
-            _ => {
-                let progress = lib.progress.get(&image.id).copied().or(image.progress);
-                Some((
-                    match progress {
-                        Some(p) => format!("the server is making it: {}%", p / 10),
-                        None => "the server is making it".to_string(),
-                    },
-                    Tone::Muted,
-                ))
-            }
+            // Shown below with its progress.
+            _ => None,
         };
+        let making = !matches!(image.status, Status::Ready | Status::Failed);
+        let progress = making
+            .then(|| lib.progress.get(&image.id).copied().or(image.progress))
+            .flatten();
         let caption = self.caption(&image, window, cx);
         if image.is_video() && image.status == Status::Ready {
             status = Some((
@@ -231,6 +311,28 @@ impl Render for ImagePage {
                 Tone::Muted,
             ));
         }
+        self.keep_polling(making, cx);
+        let making = making.then(|| {
+            let what = if image.is_video() { "video" } else { "picture" };
+            let line = match progress {
+                Some(p) => format!("processing the {what} on the server: {}%", p / 10),
+                None => format!("processing the {what} on the server"),
+            };
+            Stack::column()
+                .space(Space::Xs)
+                .child(
+                    Stack::row()
+                        .space(Space::S)
+                        .items_center()
+                        .child(Spinner::new(look.spaced(16.0)).announced("making", &line))
+                        .child(Text::new(TypeRole::Control).tone(Tone::Muted).child(line)),
+                )
+                .children(
+                    progress
+                        .map(|p| ProgressBar::new("making-progress", Some(f32::from(p) / 1000.0))),
+                )
+        });
+        let share = self.share(&image, &look, cx);
         let pager = self.pager(cx);
         let head = Stack::column()
             .space(Space::S)
@@ -240,6 +342,8 @@ impl Render for ImagePage {
             .children(
                 status.map(|(text, tone)| Text::new(TypeRole::Control).tone(tone).child(text)),
             )
+            .children(making)
+            .children(share)
             .children(
                 image
                     .converted_note()
