@@ -1,25 +1,67 @@
 #!/usr/bin/env bash
-#MISE description="Notarise the app's DMG with Apple and staple the ticket"
+#MISE description="Notarise a signed DMG with Apple, resumably, and staple the ticket"
+#USAGE arg "<dmg>" help="The DMG to submit; stapled in place"
 #
-# Submits app/target/bundle/dither.dmg, which `app:bundle` signed with a
-# Developer ID, waits for Apple's answer and staples the ticket to the DMG, so
-# Gatekeeper opens it offline. Needs APPLE_API_KEY_PATH (the .p8),
-# APPLE_API_KEY_ID and APPLE_API_ISSUER_ID: an App Store Connect key. Prints
-# Apple's log and fails unless the submission is accepted.
+# Submits the DMG under a name made of its contents' hash, waits for Apple's
+# answer and staples the ticket, so Gatekeeper opens it offline. A run that
+# finds a submission of that name in progress or accepted takes it rather than
+# submitting again, so re-running after a timeout costs no second place in
+# Apple's queue.
+#
+# Speaks to Apple through rcodesign (apple-codesign), so it runs on Linux as
+# well as macOS. Needs APPLE_API_KEY_PATH (the .p8), APPLE_API_KEY_ID and
+# APPLE_API_ISSUER_ID: an App Store Connect key. Fails, with Apple's log,
+# unless the submission is accepted.
 set -euo pipefail
-# Run from anywhere: by mise, or by CI without it.
-cd "$(dirname "$0")/../../app"
+dmg=${usage_dmg:-${1:?the DMG to notarise}}
 : "${APPLE_API_KEY_PATH:?}" "${APPLE_API_KEY_ID:?}" "${APPLE_API_ISSUER_ID:?}"
-dmg=target/bundle/dither.dmg
-auth=(--key "$APPLE_API_KEY_PATH" --key-id "$APPLE_API_KEY_ID" --issuer "$APPLE_API_ISSUER_ID")
-result=$(xcrun notarytool submit "$dmg" "${auth[@]}" --wait --timeout 60m --output-format json)
-id=$(plutil -extract id raw -o - - <<<"$result")
-status=$(plutil -extract status raw -o - - <<<"$result")
-if [ "$status" != Accepted ]; then
-    xcrun notarytool log "$id" "${auth[@]}" || true
-    echo "notarising $dmg: $status" >&2
-    exit 1
+
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+hash=$(openssl dgst -sha256 -r "$dmg" | cut -c1-12)
+name="dither-$hash.dmg"
+cp "$dmg" "$work/$name"
+rcodesign encode-app-store-connect-api-key --output-path "$work/key.json" \
+    "$APPLE_API_ISSUER_ID" "$APPLE_API_KEY_ID" "$APPLE_API_KEY_PATH"
+auth=(--api-key-file "$work/key.json")
+
+# Apple's recent submissions, newest first, one a line: id, date, name, type
+# and status, in lower case ("in progress" is two words). The awk programs read
+# to the end: rcodesign panics on a closed pipe.
+submissions() { rcodesign notary-list "${auth[@]}"; }
+
+id=$(submissions | awk -v name="$name" '
+    !found && $3 == name && ($5 == "accepted" || $5 " " $6 == "in progress") { print $1; found = 1 }')
+if [ -n "$id" ]; then
+    echo "$name: picking up submission $id"
+else
+    # rcodesign logs the submission's id on stderr as it creates it.
+    id=$(rcodesign notary-submit "${auth[@]}" "$work/$name" 2>&1 | tee /dev/stderr \
+        | sed -n 's/.*created submission ID: \([-0-9a-fA-F]*\).*/\1/p')
+    [ -n "$id" ] || { echo "::error::$name: rcodesign made no submission"; exit 1; }
+    echo "$name: submitted as $id"
 fi
-xcrun stapler staple "$dmg"
-xcrun stapler validate "$dmg"
+
+# Returns when the submission ends, or fails at the timeout (170 minutes) with
+# it still in progress; the status is asked for either way.
+rcodesign notary-wait "${auth[@]}" --max-wait-seconds 10200 "$id" || true
+status=$(submissions | awk -v id="$id" '$1 == id { $1 = $2 = $3 = $4 = ""; sub(/^ +/, ""); print }')
+case "$status" in
+    accepted) ;;
+    "in progress")
+        echo "::error::$name: Apple has not finished with submission $id. Re-run to keep waiting on it."
+        exit 1
+        ;;
+    *)
+        echo "::error::$name: submission $id finished as ${status:-an unknown status}"
+        rcodesign notary-log "${auth[@]}" "$id" || true
+        exit 1
+        ;;
+esac
+
+rcodesign staple "$work/$name"
+# Read whole before searching, for the same panic.
+info=$(rcodesign print-signature-info "$work/$name")
+grep -q 'slot: Ticket' <<<"$info" || { echo "::error::no ticket stapled to $name"; exit 1; }
+cp "$work/$name" "$dmg"
 echo "notarised and stapled $dmg"

@@ -28,7 +28,7 @@ An image host: axum, askama, Datastar and Tailwind, with images in an S3 bucket 
 
 ## Releasing
 
-`mise run release patch|minor|major` (or an exact `X.Y.Z`) branches from main, bumps `Cargo.toml` and `Cargo.lock`, `deploy/pulumi/package.json` and its lockfile, and `APP_VERSION` in `deploy/pulumi/src/versions.ts`, turns the unreleased fragments into the version and opens the release PR. Merging it is the release: CI pushes the image's semver tags, publishes the Pulumi package, then creates the GitHub release. `gh workflow run ci-cd.yml` on main retries a release that failed part way. The Release workflow (`gh workflow run release.yml`) needs a `RELEASE_TOKEN` secret, since a pull request opened with the workflow token runs no CI.
+`mise run release patch|minor|major` (or an exact `X.Y.Z`) branches from main, bumps `Cargo.toml` and `Cargo.lock`, `deploy/pulumi/package.json` and its lockfile, and `APP_VERSION` in `deploy/pulumi/src/versions.ts`, and the app's version (`mise-tasks/release/bump`), turns the unreleased fragments into the version and opens the release PR. Merging it is the release: CI pushes the image's semver tags, publishes the Pulumi package, then creates the GitHub release once Apple has notarised the Mac app, and moves the Homebrew cask to it. Every other push to main that touches the app replaces the `main-build` prerelease, which the app's updater (koan-kit's, `gui::updates`) reads by that tag, its title and the name `Dither.dmg`, so none of the three can change. `gh workflow run ci-cd.yml` on main retries a release that failed part way. The Release workflow (`gh workflow run release.yml`) needs a `RELEASE_TOKEN` secret, since a pull request opened with the workflow token runs no CI.
 
 ## CI/CD
 

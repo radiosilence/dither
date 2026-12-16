@@ -375,6 +375,12 @@ impl Render for Shell {
                     library.update(cx, |lib, cx| lib.dismiss_problem(cx))
                 })
             });
+        let notice = library.notice.clone().map(|notice| {
+            let library = self.library.clone();
+            Banner::new(Icon::Info, notice, Tone::Muted).action("dismiss", move |_, _, cx| {
+                library.update(cx, |lib, cx| lib.dismiss_notice(cx))
+            })
+        });
         div()
             .id("shell")
             .relative()
@@ -387,6 +393,7 @@ impl Render for Shell {
             .clear_of_system(Clear::Keyboard, window)
             .child(self.toolbar(window, cx))
             .children(problem)
+            .children(notice)
             .child(
                 // Files dragged from outside light the page they would land
                 // in, only while they can: signed in, with writes allowed.

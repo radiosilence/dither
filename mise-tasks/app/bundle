@@ -2,10 +2,14 @@
 #MISE description="Package the app for macOS: a signed dither.app in a DMG"
 #
 # Builds the release binary and packages it as app/target/bundle/dither.app
-# and dither.dmg. Signed with DITHER_SIGN_IDENTITY when it names a Developer
+# and Dither.dmg. Signed with DITHER_SIGN_IDENTITY when it names a Developer
 # ID (with the hardened runtime and a timestamp, as notarising needs), and
 # ad hoc otherwise, which runs on the machine that built it and, once
 # Gatekeeper is told, on others. Notarising is `mise run app:notarise`.
+#
+# DITHER_APP_VERSION names a build from main (0.20.1-main.412). A bundle's
+# short version is numbers alone, so it is the release the build leads to, and
+# the build number carries the run (0.20.1.412).
 #
 # GPUI compiles its Metal shaders at build time, which needs Xcode's Metal
 # toolchain; `--features runtime-shaders` builds without it.
@@ -15,10 +19,15 @@ cd "$(dirname "$0")/../../app"
 [ "$(uname -s)" = Darwin ] || { echo "app:bundle: macOS only" >&2; exit 1; }
 export MACOSX_DEPLOYMENT_TARGET=26.0
 version=$(grep '^version' Cargo.toml | head -1 | cut -d'"' -f2)
+build=$version
+if [ -n "${DITHER_APP_VERSION:-}" ]; then
+    version=${DITHER_APP_VERSION%%-*}
+    build="$version.${DITHER_APP_VERSION##*.}"
+fi
 cargo build --release --locked -p dither-gui
 out=target/bundle
 app="$out/dither.app"
-rm -rf "$app" "$out/dither.dmg"
+rm -rf "$app" "$out/Dither.dmg"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp target/release/dither "$app/Contents/MacOS/dither"
 cp gui/packaging/AppIcon.icns "$app/Contents/Resources/"
@@ -33,7 +42,7 @@ cat > "$app/Contents/Info.plist" <<PLIST
     <key>CFBundleDisplayName</key><string>dither</string>
     <key>CFBundlePackageType</key><string>APPL</string>
     <key>CFBundleShortVersionString</key><string>${version}</string>
-    <key>CFBundleVersion</key><string>${version}</string>
+    <key>CFBundleVersion</key><string>${build}</string>
     <key>CFBundleIconFile</key><string>AppIcon</string>
     <key>LSApplicationCategoryType</key><string>public.app-category.photography</string>
     <key>LSMinimumSystemVersion</key><string>${MACOSX_DEPLOYMENT_TARGET}</string>
@@ -58,15 +67,15 @@ ln -s /Applications "$stage/Applications"
 # hdiutil fails now and then on a busy machine ("Resource busy"), so it is
 # given three tries, saying why each failed.
 for try in 1 2 3; do
-    if hdiutil create -volname dither -srcfolder "$stage" -fs HFS+ -format UDZO "$out/dither.dmg"; then
+    if hdiutil create -volname dither -srcfolder "$stage" -fs HFS+ -format UDZO "$out/Dither.dmg"; then
         break
     fi
     echo "hdiutil failed (try $try)" >&2
     [ "$try" = 3 ] && exit 1
-    rm -f "$out/dither.dmg"
+    rm -f "$out/Dither.dmg"
     sleep 5
 done
 case "$id" in
-    "Developer ID Application"*) codesign --force --timestamp --sign "$id" "$out/dither.dmg" ;;
+    "Developer ID Application"*) codesign --force --timestamp --sign "$id" "$out/Dither.dmg" ;;
 esac
-echo "built $app and $out/dither.dmg (dither $version)"
+echo "built $app and $out/Dither.dmg (dither $build)"

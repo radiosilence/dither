@@ -12,7 +12,21 @@ and converts files before sending them:
 built with [koan-kit](https://github.com/radiosilence/koan/tree/main/crates/koan-kit)
 on GPUI. `ios` holds the Xcode project and the share extension.
 
-## Running
+## Installing on a Mac
+
+```sh
+brew install --cask radiosilence/tap/dither        # releases
+brew install --cask radiosilence/tap/dither@main   # each change to main
+```
+
+Or take `Dither.dmg` from a [release](https://github.com/radiosilence/dither/releases).
+It needs macOS 26 on Apple silicon. However it was installed, the app downloads new
+versions and installs them as it quits; Settings turns that off, or switches between
+releases and builds from main.
+
+On Linux, build it from source. On iOS, it is on TestFlight.
+
+## Running from source
 
 From this directory:
 
@@ -35,14 +49,19 @@ Read from `config.toml`, then `config.local.toml`, then
 
 ## Building for macOS
 
-`mise run app:bundle` makes `target/bundle/dither.app` and `dither.dmg`. CI builds
-the DMG on every change to the app, as the `dither-macos` artifact, and uses these
-secrets when they are set:
+`mise run app:bundle` makes `target/bundle/dither.app` and `Dither.dmg`, signed ad
+hoc unless `DITHER_SIGN_IDENTITY` names a Developer ID. CI builds the DMG on every
+change to the app, as the `dither-macos` artifact. On main it is also notarised, and
+published as the rolling `main-build` prerelease or with the version's release.
+
+The app shares the server's version. A build from main is the next patch's
+prerelease, such as `0.20.1-main.412`.
 
 | Secrets | |
 |---|---|
-| `MACOS_CERTIFICATE_P12`, `MACOS_CERTIFICATE_PASSWORD` | Sign with the Developer ID rather than ad hoc. |
-| `APPLE_API_KEY_P8`, `APPLE_API_KEY_ID`, `APPLE_API_ISSUER_ID` | Notarise, on main. |
+| `MACOS_CERTIFICATE_P12`, `MACOS_CERTIFICATE_PASSWORD` | Sign with the Developer ID. |
+| `APPLE_API_KEY_P8`, `APPLE_API_KEY_ID`, `APPLE_API_ISSUER_ID` | Notarise. Publishing needs these and the certificate. |
+| `RELEASE_TOKEN` | Publish builds from main and write the casks. It needs write access to this repository and `radiosilence/homebrew-tap`. |
 
 ## Building for iOS
 

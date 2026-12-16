@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+#MISE description="Move the app's version with the server's, for `mise run release`"
+#MISE hide=true
+#USAGE arg "<version>"
+#USAGE arg "<current>"
+set -euo pipefail
+version=${usage_version:-${1:?the new version}}
+sed -i.bak "s/^version = \"[^\"]*\"/version = \"$version\"/" app/Cargo.toml
+# The app's own two entries, by hand: `cargo update` would fetch koan and GPUI.
+awk -v version="$version" '
+  /^name = / { own = ($0 == "name = \"dither-client\"" || $0 == "name = \"dither-gui\"") }
+  own && /^version = / { $0 = "version = \"" version "\"" }
+  { print }' app/Cargo.lock > app/Cargo.lock.new
+mv app/Cargo.lock.new app/Cargo.lock
+rm -f app/Cargo.toml.bak
+[ "$(grep -c "^version = \"$version\"" app/Cargo.toml)" = 1 ]
