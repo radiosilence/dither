@@ -5,8 +5,8 @@
  * The look is kōan's (radiosilence/koan, docs/design/koan-theme.md): Geist Mono throughout, square corners, no
  * shadows, blur or gradients, regions told apart by space or a hairline, the app's own words in lower case and what a
  * person wrote in its own. koan-kit-web's components write the controls' markup, and its stylesheet, imported from the
- * crate's source through the `kit` link `mise run kit` makes, draws them; what is here is dither's accent, its layout and
- * the components particular to it.
+ * crate's source through the `kit` link `mise run kit` makes, draws them, in the kit's own mint accent; what is here is
+ * dither's layout and the components particular to it.
  */
 @import "tailwindcss" source(none);
 @source "../templates";
@@ -14,18 +14,6 @@
 @source "../browser/app.ts";
 @source "../browser/player.ts";
 @import "./kit/theme.css";
-
-/* dither's accent is magenta rather than the theme's green; the light value is the same hue darkened to read on white.
- * Both are over 5:1 on --surface. */
-:root {
-  --brand: #f07ac8;
-}
-
-@media (prefers-color-scheme: light) {
-  :root {
-    --brand: #b02a83;
-  }
-}
 
 @theme {
   /* Wider than this, a desktop layout: the viewer's side panel, the tray in a corner. app.js matches on it too. */
