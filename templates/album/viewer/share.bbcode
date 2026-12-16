@@ -1,1 +1,1 @@
-[img]{{ src }}[/img]
+{% if let Some(link) = link %}[url={{ link }}][img]{{ src }}[/img][/url]{% else %}[img]{{ src }}[/img]{% endif %}

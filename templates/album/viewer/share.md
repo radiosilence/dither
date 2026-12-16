@@ -1,1 +1,1 @@
-![{{ self.text() }}]({{ src }})
+{% if let Some(link) = link %}[![{{ self.text() }}]({{ src }})]({{ link }}){% else %}![{{ self.text() }}]({{ src }}){% endif %}
