@@ -195,7 +195,7 @@ impl Waiting {
     }
 
     /// The album it goes into: the one made for it, or the one asked for.
-    pub fn into_album(&self) -> Option<Marked> {
+    pub fn destination(&self) -> Option<Marked> {
         self.album.clone().or_else(|| self.intent.as_ref()?.album())
     }
 
@@ -497,7 +497,7 @@ mod ios {
                 Some(name) => *name == share.name(),
                 None => Some(n) == last_new,
             };
-            match share.into_album() {
+            match share.destination() {
                 Some(album) => start(share, album, show, cx),
                 None => make_album(share, show, cx),
             }
@@ -870,14 +870,14 @@ mod tests {
         )
         .unwrap();
         let asked = &waiting(group.path(), |_| false, STALE)[0];
-        assert_eq!(asked.into_album().unwrap().id, "asked");
+        assert_eq!(asked.destination().unwrap().id, "asked");
         let made = Marked {
             id: "made".into(),
             uploads: "/api/albums/made/uploads".into(),
         };
         mark(&folder, &made).unwrap();
         let marked = &waiting(group.path(), |_| false, STALE)[0];
-        assert_eq!(marked.into_album(), Some(made));
+        assert_eq!(marked.destination(), Some(made));
     }
 
     #[test]

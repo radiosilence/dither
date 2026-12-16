@@ -98,7 +98,8 @@ pub fn keep_running(cx: &mut App) {
         fn dither_uploads_end();
     }
     let mut held = false;
-    cx.observe(&library(cx), move |lib, cx| {
+    let lib = library(cx);
+    cx.observe(&lib, move |lib, cx| {
         let busy = lib.read(cx).sending.iter().any(|item| !item.phase.ended());
         if busy != held {
             held = busy;
