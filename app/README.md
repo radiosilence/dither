@@ -47,6 +47,15 @@ Read from `config.toml`, then `config.local.toml`, then
 `DITHER_APP_<SECTION>__<KEY>` environment variables. The session token is kept in
 `config.local.toml`, readable only by its user; the password is not stored.
 
+## What it keeps
+
+The app opens on what it last showed and reads it again behind that: the
+account, the albums and each album as last read, and every picture fetched,
+under the platform's cache directory, one directory per account on each server.
+Pictures take up to 256 MB, the least recently drawn let go first. Signing out,
+or a session the server ended, deletes the account's directory. A launch with
+the server out of reach shows what was kept and says so; refreshing asks again.
+
 ## Building for macOS
 
 `mise run app:bundle` makes `target/bundle/dither.app` and `Dither.dmg`, signed ad

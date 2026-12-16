@@ -68,8 +68,7 @@ pub fn retryable(status: u16) -> bool {
     status == 408 || status == 429 || (status >= 500 && status != 507)
 }
 
-#[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
-#[cfg_attr(test, derive(Serialize))]
+#[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq, Serialize)]
 #[serde(default)]
 pub struct Account {
     pub username: String,
@@ -93,8 +92,7 @@ pub struct SignedIn {
     pub account: Account,
 }
 
-#[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
-#[cfg_attr(test, derive(Serialize))]
+#[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq, Serialize)]
 #[serde(default)]
 pub struct Limits {
     pub picture_bytes: u64,
@@ -105,8 +103,7 @@ pub struct Limits {
     pub chunk: u64,
 }
 
-#[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
-#[cfg_attr(test, derive(Serialize))]
+#[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq, Serialize)]
 #[serde(default)]
 pub struct Links {
     pub albums: String,
@@ -119,8 +116,7 @@ pub struct Links {
     pub renew: String,
 }
 
-#[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
-#[cfg_attr(test, derive(Serialize))]
+#[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq, Serialize)]
 #[serde(default)]
 pub struct Me {
     pub account: Account,
@@ -131,8 +127,7 @@ pub struct Me {
     pub limits: Limits,
 }
 
-#[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
-#[cfg_attr(test, derive(Serialize))]
+#[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq, Serialize)]
 #[serde(default)]
 pub struct Album {
     pub id: String,
@@ -152,24 +147,21 @@ pub struct Album {
     pub share: String,
 }
 
-#[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
-#[cfg_attr(test, derive(Serialize))]
+#[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq, Serialize)]
 #[serde(default)]
 pub struct Usage {
     pub images: u64,
     pub bytes: u64,
 }
 
-#[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
-#[cfg_attr(test, derive(Serialize))]
+#[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq, Serialize)]
 #[serde(default)]
 pub struct Albums {
     pub albums: Vec<Album>,
     pub usage: Usage,
 }
 
-#[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
-#[cfg_attr(test, derive(Serialize))]
+#[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq, Serialize)]
 #[serde(default)]
 pub struct Share {
     pub page: String,
@@ -179,8 +171,7 @@ pub struct Share {
     pub html: String,
 }
 
-#[derive(Debug, Clone, Copy, Default, Deserialize, PartialEq, Eq)]
-#[cfg_attr(test, derive(Serialize))]
+#[derive(Debug, Clone, Copy, Default, Deserialize, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Status {
     #[default]
@@ -192,8 +183,7 @@ pub enum Status {
     Unknown,
 }
 
-#[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
-#[cfg_attr(test, derive(Serialize))]
+#[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq, Serialize)]
 #[serde(default)]
 pub struct Image {
     pub id: String,
@@ -266,8 +256,7 @@ pub fn failure(key: &str) -> &'static str {
     }
 }
 
-#[derive(Debug, Clone, Copy, Default, Deserialize, PartialEq, Eq)]
-#[cfg_attr(test, derive(Serialize))]
+#[derive(Debug, Clone, Copy, Default, Deserialize, PartialEq, Eq, Serialize)]
 #[serde(default)]
 pub struct Totals {
     pub views: u64,
@@ -275,8 +264,7 @@ pub struct Totals {
     pub bytes: u64,
 }
 
-#[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
-#[cfg_attr(test, derive(Serialize))]
+#[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq, Serialize)]
 #[serde(default)]
 pub struct Views {
     pub recent: Totals,
@@ -285,8 +273,7 @@ pub struct Views {
     pub referrers: Vec<(String, u64)>,
 }
 
-#[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
-#[cfg_attr(test, derive(Serialize))]
+#[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq, Serialize)]
 #[serde(default)]
 pub struct AlbumDetail {
     pub album: Album,
@@ -294,8 +281,7 @@ pub struct AlbumDetail {
     pub views: Views,
 }
 
-#[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
-#[cfg_attr(test, derive(Serialize))]
+#[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq, Serialize)]
 #[serde(default)]
 pub struct ImageDetail {
     pub image: Image,

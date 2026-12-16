@@ -11,9 +11,12 @@
 //!   convert it to, and a HEIC photo, which dither refuses, made a JPEG.
 //! - [`changes`]: the server's change feed, so the app redraws when something
 //!   moves rather than asking on a timer.
+//! - [`cache`]: what the app last read, kept between launches so it opens
+//!   on it and fetches no picture twice.
 //! - [`config`]: the settings and the account, in the config directory.
 
 pub mod api;
+pub mod cache;
 pub mod changes;
 pub mod config;
 pub mod encode;

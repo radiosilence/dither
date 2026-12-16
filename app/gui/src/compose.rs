@@ -191,7 +191,7 @@ impl ComposePage {
     ) -> AnyElement {
         let side = look.spaced(56.0);
         let art = match image.status {
-            Status::Ready => art(Some(&image.thumb), side, true, window, cx),
+            Status::Ready => art(Some(&image.thumb), side, true, window, cx).cover,
             Status::Failed => CoverArt::Missing,
             _ => CoverArt::Loading,
         };

@@ -138,6 +138,13 @@ pub fn cache() -> PathBuf {
         .unwrap_or_else(|| std::env::temp_dir().join("dither"))
 }
 
+/// Where each account's albums and pictures are kept between launches
+/// ([`crate::cache`]): the platform's cache directory, which the system may
+/// empty, costing only a slower first launch.
+pub fn library() -> PathBuf {
+    cache().join("library")
+}
+
 /// Where the app notes what it did last, which is neither a setting nor
 /// safe to lose with the cache.
 pub fn state() -> PathBuf {

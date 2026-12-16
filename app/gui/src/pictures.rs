@@ -1,16 +1,21 @@
 //! Pictures from the server, fetched with the session's token (a private
 //! album's thumbnails need it) and decoded off the main thread at the size
-//! they are drawn. Each is asked for once, and again a while after a fetch
-//! that failed; views that draw pictures observe this and are drawn again
-//! as each arrives.
+//! they are drawn. Each is read from the account's kept pictures when it was
+//! fetched before, at this launch or an earlier one, and fetched and kept
+//! otherwise; asked for once, and again a while after a fetch that failed.
+//! Views that draw pictures observe this and are drawn again as each
+//! arrives, and a picture that arrives after its place was drawn fades in
+//! over the ensō that stood there rather than popping in.
 
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use dither_client::cache::{Cache, PICTURES_BUDGET};
 use koan_kit::app::image::RenderImage;
 use koan_kit::app::*;
-use koan_kit::components::CoverArt;
+use koan_kit::components::{Arrival, CoverArt, TileSleeve};
+use koan_kit::theme::{KoanTheme, Motion};
 use smallvec::smallvec;
 
 use crate::library::Session;
@@ -19,7 +24,8 @@ use crate::work::blocking;
 #[derive(Clone)]
 enum Picture {
     Loading,
-    Ready(Arc<RenderImage>),
+    /// Decoded, and fading in until its arrival lands.
+    Ready(Arc<RenderImage>, Option<Arrival>),
     /// Not to be had: for good when what came is no picture, or until
     /// `RETRY` after the instant a fetch failed, which a picture not made
     /// yet or a dropped connection does.
@@ -33,12 +39,45 @@ const RETRY: Duration = Duration::from_secs(15);
 /// screens of thumbnails and a few large ones.
 const KEPT: usize = 600;
 
+/// How many pictures are kept on disk between trims of the kept pictures.
+const TRIM_EVERY: u32 = 200;
+
 #[derive(Default)]
 pub struct Pictures {
     session: Option<Session>,
+    /// The account's kept pictures.
+    cache: Option<Cache>,
     demo: bool,
     pictures: HashMap<(String, u32, bool), (Picture, u64)>,
     used: u64,
+    /// Pictures kept on disk since the last trim.
+    kept: Arc<std::sync::atomic::AtomicU32>,
+    /// Redrawing once the pictures fading in have landed, without the ensō
+    /// beneath them.
+    settling: bool,
+}
+
+/// A picture as a view draws it: what to draw, and while it fades in, its
+/// arrival.
+pub struct Art {
+    pub cover: CoverArt,
+    pub arrival: Option<Arrival>,
+}
+
+impl Art {
+    /// The sleeve of a tile showing it.
+    pub fn sleeve(self) -> TileSleeve {
+        match self.cover {
+            CoverArt::Image(image) => TileSleeve::Image {
+                image,
+                arrival: self.arrival,
+                ground: None,
+            },
+            CoverArt::Colour(colour) => TileSleeve::Colour(colour),
+            CoverArt::Loading => TileSleeve::Loading,
+            _ => TileSleeve::Missing,
+        }
+    }
 }
 
 pub struct Shared(pub Entity<Pictures>);
@@ -61,15 +100,17 @@ impl Pictures {
     /// server: a renewed session keeps them.
     pub fn set_session(&mut self, session: Option<Session>) {
         let same = match (&self.session, &session) {
-            (Some(a), Some(b)) => {
-                a.client.server() == b.client.server()
-                    && a.me.account.username == b.me.account.username
-            }
+            (Some(a), Some(b)) => a.same_account(b),
             (None, None) => true,
             _ => false,
         };
         if !same {
             self.pictures.clear();
+            self.cache = session.as_ref().filter(|_| !self.demo).map(Session::cache);
+            // Held to its budget once an account's session begins.
+            if let Some(cache) = self.cache.clone() {
+                std::thread::spawn(move || cache.trim(PICTURES_BUDGET));
+            }
         }
         self.session = session;
     }
@@ -77,7 +118,26 @@ impl Pictures {
     /// The picture at `path`, decoded to fit a square of `side` pixels (or
     /// cut to fill it, as a tile's is, with `square`), once it has arrived;
     /// asked for now if it has not been.
-    pub fn art(&mut self, path: &str, side: u32, square: bool, cx: &mut Context<Self>) -> CoverArt {
+    pub fn art(&mut self, path: &str, side: u32, square: bool, cx: &mut Context<Self>) -> Art {
+        let (cover, arrival) = match self.picture(path, side, square, cx) {
+            Picture::Loading => (CoverArt::Loading, None),
+            Picture::Ready(image, arrival) => (CoverArt::Image(image), arrival),
+            Picture::Missing(_) => (CoverArt::Missing, None),
+        };
+        Art { cover, arrival }
+    }
+
+    /// The picture at `path` at `side` (and `square`), if it is here at any
+    /// stage, asking for nothing.
+    pub fn held(&self, path: &str, side: u32, square: bool) -> Option<Arc<RenderImage>> {
+        let side = side.next_power_of_two().clamp(64, 4096);
+        match self.pictures.get(&(path.to_string(), side, square)) {
+            Some((Picture::Ready(image, _), _)) => Some(image.clone()),
+            _ => None,
+        }
+    }
+
+    fn picture(&mut self, path: &str, side: u32, square: bool, cx: &mut Context<Self>) -> Picture {
         // Sizes in steps, so a window being resized asks for few.
         let side = side.next_power_of_two().clamp(64, 4096);
         let key = (path.to_string(), side, square);
@@ -85,10 +145,14 @@ impl Pictures {
         if let Some((picture, used)) = self.pictures.get_mut(&key) {
             *used = self.used;
             match picture {
-                Picture::Loading => return CoverArt::Loading,
-                Picture::Ready(image) => return CoverArt::Image(image.clone()),
+                Picture::Ready(_, arrival) => {
+                    if arrival.as_ref().is_some_and(Arrival::landed) {
+                        *arrival = None;
+                    }
+                    return picture.clone();
+                }
                 Picture::Missing(Some(at)) if at.elapsed() >= RETRY => {}
-                Picture::Missing(_) => return CoverArt::Missing,
+                _ => return picture.clone(),
             }
         }
         if self.pictures.len() >= KEPT {
@@ -104,34 +168,106 @@ impl Pictures {
         }
         self.pictures
             .insert(key.clone(), (Picture::Loading, self.used));
-        let (session, demo, path) = (self.session.clone(), self.demo, path.to_string());
+        let (session, cache, demo, path) = (
+            self.session.clone(),
+            self.cache.clone(),
+            self.demo,
+            path.to_string(),
+        );
+        let kept = self.kept.clone();
         cx.spawn(async move |this, cx| {
             let decoded = blocking(move || {
-                let bytes = if demo {
-                    crate::demo::picture(&path)
-                } else {
-                    session.and_then(|s| s.client.fetch(&path).ok())
-                };
-                match bytes {
-                    Some(bytes) => match decode(&bytes, side, square) {
-                        Some(image) => Picture::Ready(Arc::new(image)),
-                        None => Picture::Missing(None),
-                    },
-                    None => Picture::Missing(Some(Instant::now())),
+                if demo {
+                    return crate::demo::picture(&path)
+                        .and_then(|b| decode(&b, side, square))
+                        .map(Arc::new)
+                        .ok_or(None);
                 }
+                // Kept from before: what was fetched for this path is what
+                // the server would send again.
+                if let Some(image) = cache
+                    .as_ref()
+                    .and_then(|c| c.picture(&path))
+                    .and_then(|b| decode(&b, side, square))
+                {
+                    return Ok(Arc::new(image));
+                }
+                let bytes = session
+                    .and_then(|s| s.client.fetch(&path).ok())
+                    .ok_or(Some(Instant::now()))?;
+                let image = decode(&bytes, side, square).ok_or(None)?;
+                if let Some(cache) = &cache {
+                    cache.keep_picture(&path, &bytes);
+                    use std::sync::atomic::Ordering;
+                    if kept.fetch_add(1, Ordering::Relaxed) + 1 >= TRIM_EVERY {
+                        kept.store(0, Ordering::Relaxed);
+                        cache.trim(PICTURES_BUDGET);
+                    }
+                }
+                Ok(Arc::new(image))
             })
             .await
-            .unwrap_or(Picture::Missing(None));
+            .unwrap_or(Err(None));
             this.update(cx, |pictures, cx| {
+                let motion = KoanTheme::motion_allowed(cx);
                 if let Some(entry) = pictures.pictures.get_mut(&key) {
-                    entry.0 = decoded;
+                    entry.0 = match decoded {
+                        Ok(image) => {
+                            let arrival = motion.then(|| Arrival::new(Motion::ARRIVE));
+                            Picture::Ready(image, arrival)
+                        }
+                        Err(failed) => Picture::Missing(failed),
+                    };
+                    pictures.settle(cx);
                     cx.notify();
                 }
             })
             .ok();
         })
         .detach();
-        CoverArt::Loading
+        Picture::Loading
+    }
+
+    /// Draws once more as the pictures fading in land, so what stood beneath
+    /// them is let go. One wait at a time, to the latest of them.
+    fn settle(&mut self, cx: &mut Context<Self>) {
+        if self.settling {
+            return;
+        }
+        self.settling = true;
+        cx.spawn(async move |this, cx| {
+            loop {
+                let Ok(last) = this.read_with(cx, |p, _| {
+                    p.pictures
+                        .values()
+                        .filter_map(|(p, _)| match p {
+                            Picture::Ready(_, Some(arrival)) => Some(arrival.lands()),
+                            _ => None,
+                        })
+                        .max()
+                }) else {
+                    return;
+                };
+                let Some(last) = last else { break };
+                let wait = last.saturating_duration_since(Instant::now());
+                cx.background_executor().timer(wait).await;
+                let alive = this.update(cx, |p, cx| {
+                    for (picture, _) in p.pictures.values_mut() {
+                        if let Picture::Ready(_, arrival) = picture
+                            && arrival.as_ref().is_some_and(Arrival::landed)
+                        {
+                            *arrival = None;
+                        }
+                    }
+                    cx.notify();
+                });
+                if alive.is_err() {
+                    return;
+                }
+            }
+            this.update(cx, |p, _| p.settling = false).ok();
+        })
+        .detach();
     }
 }
 
