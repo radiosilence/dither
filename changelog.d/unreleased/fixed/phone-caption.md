@@ -1,0 +1,1 @@
+- **A picture's caption is several lines of Markdown.** Return makes a new line and leaving the field saves it; each share link sits under its name.

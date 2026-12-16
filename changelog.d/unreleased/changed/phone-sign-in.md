@@ -1,0 +1,1 @@
+- **The app signs in to dither.win unless asked otherwise.** The server's address is behind "another server", and a long file name no longer widens its tile and pushes the grid off a phone.

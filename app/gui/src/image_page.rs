@@ -7,8 +7,8 @@ use dither_client::upload::{clock, human};
 use koan_kit::app::*;
 use koan_kit::components::sheet::{self, Confirm};
 use koan_kit::components::{
-    Button, ButtonKind, CopyText, Cover, EmptyState, FieldState, FieldWidth, Form, FormRow,
-    FormSection, InputEvent, Stack, Text, TextField,
+    Button, ButtonKind, CopyText, Cover, EmptyState, FieldState, Form, FormRow, FormSection,
+    InputEvent, Stack, Text, TextArea,
 };
 use koan_kit::theme::{Icon, Look, Space, Tone, TypeRole};
 
@@ -123,14 +123,18 @@ impl ImagePage {
             return field.clone();
         }
         let field = cx.new(|cx| {
+            // Markdown, so several lines: Return makes a new line.
             FieldState::new(window, cx)
-                .placeholder("a caption")
+                .rows(5)
+                .placeholder("a caption, in markdown")
                 .default_value(image.caption.clone())
         });
         let id = self.id.clone();
         self._watch.push(cx.subscribe(
             &field,
             move |page: &mut Self, field, event: &InputEvent, cx| {
+                // Leaving the field saves it, as ⌘Return does; a plain
+                // Return is a new line.
                 if matches!(event, InputEvent::Blur | InputEvent::PressEnter { .. }) {
                     let caption = field.read(cx).value().trim().to_string();
                     page.library
@@ -269,31 +273,30 @@ impl Render for ImagePage {
             "views",
             format!("{} · {} this month", views.all.views, views.recent.views),
         ));
+        // Each link under its name, so they line up however long they are.
+        let link = |name: &'static str, text: &str| {
+            FormRow::new(name).stacked().control(CopyText::new(
+                SharedString::from(format!("link-{name}")),
+                text.to_string(),
+            ))
+        };
         let links = FormSection::titled("links")
-            .row(FormRow::new("page").control(CopyText::new("link-page", image.share.page.clone())))
-            .row(FormRow::new("file").control(CopyText::new("link-file", image.share.file.clone())))
-            .row(
-                FormRow::new("markdown")
-                    .control(CopyText::new("link-markdown", image.share.markdown.clone())),
-            )
-            .row(
-                FormRow::new("bbcode")
-                    .control(CopyText::new("link-bbcode", image.share.bbcode.clone())),
-            )
-            .row(FormRow::new("html").control(CopyText::new("link-html", image.share.html.clone())))
+            .row(link("page", &image.share.page))
+            .row(link("file", &image.share.file))
+            .row(link("markdown", &image.share.markdown))
+            .row(link("bbcode", &image.share.bbcode))
+            .row(link("html", &image.share.html))
             .footer("anyone with a link can see it, even in a private album");
         let mut form = Form::new("image-form").section(head);
         if writes {
             form = form.section(
                 FormSection::new()
                     .row(
-                        FormRow::new("caption").stacked().control(
-                            TextField::new(&caption)
-                                .label("caption")
-                                .width(FieldWidth::Fill),
-                        ),
+                        FormRow::new("caption")
+                            .stacked()
+                            .control(TextArea::new(&caption).label("caption")),
                     )
-                    .footer("saved when you leave the field or press return"),
+                    .footer("markdown; saved when you leave the field"),
             );
         }
         form = form.section(links).section(about);
