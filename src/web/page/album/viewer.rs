@@ -115,30 +115,40 @@ pub(crate) struct Links {
 pub(in crate::web) fn links(public: &str, image: &crate::db::Image) -> Links {
     let direct = paths::absolute(public, &paths::original(&image.id, image.kind.ext()));
     let alt = crate::markdown::line(&image.caption);
-    // An embedded video plays the copy every browser plays.
-    let html = if image.is_video() {
+    let page = paths::absolute(public, &paths::image_page(&image.id));
+    // An embedded video plays the copy every browser plays. Markdown and
+    // BBCode have no video: a video's is its poster, linked to its page,
+    // where it plays.
+    let (html, picture, link) = if image.is_video() {
         let c = clip(image);
-        text(&ShareHtml {
+        let poster = paths::absolute(public, &c.poster);
+        let html = text(&ShareHtml {
             src: &paths::absolute(public, &c.src),
             alt: &alt,
-            poster: Some(&paths::absolute(public, &c.poster)),
-        })
+            poster: Some(&poster),
+        });
+        (html, poster, Some(page.as_str()))
     } else {
-        text(&ShareHtml {
+        let html = text(&ShareHtml {
             src: &direct,
             alt: &alt,
             poster: None,
-        })
+        });
+        (html, direct.clone(), None)
     };
     Links {
-        page: paths::absolute(public, &paths::image_page(&image.id)),
         markdown: text(&ShareMarkdown {
-            src: &direct,
+            src: &picture,
             alt: &alt,
+            link,
         }),
-        bbcode: text(&ShareBbcode { src: &direct }),
+        bbcode: text(&ShareBbcode {
+            src: &picture,
+            link,
+        }),
         html,
         file: direct,
+        page,
     }
 }
 
@@ -152,12 +162,13 @@ struct ShareHtml<'a> {
     poster: Option<&'a str>,
 }
 
-/// An image as Markdown.
+/// An image as Markdown, linked to `link` when it is a video's poster.
 #[derive(Template)]
 #[template(path = "album/viewer/share.md", escape = "none")]
 struct ShareMarkdown<'a> {
     src: &'a str,
     alt: &'a str,
+    link: Option<&'a str>,
 }
 
 impl ShareMarkdown<'_> {
@@ -175,11 +186,12 @@ impl ShareMarkdown<'_> {
     }
 }
 
-/// An image as forum BBCode.
+/// An image as forum BBCode, linked to `link` when it is a video's poster.
 #[derive(Template)]
 #[template(path = "album/viewer/share.bbcode", escape = "none")]
 struct ShareBbcode<'a> {
     src: &'a str,
+    link: Option<&'a str>,
 }
 
 crate::i18n::translated!(Viewer);
@@ -324,7 +336,36 @@ mod tests {
         let md = text(&ShareMarkdown {
             src: "https://x.test/a.jpg",
             alt: r"a [b] \c",
+            link: None,
         });
         assert_eq!(md.trim(), r"![a \[b\] \\c](https://x.test/a.jpg)");
+    }
+
+    /// Markdown and BBCode cannot play a video, so a video's snippet is its
+    /// poster linked to the page that plays it.
+    #[test]
+    fn a_video_is_shared_as_its_poster_linked_to_its_page() {
+        let md = text(&ShareMarkdown {
+            src: "https://x.test/p/a.jpg",
+            alt: "a",
+            link: Some("https://x.test/i/a"),
+        });
+        assert_eq!(
+            md.trim(),
+            "[![a](https://x.test/p/a.jpg)](https://x.test/i/a)"
+        );
+        let bb = text(&ShareBbcode {
+            src: "https://x.test/p/a.jpg",
+            link: Some("https://x.test/i/a"),
+        });
+        assert_eq!(
+            bb.trim(),
+            "[url=https://x.test/i/a][img]https://x.test/p/a.jpg[/img][/url]"
+        );
+        let picture = text(&ShareBbcode {
+            src: "https://x.test/a.jpg",
+            link: None,
+        });
+        assert_eq!(picture.trim(), "[img]https://x.test/a.jpg[/img]");
     }
 }
