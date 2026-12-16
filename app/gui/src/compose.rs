@@ -60,6 +60,7 @@ impl ComposePage {
             cx.observe(&shares, |_, _, cx| cx.notify()),
             cx.observe(&pictures(cx), |_, _, cx| cx.notify()),
         ];
+        shares.update(cx, |s, _| s.shown(&name));
         let album = shares
             .read(cx)
             .get(&name)

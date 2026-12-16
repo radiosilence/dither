@@ -41,8 +41,13 @@ final class ShareViewController: UIViewController {
         ])
     }
 
+    /// Whether the share has been taken: a view can appear more than once.
+    private var started = false
+
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
+        guard !started else { return }
+        started = true
         Task { await take() }
     }
 

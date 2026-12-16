@@ -303,6 +303,9 @@ pub struct Share {
     sent: usize,
     /// Its posting is being finished.
     finishing: bool,
+    /// Its compose screen has been opened, so it is not opened again by
+    /// itself; the album it makes says it waits to be posted.
+    shown: bool,
 }
 
 /// The shares taken this run, for the compose screen to show.
@@ -312,9 +315,6 @@ pub struct Shares {
     /// The folders of shares posted or put away this run, which are not
     /// taken again while their folders are being removed.
     gone: HashSet<PathBuf>,
-    /// Whether the shares waiting have been looked at since signing in: the
-    /// first look opens the compose screen on one not posted yet.
-    looked: bool,
 }
 
 impl Shares {
@@ -324,6 +324,13 @@ impl Shares {
 
     fn get_mut(&mut self, name: &str) -> Option<&mut Share> {
         self.list.iter_mut().find(|s| s.name == name)
+    }
+
+    /// Share `name`'s compose screen is open.
+    pub fn shown(&mut self, name: &str) {
+        if let Some(s) = self.get_mut(name) {
+            s.shown = true;
+        }
     }
 
     /// The share not posted yet whose album is `album`.
@@ -438,7 +445,6 @@ pub fn watch(cx: &mut App) {
             // the next sign-in, from what is left in `Sending/`.
             shares(cx).update(cx, |s, cx| {
                 s.list.clear();
-                s.looked = false;
                 cx.notify();
             });
         }
@@ -475,14 +481,15 @@ fn collect(cx: &mut App) {
 
 /// Each share found into its album, made for it now when it has none; and
 /// the compose screen opened on the share the extension opened the app for,
-/// or, on the first look since signing in, on one not posted yet.
+/// or else on one not posted whose screen has not been opened yet: one the
+/// app was not opened for, from the extension or an earlier run.
 fn take(found: Vec<Waiting>, cx: &mut App) {
     if !ready(cx) {
         return;
     }
     let entity = shares(cx);
     let mut fresh = Vec::new();
-    let first_look = entity.update(cx, |s, cx| {
+    entity.update(cx, |s, cx| {
         for w in found {
             if s.list.iter().any(|x| x.folder == w.folder) || s.gone.contains(&w.folder) {
                 continue;
@@ -498,10 +505,10 @@ fn take(found: Vec<Waiting>, cx: &mut App) {
                 problem: None,
                 sent: 0,
                 finishing: false,
+                shown: false,
             });
         }
         cx.notify();
-        !std::mem::replace(&mut s.looked, true)
     });
     for (name, files, marked) in fresh {
         if marked {
@@ -510,12 +517,12 @@ fn take(found: Vec<Waiting>, cx: &mut App) {
             make_album(&name, files, cx);
         }
     }
-    if !show_wanted(cx) && first_look && !matches!(showing(cx), Some(Route::Compose(_))) {
+    if !show_wanted(cx) && !matches!(showing(cx), Some(Route::Compose(_))) {
         let next = entity
             .read(cx)
             .list
             .iter()
-            .find(|s| s.posted.is_none())
+            .find(|s| s.posted.is_none() && !s.shown)
             .map(|s| s.name.clone());
         if let Some(name) = next {
             go(Route::Compose(name), cx);
