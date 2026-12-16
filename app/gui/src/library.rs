@@ -49,6 +49,9 @@ pub struct Library {
     /// How many things chosen from Photos it is still handing over, which
     /// it may be converting first (`photos`).
     pub fetching: usize,
+    /// How many requests to the server are in flight: a page pulled to
+    /// refresh is held open while any is.
+    pub reading: usize,
     /// ffmpeg, as last looked for: what Settings says of encoding here.
     pub tools: Option<Result<Tools, String>>,
     feed: Option<Stop>,
@@ -93,6 +96,7 @@ impl Library {
             sending: Vec::new(),
             tools: None,
             fetching: 0,
+            reading: 0,
             feed: None,
             demo,
         };
@@ -483,9 +487,11 @@ impl Library {
             cx.defer(failed);
             return;
         };
+        self.reading += 1;
         cx.spawn(async move |this, cx| {
             let answer = blocking(move || job(&session)).await;
             this.update(cx, |lib, cx| {
+                lib.reading = lib.reading.saturating_sub(1);
                 match answer {
                     Some(Ok(value)) => done(lib, value, cx),
                     failure => {
