@@ -7,7 +7,7 @@
 //! `crate::shared`'s.
 
 use dither_client::api::{Image, Status};
-use dither_client::upload::{Phase, human};
+use dither_client::upload::human;
 use koan_kit::app::*;
 use koan_kit::components::choice::{self, Item as Choice, Trigger};
 use koan_kit::components::sheet::{self, Confirm};
@@ -112,16 +112,8 @@ impl ComposePage {
             .and_then(|a| lib.details.get(&a.id))
             .map(|d| d.images.clone())
             .unwrap_or_default();
-        let sending = lib
-            .sending
-            .iter()
-            .filter(|item| share.items.contains(&item.id))
-            .filter(|item| match &item.phase {
-                Phase::Done { image } => !images.iter().any(|i| i.id == *image),
-                Phase::Cancelled => false,
-                _ => true,
-            })
-            .count();
+        let sending =
+            shared::still_sending(share, &lib.sending, |id| images.iter().any(|i| i.id == id));
         Holding { images, sending }
     }
 
@@ -235,6 +227,12 @@ impl ComposePage {
                     "take it out",
                 )
                 .on_click(cx.listener(move |page, _, _, cx| {
+                    let uploads = page.library.read(cx).sending.clone();
+                    let name = page.name.clone();
+                    page.shares.update(cx, |s, cx| {
+                        s.take_out(&name, &id, &uploads);
+                        cx.notify();
+                    });
                     let ids = vec![id.clone()];
                     page.library
                         .update(cx, |lib, cx| lib.delete_images(ids, cx));

@@ -30,7 +30,7 @@ use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, SystemTime};
 
 use dither_client::api::{Album, AlbumEdit, Error};
-use dither_client::upload::{Files, Phase};
+use dither_client::upload::{Files, Item, Phase};
 use futures::StreamExt as _;
 use futures::channel::mpsc;
 use koan_kit::app::platform::AppLifecyclePhase;
@@ -326,6 +326,19 @@ impl Shares {
         self.list.iter_mut().find(|s| s.name == name)
     }
 
+    /// Image `image`, which share `name` sent, was taken out of it: its
+    /// upload is no longer one of the share's, so the share is not left
+    /// waiting for the image to be listed in its album.
+    pub fn take_out(&mut self, name: &str, image: &str, uploads: &[Item]) {
+        if let Some(s) = self.get_mut(name) {
+            s.items.retain(|id| {
+                !uploads.iter().any(|i| {
+                    i.id == *id && matches!(&i.phase, Phase::Done { image: done } if done == image)
+                })
+            });
+        }
+    }
+
     /// Share `name`'s compose screen is open.
     pub fn shown(&mut self, name: &str) {
         if let Some(s) = self.get_mut(name) {
@@ -364,6 +377,21 @@ pub fn shares(cx: &App) -> Entity<Shares> {
 
 /// Where `arrived` tells the app.
 static ARRIVED: Mutex<Option<mpsc::UnboundedSender<()>>> = Mutex::new(None);
+
+/// How many of `share`'s uploads are still to arrive in its album: those
+/// not cancelled, failed ones included since they wait to be tried again,
+/// and those sent whose image `listed` does not hold yet.
+pub fn still_sending(share: &Share, uploads: &[Item], listed: impl Fn(&str) -> bool) -> usize {
+    uploads
+        .iter()
+        .filter(|item| share.items.contains(&item.id))
+        .filter(|item| match &item.phase {
+            Phase::Done { image } => !listed(image),
+            Phase::Cancelled => false,
+            _ => true,
+        })
+        .count()
+}
 
 /// The share the extension last opened the app for, until it is shown.
 static WANTED: Mutex<Option<String>> = Mutex::new(None);
@@ -1072,6 +1100,44 @@ mod tests {
         ] {
             assert_eq!(Intent::parse(text), None, "{text}");
         }
+    }
+
+    #[test]
+    fn a_picture_taken_out_is_no_longer_waited_for() {
+        let item = |id: u64, phase: Phase| Item {
+            id,
+            album: "w1xn5c".into(),
+            name: format!("{id}.jpg"),
+            sent: 0,
+            size: 0,
+            phase,
+            note: None,
+        };
+        let uploads = vec![
+            item(1, Phase::Done { image: "a".into() }),
+            item(2, Phase::Done { image: "b".into() }),
+            item(3, Phase::Sending),
+            item(4, Phase::Cancelled),
+        ];
+        let mut shares = Shares::default();
+        shares.list.push(Share {
+            name: "s".into(),
+            folder: PathBuf::from("s"),
+            album: Some(marked("w1xn5c")),
+            items: vec![1, 2, 3, 4],
+            posted: None,
+            problem: None,
+            sent: 0,
+            finishing: false,
+            shown: false,
+        });
+        // "a" is listed in the album, "b" not yet, 3 is still going.
+        let listed = |id: &str| id == "a";
+        assert_eq!(still_sending(shares.get("s").unwrap(), &uploads, listed), 2);
+        // "b" is taken out: only 3 is waited for.
+        shares.take_out("s", "b", &uploads);
+        assert_eq!(shares.get("s").unwrap().items, vec![1, 3, 4]);
+        assert_eq!(still_sending(shares.get("s").unwrap(), &uploads, listed), 1);
     }
 
     #[test]

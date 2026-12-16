@@ -82,7 +82,7 @@ optional, and save making a certificate on each run.
   not stop an upload at once; iOS ends it after a while, and the rest goes when the
   app is next in front.
 - A picture or video's page has "share", which hands its page's address and its
-  file (the display copy, a video's MP4, fetched when asked, with its progress and
+  file (a picture as it was sent, a JPEG or PNG, which apps post as a photo; a video's MP4, fetched when asked, with its progress and
   a stop) to the share sheet, so an app that posts links gets the address and one
   that posts media the file; a fetch that fails, takes over five minutes or is
   stopped hands over the address alone, as "share link" does. While the server

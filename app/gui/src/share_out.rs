@@ -1,8 +1,10 @@
 //! Sending a picture, video or album on to another app, through the iOS
 //! share sheet (`dither_share` in `app/ios/Sources/main.swift`). An album
 //! goes as its public page's address. A picture or video goes as its page's
-//! address and, when asked, as the file too: its display copy, a video's
-//! the MP4 the server made, fetched into the app's temporary storage only
+//! address and, when asked, as the file too: a picture's file as it was
+//! sent (a JPEG or PNG, which apps post as a photo, where the display copy
+//! is a WebP that WhatsApp takes for a sticker), a video's the MP4 the
+//! server made, fetched into the app's temporary storage only
 //! when asked for, so an app that posts media (WhatsApp) gets real media and
 //! one that posts links (Narwhal) the address. A fetch that fails, runs too
 //! long or is stopped hands over the address alone. The sheet deletes the
@@ -88,10 +90,19 @@ pub fn file_name(display: &str) -> Option<String> {
     plain.then(|| name.to_string())
 }
 
-/// Whether `image`'s file can be handed over: it is made, and has a copy to
-/// show.
+/// The address of what `image` hands over: a picture's file, a video's MP4.
+fn source(image: &Image) -> &str {
+    if image.is_video() {
+        &image.display
+    } else {
+        &image.file
+    }
+}
+
+/// Whether `image`'s file can be handed over: it is made, and has a file
+/// to fetch.
 pub fn has_file(image: &Image) -> bool {
-    image.status == Status::Ready && file_name(&image.display).is_some()
+    image.status == Status::Ready && file_name(source(image)).is_some()
 }
 
 /// Hands `link`, a page's address, to the share sheet.
@@ -112,7 +123,7 @@ pub fn file(image: &Image, cx: &mut App) {
         let lib = library(cx).read(cx);
         lib.session.clone().filter(|_| !lib.demo)
     };
-    let (Some(session), Some(name), true) = (session, file_name(&image.display), has_file(image))
+    let (Some(session), Some(name), true) = (session, file_name(source(image)), has_file(image))
     else {
         present(&link, None);
         return;
@@ -153,7 +164,7 @@ pub fn file(image: &Image, cx: &mut App) {
         }
     })
     .detach();
-    let display = image.display.clone();
+    let display = source(image).to_string();
     cx.spawn(async move |cx| {
         let fetched = blocking(move || {
             std::fs::create_dir_all(&into).ok()?;

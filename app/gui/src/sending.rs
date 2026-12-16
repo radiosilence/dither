@@ -90,13 +90,33 @@ fn row(item: Item, cx: &App) -> Option<AnyElement> {
 /// suspends an app at once unless it holds a background task, which the
 /// Swift side begins while anything is being sent and ends once nothing is
 /// (`dither_uploads_begin` and `dither_uploads_end` in
-/// `app/ios/Sources/main.swift`). The system ends one that runs too long.
+/// `app/ios/Sources/main.swift`). The system ends one that runs too long,
+/// so another is begun each time the app leaves the front while anything
+/// is still being sent; beginning one while one is held does nothing.
 #[cfg(target_os = "ios")]
 pub fn keep_running(cx: &mut App) {
     unsafe extern "C" {
         fn dither_uploads_begin();
         fn dither_uploads_end();
     }
+    cx.on_app_lifecycle(|phase, cx| {
+        let busy = library(cx)
+            .read(cx)
+            .sending
+            .iter()
+            .any(|item| !item.phase.ended());
+        if busy
+            && matches!(
+                phase,
+                koan_kit::app::platform::AppLifecyclePhase::Background
+            )
+        {
+            // SAFETY: lifecycle changes are heard on the main thread, and it
+            // takes nothing.
+            unsafe { dither_uploads_begin() };
+        }
+    })
+    .detach();
     let mut held = false;
     let lib = library(cx);
     cx.observe(&lib, move |lib, cx| {
