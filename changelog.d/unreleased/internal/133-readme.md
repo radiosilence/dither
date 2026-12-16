@@ -1,0 +1,1 @@
+- **A shorter README.** It covers running and using dither; the internals are in `ARCHITECTURE.md`, the API in `docs/api.md` and the app in `app/README.md`.
