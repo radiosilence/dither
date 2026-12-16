@@ -57,11 +57,18 @@ pub extern "C" fn dither_gui_main() {
 pub fn run() {
     let application = koan_kit::app::platform::application().with_assets(theme::icons::Assets);
     photos::sweep();
+    // The share extension opens the app with the share it left, before the
+    // app has started as well as after.
+    #[cfg(target_os = "ios")]
+    application.on_open_urls(shared::opened);
     application.run(|cx: &mut App| {
         theme::init(cx);
         install(cx);
         #[cfg(target_os = "ios")]
-        shared::install(cx);
+        {
+            shared::install(cx);
+            sending::keep_running(cx);
+        }
         #[cfg(target_os = "macos")]
         koan_kit::menu_bar::MenuBar::new("dither")
             .version(env!("CARGO_PKG_VERSION"))

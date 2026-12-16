@@ -260,6 +260,7 @@ impl Library {
             feed.stop();
         }
         self.session = None;
+        crate::shared::keep_session(None);
         self.uploads = None;
         self.sending.clear();
         self.albums = None;
@@ -276,6 +277,7 @@ impl Library {
     fn start(&mut self, session: Session, cx: &mut Context<Self>) {
         self.problem = None;
         self.session = Some(session.clone());
+        crate::shared::keep_session(Some(&session));
         self.follow(&session, cx);
         self.keep_renewed(session.client.token().unwrap_or_default().to_string(), cx);
         let (tx, mut rx) = mpsc::unbounded::<()>();
@@ -373,6 +375,7 @@ impl Library {
         };
         session.client = client;
         let session = session.clone();
+        crate::shared::keep_session(Some(&session));
         if let Some(uploads) = &self.uploads {
             uploads.set_session(session.client.clone(), session.me.clone());
         }

@@ -27,6 +27,9 @@ futures = "0.3"
 # Pictures decoded off the main thread for the renderer.
 image = { version = "0.25.1", default-features = false, features = ["png", "jpeg", "webp", "gif"] }
 smallvec = "1"
+# What "Share → dither" leaves beside a share, and the session it is handed.
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
 
 # The desktop binary's allocator. The iOS library keeps the system's, which
 # answers the phone's memory pressure.

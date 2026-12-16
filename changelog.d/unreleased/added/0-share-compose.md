@@ -1,0 +1,1 @@
+- **Share → dither asks what the share is for, then opens the app at it.** On iOS the share sheet offers a new album, with a title and a caption or description, or one of your albums, with a caption for one picture or video; sending opens dither at the album, and at the picture or video once it is up, ready to share, and uploads keep going for a while when you leave the app.

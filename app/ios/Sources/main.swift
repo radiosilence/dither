@@ -4,7 +4,9 @@
 // functions called here are declared in Bridge.h.
 //
 // It also holds what Rust asks of UIKit that GPUI does not offer: Apple's
-// Photos picker, for choosing what to upload (`gui::photos`).
+// Photos picker, for choosing what to upload (`gui::photos`), and the
+// background task that keeps uploads going when the app leaves the front
+// (`gui::sending::keep_running`).
 
 import PhotosUI
 import UIKit
@@ -147,10 +149,47 @@ func ditherPickPhotos(_ originals: Bool) {
     }
 }
 
+/// The background task held while anything is being sent, so leaving the
+/// app does not stop an upload at once. The system ends it after a while,
+/// and the uploads go on when the app is next in front.
+@MainActor
+private final class Uploading {
+    static let shared = Uploading()
+
+    private var task: UIBackgroundTaskIdentifier = .invalid
+
+    func begin() {
+        guard task == .invalid else { return }
+        task = UIApplication.shared.beginBackgroundTask(withName: "dither uploads") {
+            MainActor.assumeIsolated { Uploading.shared.end() }
+        }
+    }
+
+    func end() {
+        guard task != .invalid else { return }
+        UIApplication.shared.endBackgroundTask(task)
+        task = .invalid
+    }
+}
+
+/// Something is being sent; called by Rust on the main thread.
+@_cdecl("dither_uploads_begin")
+func ditherUploadsBegin() {
+    MainActor.assumeIsolated { Uploading.shared.begin() }
+}
+
+/// Nothing is being sent any more; called by Rust on the main thread.
+@_cdecl("dither_uploads_end")
+func ditherUploadsEnd() {
+    MainActor.assumeIsolated { Uploading.shared.end() }
+}
+
 /// The app group "Share → dither" leaves its shares in (`Share/`). Only the
 /// system knows where its container is, so it is found here and handed to
-/// Rust, which sends the shares (`app/gui/src/shared.rs`); the extension's
-/// notification that one arrived is passed on as it comes.
+/// Rust, which sends the shares and hands the extension its session
+/// (`app/gui/src/shared.rs`); the extension's notification that one arrived
+/// is passed on as it comes. It opens the app at `dither://shared/<share>`
+/// (Info.plist's URL type), which GPUI hands to Rust.
 if let container = FileManager.default.containerURL(
     forSecurityApplicationGroupIdentifier: "group.cc.blit.dither")
 {

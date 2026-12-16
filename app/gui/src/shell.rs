@@ -100,6 +100,12 @@ pub fn go(route: Route, cx: &mut App) {
     }
 }
 
+/// The route showing, once the window is open.
+pub fn showing(cx: &App) -> Option<Route> {
+    let shell = cx.try_global::<Handle>()?.0.upgrade()?;
+    Some(shell.read(cx).route())
+}
+
 /// Shows `route` in place of what shows now: stepping between an album's
 /// pictures, which back leaves together.
 pub fn step(route: Route, cx: &mut App) {
