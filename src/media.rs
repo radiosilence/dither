@@ -86,9 +86,22 @@ const TIFF_PROFILE: u64 = 4 << 20;
 /// The longest row held whole to drop a TIFF's extra channels from it.
 const TIFF_ROW: u64 = 16 << 20;
 
+/// The most strips or tiles a TIFF may be in: 100 megapixels in the smallest
+/// tiles there are take fewer.
+const TIFF_CHUNKS: u64 = 1 << 19;
+/// How many times the bytes of its picture a TIFF may unpack to, once that is
+/// more than `TIFF_PADDING`.
+const TIFF_WASTE: u128 = 8;
+/// What any TIFF may unpack to, however small its picture.
+const TIFF_PADDING: u128 = 256 << 20;
+/// The most tags a TIFF's directory may hold.
+const TIFF_TAGS: u64 = 4096;
+
 /// The tags of a TIFF's first directory, each with how many values it says it
-/// has, without reading any. `None` when the directory runs past `bytes`.
-fn tiff_tags(bytes: &[u8]) -> Option<Vec<(u16, u64)>> {
+/// has, without reading any. It refuses a directory that runs past `bytes`,
+/// is too long, or that the decoder would read differently.
+fn tiff_tags(bytes: &[u8]) -> Result<Vec<(u16, u64)>, Reject> {
+    let short = || Reject::Broken("the image can't be read: it ends early".into());
     let little = bytes.starts_with(b"II");
     let uint = |at: u64, len: u64| {
         let at = usize::try_from(at).ok()?;
@@ -101,17 +114,33 @@ fn tiff_tags(bytes: &[u8]) -> Option<Vec<(u16, u64)>> {
         })
     };
     // BigTIFF widens every offset and count to eight bytes.
-    let big = uint(2, 2)? == 43;
-    let (directory, counted, entry, wide) = if big {
-        (uint(8, 8)?, 8, 20, 8)
-    } else {
-        (uint(4, 4)?, 2, 12, 4)
-    };
-    let first = directory.checked_add(counted)?;
-    (0..uint(directory, counted)?)
+    let big = uint(2, 2).ok_or_else(short)? == 43;
+    let (pointer, counted, entry, wide) = if big { (8, 8, 20, 8) } else { (4, 2, 12, 4) };
+    let directory = uint(pointer, wide).ok_or_else(short)?;
+    let entries = uint(directory, counted).ok_or_else(short)?;
+    if entries > TIFF_TAGS {
+        return Err(Reject::Broken(
+            "the image can't be read: it has too many tags".into(),
+        ));
+    }
+    (0..entries)
         .map(|n| {
-            let at = first.checked_add(n.checked_mul(entry)?)?;
-            Some((uint(at, 2)? as u16, uint(at.checked_add(4)?, wide)?))
+            let at = directory
+                .checked_add(counted + n * entry)
+                .ok_or_else(short)?;
+            let field = |skip, len| uint(at.checked_add(skip)?, len);
+            let (Some(tag), Some(kind), Some(count)) = (field(0, 2), field(2, 2), field(4, wide))
+            else {
+                return Err(short());
+            };
+            // The decoder skips a tag of a type it does not know by the length
+            // of a classic entry, and so loses its place in a BigTIFF.
+            if big && tiff::tags::Type::from_u16(kind as u16).is_none() {
+                return Err(Reject::Broken(
+                    "the image can't be read: one of its tags is of an unknown type".into(),
+                ));
+            }
+            Ok((tag as u16, count))
         })
         .collect()
 }
@@ -121,12 +150,16 @@ fn tiff_tags(bytes: &[u8]) -> Option<Vec<(u16, u64)>> {
 /// the first of them before it can be given a limit.
 fn check_tiff_tags(bytes: &[u8]) -> Result<Vec<(u16, u64)>, Reject> {
     use tiff::tags::Tag;
-    let tags = tiff_tags(bytes)
-        .ok_or_else(|| Reject::Broken("the image can't be read: it ends early".into()))?;
+    let tags = tiff_tags(bytes)?;
     for &(tag, count) in &tags {
         let most = match Tag::from_u16_exhaustive(tag) {
             Tag::StripOffsets | Tag::StripByteCounts | Tag::TileOffsets | Tag::TileByteCounts => {
-                1 << 17
+                if count > TIFF_CHUNKS {
+                    return Err(Reject::Unsupported(
+                        "this TIFF is in too many strips or tiles: save it with larger ones",
+                    ));
+                }
+                continue;
             }
             Tag::NewSubfileType
             | Tag::ImageWidth
@@ -225,9 +258,22 @@ fn open_tiff(bytes: &[u8]) -> Result<tiff::decoder::Decoder<Cursor<&[u8]>>, Reje
         ));
     }
     // A tile may be wider than the image, and its rows are allocated whole.
-    let (width, _) = tiff.dimensions().map_err(refused)?;
+    let (width, height) = tiff.dimensions().map_err(refused)?;
     if tiff.chunk_dimensions().0 > width.max(1 << 16) {
         return Err(Reject::Broken("the image's tiles are too wide".into()));
+    }
+    // The decoder unpacks the whole of each row, padding and extra channels
+    // included, and any number of tiles or strips may share one small piece
+    // of the file.
+    let chunk = tiff.chunk_dimensions().0.max(1);
+    let deep = u128::from(height) * u128::from(colour.bit_depth()).div_ceil(8);
+    let unpacked =
+        deep * u128::from(width.div_ceil(chunk)) * u128::from(chunk) * u128::from(samples);
+    let picture = deep * u128::from(width) * u128::from(colour.num_samples());
+    if unpacked > TIFF_PADDING.max(TIFF_WASTE * picture) {
+        return Err(Reject::Unsupported(
+            "this TIFF is mostly padding or extra channels: save it without them",
+        ));
     }
     Ok(tiff)
 }
@@ -240,6 +286,19 @@ fn tiff_profile(bytes: &[u8]) -> u64 {
         .flatten()
         .find(|&(tag, len)| tag == profile && len <= TIFF_PROFILE)
         .map_or(0, |(_, len)| len)
+}
+
+/// The strips or tiles a TIFF says it is in.
+fn tiff_chunks(bytes: &[u8]) -> u64 {
+    use tiff::tags::Tag;
+    let tables = [Tag::StripOffsets, Tag::TileOffsets].map(|t| t.to_u16());
+    tiff_tags(bytes)
+        .into_iter()
+        .flatten()
+        .filter(|(tag, _)| tables.contains(tag))
+        .map(|(_, count)| count)
+        .max()
+        .unwrap_or(0)
 }
 
 fn check_size(w: u32, h: u32, max_pixels: u64) -> Result<(), Reject> {
@@ -265,7 +324,8 @@ fn check_size(w: u32, h: u32, max_pixels: u64) -> Result<(), Reject> {
 /// the resizer's and encoder's working rows, and the preview with its
 /// flattened copy. A TIFF's cleaned copy is made from a PNG, held beside it,
 /// and either may be as large as its pixels; with them go a row of its extra
-/// channels and its profile, which every copy carries. A header that runs past `head`
+/// channels, its profile, which every copy carries, and the places of its
+/// strips or tiles, 32 bytes each as they are read and 16 in each decoder. A header that runs past `head`
 /// reads as broken.
 pub fn cost(head: &[u8], size: u64, max_pixels: u64) -> Result<u64, Reject> {
     let source = sanitize::sniff(head).map_err(Reject::Unsupported)?;
@@ -283,6 +343,7 @@ pub fn cost(head: &[u8], size: u64, max_pixels: u64) -> Result<u64, Reject> {
             size + 2 * (decoded + decoded / 64 + u64::from(h) + 4096)
                 + TIFF_ROW
                 + 8 * tiff_profile(head)
+                + 64 * tiff_chunks(head)
         }
         _ => 2 * size,
     };
@@ -1018,7 +1079,7 @@ mod tests {
     fn a_tiff_tag_too_long_is_refused_unread() {
         // Orientation, which takes one value; and strip offsets, which take
         // one a strip.
-        for (tag, len) in [(274, 65), (273, (1 << 17) + 1)] {
+        for (tag, len) in [(274, 65), (273, TIFF_CHUNKS as usize + 1)] {
             let long = vec![0u8; len];
             let mut input = tiff(8, 8, &[(700, &long)], 1, 0);
             let at = input
@@ -1027,15 +1088,46 @@ mod tests {
                 .unwrap();
             input[at..at + 2].copy_from_slice(&(tag as u16).to_le_bytes());
             let err = process(&input, 1_000_000).err().unwrap();
-            assert!(err.to_string().contains("too long"), "{tag}: {err}");
+            assert!(err.to_string().contains("too "), "{tag}: {err}");
         }
-        assert_eq!(tiff_tags(b"II*\0\x08\0\0\0\xFF\xFF"), None);
-        assert_eq!(tiff_tags(b"MM\0*\xFF\xFF\xFF\xFF"), None);
-        let mut big = b"MM\0+\0\x08\0\0\0\0\0\0\0\0\0\x10".to_vec();
-        big.extend_from_slice(b"\0\0\0\0\0\0\0\x01\x01\x12\0\x03\0\0\0\0\0\0\0\x07");
-        assert_eq!(tiff_tags(&big), Some(vec![(274, 7)]));
-        big[16..24].fill(0xFF);
-        assert_eq!(tiff_tags(&big), None);
+        assert!(tiff_tags(b"II*\0\x08\0\0\0\x01\0").is_err());
+        assert!(tiff_tags(b"MM\0*\xFF\xFF\xFF\xFF").is_err());
+    }
+
+    #[test]
+    fn a_bigtiff_directory_is_read_as_the_decoder_reads_it_or_refused() {
+        let entry = b"\x01\x12\0\x03\0\0\0\0\0\0\0\x07\0\0\0\0\0\0\0\0";
+        let big = |entries: u64| {
+            let mut bytes = b"MM\0+\0\x08\0\0\0\0\0\0\0\0\0\x10".to_vec();
+            bytes.extend(entries.to_be_bytes());
+            bytes.extend(entry.repeat(entries as usize));
+            bytes
+        };
+        assert_eq!(tiff_tags(&big(1)).unwrap(), [(274, 7)]);
+        assert!(tiff_tags(&big(TIFF_TAGS)).is_ok());
+        assert!(tiff_tags(&big(TIFF_TAGS + 1)).is_err());
+        let mut unknown = big(2);
+        unknown[27] = 0;
+        let err = tiff_tags(&unknown).unwrap_err();
+        assert!(err.to_string().contains("unknown type"), "{err}");
+        let mut endless = big(1);
+        endless[8..16].fill(0xFF);
+        assert!(tiff_tags(&endless).is_err());
+    }
+
+    #[test]
+    fn a_tiff_in_many_strips_is_read_and_they_count_towards_its_cost() {
+        let strips = |rows: u32| {
+            let mut out = Cursor::new(Vec::new());
+            let mut encoder = tiff::encoder::TiffEncoder::new(&mut out).unwrap();
+            let mut image = encoder
+                .new_image::<tiff::encoder::colortype::Gray8>(1, 140_000)
+                .unwrap();
+            image.rows_per_strip(rows).unwrap();
+            image.write_data(&vec![9; 140_000]).unwrap();
+            cost(&out.into_inner(), 0, 1_000_000).unwrap()
+        };
+        assert_eq!(strips(1) - strips(140_000), 64 * 139_999);
     }
 
     #[test]
@@ -1058,6 +1150,47 @@ mod tests {
             cost(&long, long.len() as u64, 1_000_000),
             Err(Reject::Unsupported(_))
         ));
+    }
+
+    #[test]
+    fn a_tiff_that_unpacks_to_far_more_than_its_picture_is_refused() {
+        use tiff::tags::Tag;
+        // Every tile is the same few bytes of the file.
+        let tiled = |width: u32, height: u32, tile: u32, samples: u16| {
+            let mut out = Cursor::new(Vec::new());
+            let mut encoder = tiff::encoder::TiffEncoder::new(&mut out).unwrap();
+            let mut dir = encoder.image_directory().unwrap();
+            let tiles = (width.div_ceil(tile) * height.div_ceil(16)) as usize;
+            dir.write_tag(Tag::ImageWidth, width).unwrap();
+            dir.write_tag(Tag::ImageLength, height).unwrap();
+            dir.write_tag(Tag::BitsPerSample, &vec![8u16; samples.into()][..])
+                .unwrap();
+            dir.write_tag(Tag::Compression, 8u16).unwrap();
+            dir.write_tag(Tag::PhotometricInterpretation, 2u16).unwrap();
+            dir.write_tag(Tag::SamplesPerPixel, samples).unwrap();
+            if samples > 3 {
+                dir.write_tag(Tag::ExtraSamples, &vec![0u16; samples as usize - 3][..])
+                    .unwrap();
+            }
+            dir.write_tag(Tag::TileWidth, tile).unwrap();
+            dir.write_tag(Tag::TileLength, 16u32).unwrap();
+            dir.write_tag(Tag::TileOffsets, &vec![8u32; tiles][..])
+                .unwrap();
+            dir.write_tag(Tag::TileByteCounts, &vec![8u32; tiles][..])
+                .unwrap();
+            dir.finish().unwrap();
+            cost(&out.into_inner(), 0, 100_000_000)
+        };
+        for (width, height, tile, samples) in [(1, 5000, 65_536, 3), (4096, 4096, 256, 40)] {
+            let err = tiled(width, height, tile, samples).unwrap_err();
+            assert!(err.to_string().contains("padding"), "{err}");
+        }
+        // A small picture in one tile, a large one, and one with a few masks.
+        for (width, height, tile, samples) in
+            [(10, 10, 256, 3), (9001, 9001, 512, 3), (4096, 4096, 256, 8)]
+        {
+            tiled(width, height, tile, samples).unwrap();
+        }
     }
 
     #[test]

@@ -1,0 +1,1 @@
+- **TIFF directories.** A crafted BigTIFF can no longer get past the limits on a TIFF's tags, a small TIFF that unpacks to far more than its picture is refused, and TIFFs in up to 524,288 strips or tiles are accepted.
