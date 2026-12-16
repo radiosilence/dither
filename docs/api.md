@@ -55,8 +55,10 @@ DELETE /api/uploads/{id}
    `as_recorded` keeps videos unconverted where possible.
 2. `PUT` the bytes in order, in chunks of `chunk` bytes.
 3. `finish`. A file that its first few megabytes show to be unacceptable is
-   refused here. Otherwise the image is returned as `processing` until a worker
-   has made its copies.
+   refused at once, with a 422. For a picture, the request then waits up to 30
+   seconds for a worker, and returns the finished image, or a 422 if the picture
+   could not be read. A video, or a picture that takes longer, is returned with
+   `processing` true. Allow the request more than 30 seconds.
 
 After a network failure, a 408, a 429 or a 5xx other than 507, `GET` the upload and
 continue from its `received`. A 409 carries `received` itself. Other errors are
