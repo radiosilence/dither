@@ -365,6 +365,7 @@ impl AlbumPage {
             .codec(codec)
             .badge(badge)
             .pick(picked),
+            grid.side,
             name.clone(),
             line,
             look,

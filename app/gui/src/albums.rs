@@ -102,8 +102,11 @@ pub fn sleeve(art: CoverArt) -> TileSleeve {
 }
 
 /// A tile: its art over a line in `Control` and one in `Meta`.
-pub fn tile(art: TileArt, title: String, line: String, look: &Look) -> Div {
+/// A tile as wide as its art, `side`: the title and line are cut to it
+/// rather than widening the tile, and with it the grid.
+pub fn tile(art: TileArt, side: Pixels, title: String, line: String, look: &Look) -> Div {
     div()
+        .w(side)
         .flex()
         .flex_col()
         .gap(look.space(Space::Xs))
@@ -221,6 +224,7 @@ impl Render for AlbumsPage {
                         grid.side,
                         sleeve(art),
                     ),
+                    grid.side,
                     title(album),
                     line,
                     &look,
