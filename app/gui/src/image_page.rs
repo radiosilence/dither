@@ -126,7 +126,7 @@ impl ImagePage {
             // Markdown, so several lines: Return makes a new line.
             FieldState::new(window, cx)
                 .rows(5)
-                .placeholder("a caption, in markdown")
+                .placeholder("a caption")
                 .default_value(image.caption.clone())
         });
         let id = self.id.clone();
@@ -294,7 +294,13 @@ impl Render for ImagePage {
                     .row(
                         FormRow::new("caption")
                             .stacked()
-                            .control(TextArea::new(&caption).label("caption")),
+                            // The area takes the row's width; koan-kit's
+                            // own does from the version after d7c6b72.
+                            .control(
+                                div()
+                                    .w_full()
+                                    .child(TextArea::new(&caption).label("caption")),
+                            ),
                     )
                     .footer("markdown; saved when you leave the field"),
             );
