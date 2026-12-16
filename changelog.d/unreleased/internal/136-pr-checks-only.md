@@ -1,0 +1,1 @@
+- **Pull requests run the checks on Linux and build nothing.** The Mac and iOS apps, the static binaries and the image are built on main alone, so a pull request no longer holds a macOS runner that main's builds wait for.

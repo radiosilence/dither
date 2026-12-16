@@ -58,6 +58,7 @@ jobs:
       docker: ${{ steps.filter.outputs.docker }}
       deps: ${{ steps.filter.outputs.deps }}
       app: ${{ steps.filter.outputs.app }}
+      app_apple: ${{ steps.filter.outputs.app_apple }}
       release: ${{ steps.filter.outputs.release }}
       version: ${{ steps.filter.outputs.version }}
       main_version: ${{ steps.filter.outputs.main_version }}
@@ -161,20 +162,23 @@ jobs:
             # The app: a Cargo workspace of its own, sharing nothing with the
             # server's build but the API it speaks.
             touches '^app/|^mise-tasks/app/'"$github" || app=false
-            # The static binaries and the image that copies them in. The Rust
-            # jobs already check the code, so a pull request builds these
-            # only when the recipe changed or the lockfile did, since the
-            # musl build compiles C dependencies (bundled SQLite, libwebp,
-            # aws-lc) against a
-            # different libc than the tests' glibc build; main whenever the binary changed, since
-            # CD ships it.
-            if [ "$EVENT" = "pull_request" ] || [ "$rust" = false ]; then
-              touches '^Dockerfile$|^Cargo\.lock$'"$github" || docker=false
+            # The static binaries and the image that copies them in: built on
+            # main whenever the binary or the recipe changed, since CD ships
+            # them.
+            if [ "$rust" = false ]; then
+              touches '^Dockerfile$'"$github" || docker=false
             fi
             if [ "$EVENT" = "pull_request" ]; then
               # A new advisory can land on any day; main audits every push.
               touches '^(app/)?Cargo\.lock$|Cargo\.toml$|^\.cargo/'"$github" || deps=false
             fi
+          fi
+          # A pull request, a release's included, runs the checks on Linux and
+          # builds nothing: main builds the binaries, the image and the Apple
+          # apps, and what breaks only there is fixed forward.
+          app_apple=$app
+          if [ "$EVENT" = "pull_request" ]; then
+            docker=false app_apple=false
           fi
           {
             echo "rust=$rust"
@@ -183,6 +187,7 @@ jobs:
             echo "docker=$docker"
             echo "deps=$deps"
             echo "app=$app"
+            echo "app_apple=$app_apple"
             echo "release=$release"
             echo "version=$version"
             # What a build of the app from main is called: the next patch's
@@ -477,10 +482,10 @@ jobs:
           retention-days: ${{ needs.changes.outputs.release == 'true' && 90 || 7 }}
 
   # The binaries above on `scratch`, for both architectures. Nothing runs in
-  # the image's build, so neither architecture needs emulation. A pull request
-  # builds it to prove it builds. Main pushes it under the commit, in parallel
-  # with the checks: nothing deploys a commit tag, and CD moves `main`, and a
-  # release's version tags and `latest`, onto it only once `Checks` has passed.
+  # the image's build, so neither architecture needs emulation. Main pushes it
+  # under the commit, in parallel with the checks: nothing deploys a commit
+  # tag, and CD moves `main`, and a release's version tags and `latest`, onto
+  # it only once `Checks` has passed.
   container:
     name: Container image
     runs-on: ubuntu-latest
@@ -600,7 +605,7 @@ jobs:
     name: App (macOS)
     runs-on: xcode-27
     needs: changes
-    if: needs.changes.outputs.app == 'true'
+    if: needs.changes.outputs.app_apple == 'true'
     timeout-minutes: 60
     concurrency:
       group: app-macos-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
@@ -657,14 +662,14 @@ jobs:
           # Long enough to re-run a failed publish weeks later.
           retention-days: ${{ needs.changes.outputs.release == 'true' && 90 || 14 }}
 
-  # The iOS app for the simulator, unsigned, on every change to the app:
+  # The iOS app for the simulator, unsigned, on every push that changes the app:
   # the Rust library for the simulator, the Xcode project, a build, and the
   # app launched on its demo albums with screenshots kept as an artifact.
   app-ios:
     name: App (iOS)
     runs-on: xcode-27
     needs: changes
-    if: needs.changes.outputs.app == 'true'
+    if: needs.changes.outputs.app_apple == 'true'
     timeout-minutes: 60
     concurrency:
       group: app-ios-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
