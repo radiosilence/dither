@@ -54,6 +54,35 @@ impl Default for Encoding {
     }
 }
 
+/// Keeping the app up to date, where it can replace itself.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Updates {
+    /// Fetch each new version and install it when the app quits.
+    pub auto: bool,
+    /// Which builds to follow; unset, the channel this build came from, so
+    /// one installed from the cask for main follows main.
+    pub channel: Option<Channel>,
+}
+
+impl Default for Updates {
+    fn default() -> Self {
+        Self {
+            auto: true,
+            channel: None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Channel {
+    /// The numbered releases.
+    Stable,
+    /// A build of each change to main, and the releases as they come.
+    Main,
+}
+
 /// The account signed in to, and the session's token.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -76,6 +105,7 @@ impl std::fmt::Debug for Account {
 #[serde(default, deny_unknown_fields)]
 pub struct Settings {
     pub encoding: Encoding,
+    pub updates: Updates,
     pub account: Option<Account>,
 }
 
@@ -99,6 +129,22 @@ pub fn scratch() -> PathBuf {
     dirs::cache_dir()
         .map(|d| d.join("dither").join("prepared"))
         .unwrap_or_else(|| std::env::temp_dir().join("dither-prepared"))
+}
+
+/// Where a new version of the app is downloaded and checked.
+pub fn cache() -> PathBuf {
+    dirs::cache_dir()
+        .map(|d| d.join("dither"))
+        .unwrap_or_else(|| std::env::temp_dir().join("dither"))
+}
+
+/// Where the app notes what it did last, which is neither a setting nor
+/// safe to lose with the cache.
+pub fn state() -> PathBuf {
+    dirs::state_dir()
+        .or_else(dirs::data_local_dir)
+        .map(|d| d.join("dither"))
+        .unwrap_or_else(dir)
 }
 
 const SHARED: &str = "config.toml";
@@ -162,6 +208,24 @@ impl Config {
                     .map(|p| toml_edit::value(p.to_string_lossy().into_owned()));
                 self.write(&["encoding", key], item)?;
             }
+        }
+        Ok(())
+    }
+
+    /// Write the update settings that differ from what was read.
+    pub fn set_updates(&mut self, updates: Updates) -> Result<(), String> {
+        let old = std::mem::replace(&mut self.settings.updates, updates.clone());
+        if old.auto != updates.auto {
+            self.write(&["updates", "auto"], Some(toml_edit::value(updates.auto)))?;
+        }
+        if old.channel != updates.channel {
+            let item = updates.channel.map(|channel| {
+                toml_edit::value(match channel {
+                    Channel::Stable => "stable",
+                    Channel::Main => "main",
+                })
+            });
+            self.write(&["updates", "channel"], item)?;
         }
         Ok(())
     }
@@ -337,6 +401,29 @@ mod tests {
             config.set_encoding(encoding).unwrap();
             let again = Config::load(dir.path()).unwrap();
             assert!(again.settings.encoding.keep_as_recorded);
+        });
+    }
+
+    #[test]
+    fn update_settings_are_kept_and_an_unset_channel_stays_unset() {
+        jailed(|| {
+            let dir = tempfile::tempdir().unwrap();
+            let mut config = Config::load(dir.path()).unwrap();
+            assert_eq!(config.settings.updates, Updates::default());
+
+            let mut updates = config.settings.updates.clone();
+            updates.auto = false;
+            config.set_updates(updates.clone()).unwrap();
+            let again = Config::load(dir.path()).unwrap();
+            assert!(!again.settings.updates.auto);
+            assert_eq!(again.settings.updates.channel, None);
+
+            for channel in [Channel::Main, Channel::Stable] {
+                updates.channel = Some(channel);
+                config.set_updates(updates.clone()).unwrap();
+                let again = Config::load(dir.path()).unwrap();
+                assert_eq!(again.settings.updates, updates);
+            }
         });
     }
 

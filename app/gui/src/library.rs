@@ -36,6 +36,8 @@ pub struct Library {
     pub opening: bool,
     /// Why the last thing asked for did not happen, until put away.
     pub problem: Option<String>,
+    /// Something worth saying that is not a problem: the app was updated.
+    pub notice: Option<String>,
     pub albums: Option<Albums>,
     /// Each album as last read, by id.
     pub details: HashMap<String, AlbumDetail>,
@@ -88,6 +90,7 @@ impl Library {
             session: None,
             opening: false,
             problem: None,
+            notice: None,
             albums: None,
             details: HashMap::new(),
             images: HashMap::new(),
@@ -758,6 +761,16 @@ impl Library {
         cx.notify();
     }
 
+    /// Keeps the update settings, and has the updater follow them.
+    #[cfg(not(target_os = "ios"))]
+    pub fn set_updates(&mut self, updates: dither_client::config::Updates, cx: &mut Context<Self>) {
+        if let Err(e) = self.config.set_updates(updates) {
+            self.problem = Some(e);
+        }
+        crate::updates::follow(&self.config.settings.updates, cx);
+        cx.notify();
+    }
+
     /// Looks for ffmpeg, for Settings to say whether encoding here can be
     /// done.
     pub fn look_for_tools(&mut self, cx: &mut Context<Self>) {
@@ -774,6 +787,11 @@ impl Library {
             .ok();
         })
         .detach();
+    }
+
+    pub fn dismiss_notice(&mut self, cx: &mut Context<Self>) {
+        self.notice = None;
+        cx.notify();
     }
 
     pub fn dismiss_problem(&mut self, cx: &mut Context<Self>) {

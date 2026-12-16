@@ -11,15 +11,23 @@ use crate::library::{Library, library};
 pub struct SettingsPage {
     library: Entity<Library>,
     _watch: Subscription,
+    /// A new version arriving, so its progress is redrawn.
+    _fetch: Option<Subscription>,
 }
 
 impl SettingsPage {
     pub fn new(cx: &mut Context<Self>) -> Self {
         let library = library(cx);
         let watch = cx.observe(&library, |_, _, cx| cx.notify());
+        #[cfg(not(target_os = "ios"))]
+        let fetch =
+            koan_kit::update::fetch(cx).map(|fetch| cx.observe(&fetch, |_, _, cx| cx.notify()));
+        #[cfg(target_os = "ios")]
+        let fetch = None;
         Self {
             library,
             _watch: watch,
+            _fetch: fetch,
         }
     }
 }
@@ -64,10 +72,15 @@ impl Render for SettingsPage {
         );
         let here = encoding_section(&encoding, lib.tools.as_ref());
         let about = FormSection::titled("about")
-            .row(FormRow::new("app").value(format!("dither {}", env!("CARGO_PKG_VERSION"))));
+            .row(FormRow::new("app").value(format!("dither {}", crate::VERSION)));
+        #[cfg(not(target_os = "ios"))]
+        let updates = crate::updates::section(&lib.config.settings.updates, &look, cx);
+        #[cfg(target_os = "ios")]
+        let updates: Option<AnyElement> = None;
         Form::new("settings")
             .section(account)
             .section(here)
+            .sections(updates)
             .section(about)
             .build(&look)
     }

@@ -5,6 +5,7 @@ resolver = "3"
 members = ["client", "gui"]
 
 [workspace.package]
-version = "0.1.0"
+# The server's: the two are released together (`mise run versions`).
+version = "0.20.0"
 edition = "2024"
 license = "MIT"

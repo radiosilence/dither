@@ -18,12 +18,18 @@ pub mod settings;
 pub mod shared;
 pub mod shell;
 pub mod sign_in;
+#[cfg(not(target_os = "ios"))]
+pub mod updates;
 pub mod work;
 
 use dither_client::config::{self, Config};
 use koan_kit::app::*;
 use koan_kit::components::{MainWindow, ToolbarMetrics};
 use koan_kit::theme;
+
+/// This build's version: the workspace's, or `X.Y.Z-main.N` for a build from
+/// main (`build.rs`).
+pub const VERSION: &str = env!("DITHER_APP_VERSION");
 
 /// Sets up the app's globals: the library and the pictures, from the
 /// configuration in `config::dir()`.
@@ -64,8 +70,11 @@ pub fn run() {
         shared::install(cx);
         #[cfg(target_os = "macos")]
         koan_kit::menu_bar::MenuBar::new("dither")
-            .version(env!("CARGO_PKG_VERSION"))
+            .version(VERSION)
+            .updates()
             .install(cx);
+        #[cfg(not(target_os = "ios"))]
+        updates::install(cx);
         let opening = MainWindow::new("dither", "cc.blit.dither")
             .size(1100.0, 760.0)
             .buttons_at(ToolbarMetrics::WINDOW_BUTTONS_ORIGIN)
