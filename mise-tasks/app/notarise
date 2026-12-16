@@ -30,22 +30,41 @@ auth=(--api-key-file "$work/key.json")
 # to the end: rcodesign panics on a closed pipe.
 submissions() { rcodesign notary-list "${auth[@]}"; }
 
-id=$(submissions | awk -v name="$name" '
-    !found && $3 == name && ($5 == "accepted" || $5 " " $6 == "in progress") { print $1; found = 1 }')
+# Apple lists a submission before its file is uploaded, so one whose upload
+# failed stays "in progress" for good. Each try therefore has a name of its own
+# and the newest is the one taken up: the last try, which is the one that
+# uploaded.
+listed=$(submissions)
+id=$(awk -v name="dither-$hash-" '
+    !found && index($3, name) == 1 && ($5 == "accepted" || $5 " " $6 == "in progress") { print $1; found = 1 }' <<<"$listed")
 if [ -n "$id" ]; then
     echo "$name: picking up submission $id"
 else
-    # rcodesign logs the submission's id on stderr as it creates it.
-    id=$(rcodesign notary-submit "${auth[@]}" "$work/$name" 2>&1 | tee /dev/stderr \
-        | sed -n 's/.*created submission ID: \([-0-9a-fA-F]*\).*/\1/p')
-    [ -n "$id" ] || { echo "::error::$name: rcodesign made no submission"; exit 1; }
+    for try in 1 2 3; do
+        cp "$work/$name" "$work/dither-$hash-$try.dmg"
+        # rcodesign logs the submission's id on stderr as it creates it.
+        if id=$(rcodesign notary-submit "${auth[@]}" "$work/dither-$hash-$try.dmg" 2>&1 | tee /dev/stderr \
+            | sed -n 's/.*created submission ID: \([-0-9a-fA-F]*\).*/\1/p') && [ -n "$id" ]; then
+            break
+        fi
+        id=
+        sleep $((try * 20))
+    done
+    [ -n "$id" ] || { echo "::error::$name: could not be submitted"; exit 1; }
     echo "$name: submitted as $id"
 fi
 
-# Returns when the submission ends, or fails at the timeout (170 minutes) with
-# it still in progress; the status is asked for either way.
-rcodesign notary-wait "${auth[@]}" --max-wait-seconds 10200 "$id" || true
-status=$(submissions | awk -v id="$id" '$1 == id { $1 = $2 = $3 = $4 = ""; sub(/^ +/, ""); print }')
+# rcodesign stops waiting at the first request that fails, so it is asked again
+# until the submission ends or 170 minutes are up.
+status="in progress"
+while [ "$SECONDS" -lt 10200 ]; do
+    rcodesign notary-wait "${auth[@]}" --max-wait-seconds $((10200 - SECONDS)) "$id" || true
+    if listed=$(submissions); then
+        status=$(awk -v id="$id" '$1 == id { $1 = $2 = $3 = $4 = ""; sub(/^ +/, ""); print }' <<<"$listed")
+        [ "$status" = "in progress" ] || break
+    fi
+    sleep 30
+done
 case "$status" in
     accepted) ;;
     "in progress")

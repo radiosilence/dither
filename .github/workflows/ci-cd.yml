@@ -34,16 +34,12 @@ env:
   # The ffmpeg build the image ships (Dockerfile): the tests run against it.
   FFMPEG_IMAGE: mwader/static-ffmpeg:9.0.2-1@sha256:f5d100184884eb3e82b0eb14bb5ebf98da99826ac824989720297fb9ef21c822
 
-# A pull request's newer push cancels its older run; on main, a newer push
-# cancels an older one that releases nothing. A run that may release is in a
-# group of its own and is never cancelled, and nor is a manual run, which is
-# how a failed release is retried. The group is chosen before any job runs, so
-# it cannot ask `changes`: a push may release when its head commit is titled
-# `release: ` (as `mise run release` names its pull request) or changes the
-# crate's manifest, where the version lives.
+# A pull request's newer push cancels its older run. Nothing else is cancelled
+# here: a run on main may be waiting hours on Apple's notary or publishing, so
+# each has a group of its own, and the jobs that publish keep their own order.
 concurrency:
-  group: "ci-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.event_name == 'workflow_dispatch' && format('dispatch-{0}', github.run_id) || (startsWith(github.event.head_commit.message, 'release: ') || contains(github.event.head_commit.modified, 'Cargo.toml')) && format('release-{0}', github.sha) || 'main' }}"
-  cancel-in-progress: "${{ github.event_name == 'pull_request' || (github.event_name == 'push' && !startsWith(github.event.head_commit.message, 'release: ') && !contains(github.event.head_commit.modified, 'Cargo.toml')) }}"
+  group: "ci-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.run_id }}"
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   # ── CI ──────────────────────────────────────────────────────────────────
@@ -1181,6 +1177,16 @@ jobs:
         with:
           name: dither-macos-notarised
           path: dmg
+      # A release that waited longer on Apple than the one after it does not
+      # become the latest again.
+      - id: latest
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          newest=$(gh release list --repo "$GITHUB_REPOSITORY" --exclude-pre-releases --exclude-drafts --limit 100 \
+            --json tagName --jq '.[].tagName | ltrimstr("v")' | { cat; echo "$VERSION"; } | sort -V | tail -1)
+          if [ "$newest" = "$VERSION" ]; then latest=true; else latest=false; fi
+          echo "latest=$latest" >> "$GITHUB_OUTPUT"
       # The workflow token: nothing here runs when a release is published, so
       # the release needs no token that starts workflows.
       - uses: softprops/action-gh-release@efb35369e0ad2afab669f228072c1b0d510eae64 # v3.0.3
@@ -1190,11 +1196,12 @@ jobs:
           target_commitish: ${{ github.sha }}
           name: v${{ env.VERSION }}
           body_path: notes.md
+          make_latest: ${{ steps.latest.outputs.latest }}
           files: |
             artifacts/**/*.tar.gz
             dmg/Dither.dmg
 
-  # Homebrew's cask, once the DMG it names is out.
+  # Homebrew's cask, once the DMG it names is out; never back to an older one.
   app-cask:
     name: App (Homebrew)
     runs-on: ubuntu-latest
@@ -1216,6 +1223,11 @@ jobs:
       - run: |
           tap="$RUNNER_TEMP/tap"
           git clone -q "https://x-access-token:${GH_TOKEN}@github.com/radiosilence/homebrew-tap.git" "$tap"
+          current=$(sed -n 's/^  version "\(.*\)"$/\1/p' "$tap/Casks/dither.rb" 2>/dev/null || true)
+          if [ "$(printf '%s\n%s\n' "$current" "$VERSION" | sort -V | tail -1)" != "$VERSION" ]; then
+            echo "::notice::the cask is at $current, newer than $VERSION"
+            exit 0
+          fi
           mise-tasks/app/cask "$tap" "$VERSION" "$(sha256sum dmg/Dither.dmg | cut -d' ' -f1)"
           cd "$tap"
           git add -A
