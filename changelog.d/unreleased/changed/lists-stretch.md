@@ -1,0 +1,1 @@
+- **Sheets stretch at their ends.** In the app, a sheet taller than the screen pulled past its first or last line stretches and springs back, as the pages do.
