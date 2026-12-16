@@ -487,8 +487,8 @@ links to share them by (page, file, Markdown, BBCode, HTML). The look is
 kōan's: [koan-kit-web](https://github.com/radiosilence/koan/tree/main/koan-kit-web)'s
 components write the controls' markup (buttons, fields, the page's one
 question before a delete, the selection and its bar, notices, meters, copy fields, the video player's
-buttons and the ensō it shows while it waits) and its stylesheet draws them, so dither draws them as kōan's other servers do;
-`styles/app.css` holds only dither's accent, layout and its own components.
+buttons and the ensō it shows while it waits) and its stylesheet draws them, so dither draws them as kōan's other servers do,
+in the kit's mint accent; `styles/app.css` holds only dither's layout and its own components.
 
 Moving between the signed-in pages loads them in place, Back and Forward
 included, and the address changes only once the new page has arrived, so a

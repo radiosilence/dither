@@ -1,0 +1,1 @@
+- **The accent is kōan's mint again.** Controls, links, the video player and the icons (the favicon, the home-screen icon and the apps' icons) use the web kit's mint instead of magenta, in both colour schemes.
