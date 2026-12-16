@@ -1,5 +1,30 @@
 # Changelog
 
+## 0.20.0
+
+### Added
+
+- **Saved passwords at the app's sign-in.** dither answers `/.well-known/apple-app-site-association` naming the iOS app, which claims `webcredentials:dither.win`, so iOS's AutoFill and a password manager offer dither.win's login there.
+- **Pages give at their ends, and pull to refresh.** A page pulled past its top or bottom stretches and springs back as iOS's do (koan-kit's `Elastic`), and the albums or an album pulled down from the top are read again, held open with a spinner while they are.
+
+### Changed
+
+- **The app signs in to dither.win unless asked otherwise.** The server's address is behind "another server", and a long file name no longer widens its tile and pushes the grid off a phone.
+
+### Fixed
+
+- **The album's menu sits with its other verbs.** On a phone it no longer sits alone under the description.
+- **Signing in to a server without the app API says so.** The app said "it isn't there any more" when the server was not dither, or a dither older than 0.19; it now says that.
+- **An upload is done once its copy is gone.** The copy made of a photo for sending is deleted before the upload says it is done, so nothing is left behind to find in between.
+- **A picture's caption is several lines of Markdown.** Return makes a new line and leaving the field saves it; each share link sits under its name.
+- **Swipe back on a phone.** A page follows the finger from the screen's left edge and goes back when let go far or fast enough, as iOS does, through koan-kit's page stack; back slides the page away rather than swapping it.
+- **A video shares as its poster.** Its Markdown and BBCode are its poster linked to its page, where it plays, rather than an image tag pointing at a video, which nothing shows.
+
+### Internal
+
+- **The app's Apple builds run on `xcode-27`.** The larger macOS runner kōan uses, since GitHub's standard `macos-26` runners kept leaving them unstarted.
+- **The Mac DMG is retried.** `hdiutil` fails now and then on a busy runner, so the bundle task tries three times and says why each failed.
+
 ## 0.19.0
 
 ### Added
