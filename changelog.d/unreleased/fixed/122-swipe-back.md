@@ -1,0 +1,1 @@
+- **Swipe back on a phone.** A page follows the finger from the screen's left edge and goes back when let go far or fast enough, as iOS does, through koan-kit's page stack; back slides the page away rather than swapping it.

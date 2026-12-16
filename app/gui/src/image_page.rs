@@ -294,13 +294,7 @@ impl Render for ImagePage {
                     .row(
                         FormRow::new("caption")
                             .stacked()
-                            // The area takes the row's width; koan-kit's
-                            // own does from the version after d7c6b72.
-                            .control(
-                                div()
-                                    .w_full()
-                                    .child(TextArea::new(&caption).label("caption")),
-                            ),
+                            .control(TextArea::new(&caption).label("caption")),
                     )
                     .footer("markdown; saved when you leave the field"),
             );
