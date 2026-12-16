@@ -1,14 +1,139 @@
 # Architecture
 
 dither is one binary that runs as a web process (`serve`) and as workers
-(`worker`). The README describes what it does; CLAUDE.md the rules that hold
-the design together. This document describes how the web layer is put
-together. It follows séanced's (radiosilence/seanced, `ARCHITECTURE.md`),
-the model for radiosilence's server-rendered apps.
+(`worker`). The [README](README.md) describes what it does; CLAUDE.md the rules
+that hold the design together. This document describes how the parts work.
+
+## Uploads and workers
+
+A browser sends a file in 4 MiB chunks, three files at a time. Chunks are small
+enough to arrive within Traefik's default 60-second read timeout on a slow
+connection, and one that fails is sent again from wherever the server says it got
+to. The database counts the bytes received and the file on disk holds them; where
+they disagree after a crash or a restore, the file wins and the client sends the
+rest.
+
+Finishing an upload checks its header, adds its image row as `processing` and
+stores the file in the bucket under `upload/<id>`. This runs in a task the request
+only waits on, so a client that disconnects does not stop it.
+
+The database is the queue. A worker asks the worker API (`web::work`, on
+`WORKER_ADDR`) for a job and is held until there is one. It claims the job with a
+one-minute lease, which each progress report renews, so a worker that dies leaves
+its job to the next. A refused renewal means the image was deleted or another
+worker has the job, and stops the work. A job that fails through no fault of its
+file is tried three times.
+
+A worker holds no bucket keys. It reads the upload and writes its copies at URLs
+the web process signs for that job alone, valid for an hour. Copies land under
+`work/<id>/<worker>/<variant>`, and the web process moves them into place only
+while the job is still that worker's. When the bucket cannot sign, or the worker
+cannot reach it, the worker API carries the bytes instead.
+
+Pictures run one to a core within `PROCESS_MEMORY_BYTES`. Each one's share is
+worked out from its header in bytes rather than pixels, since a 16-bit PNG decodes
+to twice the size of an 8-bit one. A TIFF is refused if it has more than 524,288
+strips or tiles, whose list is held in memory, or unpacks to far more than its
+picture.
+
+### Link previews
+
+A preview picture is a JPEG at most 1200 pixels wide and 300 KB: WhatsApp shows
+nothing for a larger one, and not every fetcher reads WebP. An animated picture
+under 5 MB is its own preview. `robots.txt` allows every crawler, since some
+preview fetchers obey it; `noindex` is what keeps pages out of search engines.
+
+### Video
+
+The target is 8-bit SDR H.264 (x264 at CRF 18) within level 5.2's 4096×2304 frame,
+beyond which hardware decoders refuse a video. A video is kept without converting
+only once ffmpeg has decoded all of it without an error. A remux keeps the first
+video and sound streams and strips SEI messages, where some cameras write the time
+or their location.
+
+ffmpeg parses untrusted files, so it is confined twice. Its own options name the
+container, allow only the file protocol and the decoders phones and cameras need,
+and set a time limit. A file exploiting a bug in ffmpeg would ignore those, so the
+kernel confines it too. Landlock lets it read only the programs' directories and
+its input, write only in its working directory, and use no TCP. seccomp refuses
+sockets, `ptrace`, new namespaces and interfaces such as io_uring and BPF. Resource
+limits cap the size of its files. It gets none of the worker's environment, and the
+worker keeps its own memory out of `/proc`.
+
+## Storage
+
+The database is SQLite in `STATE_DIR`. Two seconds after a burst of changes it is
+compacted, gzipped and written to the bucket as `state/dither.db.gz`; view counts
+alone cause a copy at most every 15 minutes. Each copy carries a generation, so a
+server whose database is older than the bucket's restores the newer one and keeps
+the old one beside it.
+
+An image's copies are recorded before they are written, and recording the image
+claims them. An hourly sweep deletes copies left unclaimed for an hour by a crash,
+or by a delete the store did not confirm. It never deletes a copy merely because no
+image names it, so restoring an older database loses no newer images.
+
+Recently served images are cached in memory (`CACHE_BYTES`) and optionally on disk
+(`DISK_CACHE_BYTES`), which keeps serving what it holds while the bucket is
+unreachable. No object takes more than a quarter of the disk cache. Concurrent
+requests for an uncached image wait on one fetch. Videos are read in ranges, from
+the disk cache or the bucket, and never held in memory.
+
+Uploads are refused below `MIN_FREE_BYTES`, by default 15% of the disk, because the
+kubelet starts evicting pods at 10%. The cache gives up its room to an upload that
+needs it.
+
+A 404 is never cached: a private album's files are missing to everyone but their
+owner, who would otherwise be shown a 404 cached from someone else's request.
+
+## View counts
+
+Every GET of a public page or file adds to a count of hits and bytes by kind, per
+image and album and UTC day. A `304` is not counted. Counts gather in memory and
+are written every minute.
+
+A view is a page, or an original or display copy opened on its own or embedded
+elsewhere. A file fetched by one of dither's pages belongs to that page's view,
+which the `same-origin` referrer policy shows without telling other sites anything.
+A video played in ranges counts once, from a range that starts the file and is more
+than the few bytes Safari probes with. Link preview fetchers are counted separately
+and are never views.
+
+A visitor is the SHA-256 of a salt, the client's address and its user agent. The
+salt is replaced at UTC midnight and on restart, so someone seen on both sides of
+either counts twice. Album visitors are counted across the album, while its other
+totals are those of its page and the images in it now, so a moved image takes its
+counts with it. A day stops counting new visitors at 500,000, and names 50
+referring hosts per image or album, grouping the rest.
+
+The client's address is the last `X-Forwarded-For` entry outside
+`TRUSTED_PROXIES`. `ADDRESS_HEADER` is read only when the last entry is a trusted
+proxy, so a request that skipped the CDN cannot choose its address.
+
+## Signing in
+
+Accounts come from
+[koan-auth](https://github.com/radiosilence/koan/tree/main/crates/koan-auth).
+
+The first admin needs a code from the server's log, since whoever reached an empty
+server first would otherwise own it, and a server can be empty because there was no
+copy to restore.
+
+An invite is signed with `SIGNING_KEY` and names a mark of the account's current
+password, so choosing one spends it. The key stays out of the database, whose
+copies sit in the bucket: anyone reading the bucket could otherwise forge invites.
+The link carries the invite in its fragment, which browsers do not send, so it
+reaches no log.
+
+Sessions are opaque ids, stored hashed, in `__Host-` cookies for thirty days; the
+account's role is read on every request. Sign-in allows an address ten tries a
+minute and an account sixty failures a minute, the latter not applied to networks
+the account signed in from in the last week.
 
 ## The web layer
 
-Server-rendered HTML, patched over server-sent events by
+This follows séanced's (radiosilence/seanced, `ARCHITECTURE.md`), the model for
+radiosilence's server-rendered apps. HTML is patched over server-sent events by
 [Datastar](https://data-star.dev). Markup comes from askama templates and the
 components of [koan-kit-web](https://github.com/radiosilence/koan/tree/main/koan-kit-web);
 the glue between them is [askama_datastar](https://github.com/radiosilence/askama-datastar).
@@ -227,3 +352,17 @@ templates' own escaped (a fragment spliced in as text), text escaped twice,
 or text left as markup, and the test checks each page shows the text as
 `escaping::escaped` writes it. A new page, region, stream or field a person
 controls belongs in it.
+
+## Words
+
+Every word a page shows is a gettext message in a template: `{{ __("…") }}`,
+`{{ __p("context", "…") }}` where the same English means different things, and
+`{{ __n("%{count} image", "%{count} images", n) }}` for plurals. The English is the
+message id, so en-GB, the only locale, needs no catalogue at run time. The script's
+words are rendered into the layout's `<template id="copy">`, with one line per
+plural form.
+
+`locales/en-GB/messages.po` collects every message; a test fails while it is out of
+date, and `mise run i18n` rewrites it. Adding a language takes a catalogue beside
+it, its code in that test's list, and choosing it per request. The API's error text
+and the formatting of numbers, sizes and times are not translated.
