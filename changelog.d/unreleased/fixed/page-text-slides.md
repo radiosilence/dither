@@ -1,0 +1,1 @@
+- **A page going back takes its text with it.** In the app on a phone, the text of a page being left stayed where it was, over the page under it, while its pictures and icons slid away.
