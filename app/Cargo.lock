@@ -3193,8 +3193,8 @@ checksum = "e2db585e1d738fc771bf08a151420d3ed193d9d895a36df7f6f8a9456b911ddc"
 
 [[package]]
 name = "koan-kit"
-version = "0.78.0"
-source = "git+https://github.com/radiosilence/koan?rev=9acc2119e71fbcc119ec1c7838e5a02e9a598c92#9acc2119e71fbcc119ec1c7838e5a02e9a598c92"
+version = "0.79.0"
+source = "git+https://github.com/radiosilence/koan?rev=7cfea422d35277c64322827bd8327ba139c6bbf8#7cfea422d35277c64322827bd8327ba139c6bbf8"
 dependencies = [
  "ashpd",
  "block2 0.6.2",

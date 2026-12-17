@@ -20,7 +20,7 @@ dither-client = { path = "../client" }
 # koan-kit and GPUI pinned together: koan-kit's revision of koan, a commit on
 # its main, and the radiosilence/gpui revision koan's workspace pins at it, so
 # Cargo builds one GPUI. Bump them together.
-koan-kit = { git = "https://github.com/radiosilence/koan", rev = "9acc2119e71fbcc119ec1c7838e5a02e9a598c92" }
+koan-kit = { git = "https://github.com/radiosilence/koan", rev = "7cfea422d35277c64322827bd8327ba139c6bbf8" }
 gpui = { package = "gpui-koan", git = "https://github.com/radiosilence/gpui", rev = "4057e483f9addd199231b5cd9c86fb5e0532731b" }
 gpui_platform = { package = "gpui-koan-platform", git = "https://github.com/radiosilence/gpui", rev = "4057e483f9addd199231b5cd9c86fb5e0532731b", features = ["font-kit"] }
 futures = "0.3"
