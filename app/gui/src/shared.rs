@@ -667,13 +667,7 @@ fn read_album(id: &str, cx: &mut App) {
 }
 
 fn delete_album(id: String, cx: &mut App) {
-    library(cx).update(cx, |lib, cx| {
-        lib.call(
-            cx,
-            move |s| gone_is_fine(s.client.delete_album(&album_at(&id))),
-            |lib, (), cx| lib.read_albums(cx),
-        );
-    });
+    library(cx).update(cx, |lib, cx| lib.delete_album(&id, cx, |_| {}, |_| {}));
 }
 
 /// Album `id` as far as asking the server about it goes: its address is
@@ -741,7 +735,7 @@ pub fn discard(name: &str, cx: &mut App) {
     }
     let (folder, album) = (share.folder, share.album);
     lib.update(cx, |lib, cx| {
-        lib.call(
+        lib.write(
             cx,
             move |s| {
                 if let Some(album) = album {
@@ -749,9 +743,11 @@ pub fn discard(name: &str, cx: &mut App) {
                 }
                 // Left when it could not be removed: it comes back at the
                 // next launch, to be put away again.
-                remove(&folder).map_err(|e| Error::Answer(e.to_string()))
+                remove(&folder).map_err(|e| Error::Answer(e.to_string()))?;
+                Ok(((), Vec::new()))
             },
-            |lib, (), cx| lib.read_albums(cx),
+            |_, (), _| {},
+            |_| {},
         );
     });
 }
@@ -845,17 +841,21 @@ fn finish(share: Share, cx: &mut App) {
     let (name, stuck) = (share.name.clone(), share.name);
     let folder = share.folder;
     library(cx).update(cx, |lib, cx| {
-        lib.call_or(
+        lib.write(
             cx,
             move |s| {
                 let route = posted(s, &album.id, &intent)?;
                 remove(&folder).map_err(|e| Error::Answer(e.to_string()))?;
-                Ok(route)
+                // What it was posted to is read back before it shows.
+                let touched = match &route {
+                    Some(Route::Album(id) | Route::Image { album: id, .. }) => {
+                        vec![album_at(id).href]
+                    }
+                    _ => Vec::new(),
+                };
+                Ok((route, touched))
             },
-            move |lib, route, cx| {
-                lib.refresh(cx);
-                cx.defer(move |cx| finished(&name, route, cx));
-            },
+            move |_, route, cx| cx.defer(move |cx| finished(&name, route, cx)),
             move |cx| {
                 shares(cx).update(cx, |s, cx| {
                     if let Some(share) = s.get_mut(&stuck) {

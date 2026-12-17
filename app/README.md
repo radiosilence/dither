@@ -56,6 +56,11 @@ Pictures take up to 256 MB, the least recently drawn let go first. Signing out,
 or a session the server ended, deletes the account's directory. A launch with
 the server out of reach shows what was kept and says so; refreshing asks again.
 
+A change made in the app (deleting, moving, renaming, a new album) is drawn once,
+when it is done: the app waits for the server to make it and reads back the
+albums it touched, then shows the result and moves on, so nothing drawn changes
+twice. A rename or a new order shows at once and is checked behind that.
+
 ## Building for macOS
 
 `mise run app:bundle` makes `target/bundle/dither.app` and `Dither.dmg`, signed ad
