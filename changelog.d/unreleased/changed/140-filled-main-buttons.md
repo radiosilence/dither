@@ -1,0 +1,1 @@
+- **The app's main buttons are filled and no longer oversized.** Upload, post, share and sign in were outlines taller than the buttons beside them; they are now filled with the accent, as on the web, and the same height as their neighbours.
