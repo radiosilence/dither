@@ -2931,7 +2931,7 @@
     inset: 0;
   }
 
-  .selecting .tile:not(:has(.tile-box:checked)) img {
+  .selecting .tile:not(:has(.tile-box:checked)) .artwork {
     opacity: .8;
   }
 

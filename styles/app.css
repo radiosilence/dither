@@ -186,7 +186,7 @@
     @apply pointer-events-none absolute inset-0 border-2 border-brand;
   }
 
-  .selecting .tile:not(:has(.tile-box:checked)) img {
+  .selecting .tile:not(:has(.tile-box:checked)) .artwork {
     @apply opacity-80;
   }
 
