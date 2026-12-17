@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.23.0
+
+### Changed
+
+- **The name is written dïther.** Pages, the apps and their menus use the new spelling. Addresses, commands, the Homebrew cask and downloads are still plain `dither`, so nothing needs changing.
+
+### Internal
+
+- **The iOS simulator build keeps no cache.** Saving it hung until the job timed out, which held back a release.
+
 ## 0.22.0
 
 ### Added
