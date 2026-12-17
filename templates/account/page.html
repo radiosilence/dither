@@ -1,6 +1,6 @@
 <h1>{{ __("account") }}</h1>
 <p class="text-meta text-muted">{% match role %}{% when koan_auth::Role::Admin %}{{ __("Signed in as %{name}, an admin.").with("name", login) }}{% when koan_auth::Role::Readonly %}{{ __("Signed in as %{name}, read-only: you see your albums, and change nothing but your password.").with("name", login) }}{% when koan_auth::Role::User %}{{ __("Signed in as %{name}.").with("name", login) }}{% endmatch %} {{ kit::Button::link(__("sign out")).href(self.logout()) }}</p>
-<h2>{{ __("password") }}</h2>
+<h2 class="section-title">{{ __("password") }}</h2>
 <p class="text-meta text-muted">{{ __("Changing it signs you out everywhere but here.") }}</p>
 {#- The username is there for a password manager to save the new one under. -#}
 {%- let form = kit::Form::post(self.password_url()) %}

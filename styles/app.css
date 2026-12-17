@@ -3,7 +3,7 @@
  * binary embeds it, and building dither must not need the Tailwind CLI.
  *
  * The look is kōan's (radiosilence/koan, docs/design/koan-theme.md): Geist Mono throughout, square corners, no
- * shadows, blur or gradients, regions told apart by space or a hairline, the app's own words in lower case and what a
+ * shadows or gradients, regions told apart by space or a hairline, the app's own words in lower case and what a
  * person wrote in its own. koan-kit-web's components write the controls' markup, and its stylesheet, imported from the
  * crate's source through the `kit` link `mise run kit` makes, draws them, in the kit's own mint accent; what is here is
  * dither's layout and the components particular to it.
@@ -159,7 +159,7 @@
   }
 
   .tile img {
-    @apply pointer-events-none size-full object-cover;
+    @apply pointer-events-none;
   }
 
   .tile .marks {
@@ -378,36 +378,6 @@
   /* On a phone the scrubber needs the room more. */
   .player-speed {
     @apply w-12 tabular-nums max-[479px]:hidden;
-  }
-
-  /* The scrubber and the volume: a hairline, the buffered part thicker in the rule's colour and what has played in the
-   * accent, as the kit's meter draws; the kit's square thumb, shown while in use. The input is tall, so a finger finds it, while the line
-   * stays thin. */
-  .player-seek,
-  .player-volume {
-    @apply h-10 min-w-0 cursor-pointer appearance-none border-0 bg-transparent p-0;
-    background:
-      linear-gradient(var(--brand), var(--brand)) 0 50% / var(--played, 0%) 3px no-repeat,
-      linear-gradient(var(--muted), var(--muted)) 0 50% / var(--buffered, 0%) 3px no-repeat,
-      linear-gradient(var(--rule), var(--rule)) 0 50% / 100% 1px no-repeat;
-  }
-
-  .player-seek {
-    @apply flex-1;
-  }
-
-  .player-volume {
-    @apply w-20 shrink-0;
-  }
-
-  /* The input draws the line, buffered part included, so the kit's track and done part stand down. */
-  :is(.player-seek, .player-volume)::-webkit-slider-runnable-track {
-    background: none;
-  }
-
-  :is(.player-seek, .player-volume)::-moz-range-track,
-  :is(.player-seek, .player-volume)::-moz-range-progress {
-    @apply bg-transparent;
   }
 
   /* In the viewer the stage sets the player's box, and the picture is fitted inside it. */
