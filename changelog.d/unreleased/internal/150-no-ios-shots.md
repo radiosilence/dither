@@ -1,0 +1,1 @@
+- **CI takes no iOS screenshots.** Nothing read them, and a simulator that hung could hold a release until the job timed out.

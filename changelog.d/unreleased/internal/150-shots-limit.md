@@ -1,1 +1,0 @@
-- **The iOS screenshots have ten minutes.** A simulator that hangs no longer holds a release until the job times out.
