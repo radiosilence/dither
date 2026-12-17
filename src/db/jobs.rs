@@ -442,7 +442,10 @@ mod tests {
         assert!(db.finish_job("ann", "w", &video, washed).await.unwrap());
         let older = Made::default();
         assert!(db.finish_job("ann", "w", &picture, older).await.unwrap());
-        assert_eq!(db.unwashed(9).await.unwrap(), [picture.clone()]);
+        assert_eq!(
+            db.unwashed(9).await.unwrap(),
+            std::slice::from_ref(&picture)
+        );
         let (image, _) = db.image(&video).await.unwrap().unwrap();
         assert_eq!(image.wash.as_ref(), Some(&field));
 
