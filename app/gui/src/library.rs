@@ -29,6 +29,7 @@ use futures::stream;
 use koan_kit::app::*;
 
 use crate::work::blocking;
+use crate::writes::Writes;
 
 /// The account signed in to: a client holding its token, and what the
 /// server said of the account and itself.
@@ -97,6 +98,9 @@ pub struct Library {
     /// How many requests to the server are in flight: a page pulled to
     /// refresh is held open while any is.
     pub reading: usize,
+    /// The writes under way ([`Library::write`]), and what they mean for the
+    /// answers that land around them.
+    writing: Writes,
     /// ffmpeg, as last looked for: what Settings says of encoding here.
     pub tools: Option<Result<Tools, String>>,
     feed: Option<Stop>,
@@ -147,6 +151,7 @@ impl Library {
             tools: None,
             fetching: 0,
             reading: 0,
+            writing: Writes::default(),
             feed: None,
             demo,
         };
@@ -172,6 +177,23 @@ impl Library {
             .get(id)
             .map(|d| &d.album)
             .or_else(|| self.albums.as_ref()?.albums.iter().find(|a| a.id == id))
+    }
+
+    /// Whether a read asked for at `mark` is still worth drawing. One that is
+    /// not would draw what was before a write; everything is read again in
+    /// its place, at once or when the last write ends.
+    fn current(&mut self, mark: u64, cx: &mut Context<Self>) -> bool {
+        let current = self.writing.current(mark);
+        self.catch_up(cx);
+        current
+    }
+
+    /// Reads everything again if an answer was let go and no write is left
+    /// to wait for.
+    fn catch_up(&mut self, cx: &mut Context<Self>) {
+        if self.writing.due() {
+            self.refresh(cx);
+        }
     }
 
     /// The account kept from last time: what was kept of it drawn at once,
@@ -614,6 +636,7 @@ impl Library {
     /// `updated_at` nor its count) and each picture read. Signed in but not yet confirmed, as when the server could not
     /// be reached at launch, it asks the server about the session again.
     pub fn refresh(&mut self, cx: &mut Context<Self>) {
+        self.writing.refreshed();
         if !self.opening
             && !self.confirmed
             && let (Some(account), Some(session)) =
@@ -699,15 +722,24 @@ impl Library {
     }
 
     pub fn read_albums(&mut self, cx: &mut Context<Self>) {
+        let mark = self.writing.mark();
         self.call(
             cx,
             |s| s.client.albums(&s.me),
-            |lib, albums, cx| {
-                lib.keep(albums.clone(), |cache, albums| cache.keep_albums(&albums));
-                lib.albums = Some(albums);
-                lib.read_ahead(cx);
+            move |lib, albums, cx| {
+                if lib.current(mark, cx) {
+                    lib.listed(albums, cx);
+                }
             },
         );
+    }
+
+    /// The albums' list as read: held, kept, and the albums it says moved
+    /// read behind it.
+    fn listed(&mut self, albums: Albums, cx: &mut Context<Self>) {
+        self.keep(albums.clone(), |cache, albums| cache.keep_albums(&albums));
+        self.albums = Some(albums);
+        self.read_ahead(cx);
     }
 
     /// Reads, a few at a time, every album whose copy here is older than
@@ -745,6 +777,7 @@ impl Library {
         self.reading_ahead
             .extend(stale.iter().map(|(id, _)| id.clone()));
         let asked = session.clone();
+        let mark = self.writing.mark();
         cx.spawn(async move |this, cx| {
             let mut read = stream::iter(stale)
                 .map(|(id, href)| {
@@ -760,7 +793,9 @@ impl Library {
                     lib.reading_ahead.remove(&id);
                     // An error here is left for the page, which reads the
                     // album itself when it opens.
-                    if let Some(Ok(detail)) = detail {
+                    if let Some(Ok(detail)) = detail
+                        && lib.current(mark, cx)
+                    {
                         lib.landed(detail);
                         cx.notify();
                     }
@@ -797,13 +832,15 @@ impl Library {
     fn fetch_album(&mut self, href: &str, cx: &mut Context<Self>) {
         let href = href.to_string();
         let id = href.rsplit('/').next().unwrap_or_default().to_string();
+        let mark = self.writing.mark();
         self.call(
             cx,
             move |s| match s.client.album(&href) {
                 Err(Error::NotFound) => Ok(None),
                 read => read.map(Some),
             },
-            move |lib, detail, _| match detail {
+            move |lib, detail, cx| match detail {
+                _ if !lib.current(mark, cx) => {}
                 Some(detail) => lib.landed(detail),
                 None => lib.gone(&id),
             },
@@ -830,8 +867,78 @@ impl Library {
         );
     }
 
+    /// Runs `job` on the server, then reads back what it changed: the
+    /// albums' list, and each album at the hrefs it gives (its own and any
+    /// it moved pictures to or from). All of it lands in one step, and only
+    /// then is `done` run, so a page that moves on in `done` arrives at
+    /// what is, and nothing drawn changes twice. `failed` when the job did
+    /// not happen, after the library is read again to undo anything drawn
+    /// ahead of it. `done` runs whatever became of the read back, so it
+    /// takes out itself what the write removed.
+    pub fn write<T: Send + 'static>(
+        &mut self,
+        cx: &mut Context<Self>,
+        job: impl FnOnce(&Session) -> Result<(T, Vec<String>), Error> + Send + 'static,
+        done: impl FnOnce(&mut Library, T, &mut Context<Library>) + 'static,
+        failed: impl FnOnce(&mut App) + 'static,
+    ) {
+        let mark = self.writing.begin();
+        self.call_or(
+            cx,
+            move |s| {
+                let (value, mut touched) = job(s)?;
+                touched.sort();
+                touched.dedup();
+                // The write happened whatever the read back says: the page
+                // moves on, and a read back that failed is asked again.
+                Ok((value, read_back(s, &touched)))
+            },
+            move |lib, (value, back), cx| {
+                let alone = lib.writing.end(mark);
+                let ended = matches!(back, Err(Error::SignedOut));
+                match back {
+                    Ok(back) if alone => {
+                        for (id, detail) in back.details {
+                            match detail {
+                                Some(detail) => lib.landed(detail),
+                                None => lib.gone(&id),
+                            }
+                        }
+                        lib.listed(back.albums, cx);
+                    }
+                    _ => lib.writing.miss(),
+                }
+                done(lib, value, cx);
+                if ended {
+                    lib.ended(cx);
+                } else {
+                    lib.catch_up(cx);
+                }
+            },
+            move |cx| {
+                if let Some(shared) = cx.try_global::<Shared>() {
+                    shared.0.clone().update(cx, |lib, cx| {
+                        lib.writing.end(mark);
+                        lib.writing.miss();
+                        lib.catch_up(cx);
+                    });
+                }
+                failed(cx);
+            },
+        );
+    }
+
+    /// The hrefs of the albums holding any of `ids`, as last read.
+    fn holding(&self, ids: &[String]) -> Vec<String> {
+        self.details
+            .values()
+            .filter(|d| d.images.iter().any(|i| ids.contains(&i.id)))
+            .map(|d| d.album.href.clone())
+            .collect()
+    }
+
     /// A new album titled `title` (the server's default when empty), sent
-    /// `files`, and handed to `opened` once made.
+    /// `files`, and handed to `opened` once made and read.
     pub fn create_album(
         &mut self,
         title: String,
@@ -853,28 +960,32 @@ impl Library {
         failed: impl FnOnce(&mut App) + 'static,
     ) {
         let files = files.into();
-        let opened = made;
-        self.call_or(
+        self.write(
             cx,
-            move |s| s.client.create_album(&s.me, &title),
-            move |lib, made, cx| {
+            move |s| {
+                let made = s.client.create_album(&s.me, &title)?;
+                let href = made.href.clone();
+                Ok((made, vec![href]))
+            },
+            move |lib, new, cx| {
+                let album = lib.album(&new.id).cloned().unwrap_or_else(|| Album {
+                    id: new.id.clone(),
+                    href: new.href.clone(),
+                    uploads: new.uploads.clone(),
+                    ..Album::default()
+                });
                 if let (Some(uploads), false) = (&lib.uploads, files.paths.is_empty()) {
-                    let album = Album {
-                        id: made.id.clone(),
-                        uploads: made.uploads.clone(),
-                        ..Album::default()
-                    };
                     uploads.add(&album, files);
                 }
-                lib.read_albums(cx);
-                lib.read_album(&made.href, cx);
-                let album = Album {
-                    id: made.id,
-                    href: made.href,
-                    uploads: made.uploads,
-                    ..Album::default()
-                };
-                cx.defer(move |cx| opened(album, cx));
+                lib.opened.insert(album.id.clone());
+                // Not read back: its page opens on it empty, not as gone.
+                lib.details
+                    .entry(album.id.clone())
+                    .or_insert_with(|| AlbumDetail {
+                        album: album.clone(),
+                        ..AlbumDetail::default()
+                    });
+                cx.defer(move |cx| made(album, cx));
             },
             failed,
         );
@@ -896,14 +1007,14 @@ impl Library {
                 detail.album.private = private;
             }
         }
-        let href = album.href.clone();
-        self.call(
+        self.write(
             cx,
-            move |s| s.client.edit_album(&album, &edit),
-            move |lib, (), cx| {
-                lib.read_album(&href, cx);
-                lib.read_albums(cx);
+            move |s| {
+                s.client.edit_album(&album, &edit)?;
+                Ok(((), vec![album.href]))
             },
+            |_, (), _| {},
+            |_| {},
         );
         cx.notify();
     }
@@ -920,40 +1031,93 @@ impl Library {
                 .unwrap_or(usize::MAX)
         });
         let album = detail.album.clone();
-        self.call(
+        self.write(
             cx,
-            move |s| s.client.reorder(&album, &ids).map(|()| album.href),
-            |lib, href, cx| lib.read_album(&href, cx),
+            move |s| {
+                s.client.reorder(&album, &ids)?;
+                Ok(((), vec![album.href]))
+            },
+            |_, (), _| {},
+            |_| {},
         );
         cx.notify();
     }
 
-    pub fn delete_album(&mut self, id: &str, cx: &mut Context<Self>) {
-        let Some(album) = self.album(id).cloned() else {
-            return;
-        };
+    /// Deletes album `id`, then `then` once the albums' list is read
+    /// without it; `failed` when it was not deleted. One already gone is
+    /// as good as deleted.
+    pub fn delete_album(
+        &mut self,
+        id: &str,
+        cx: &mut Context<Self>,
+        then: impl FnOnce(&mut App) + 'static,
+        failed: impl FnOnce(&mut App) + 'static,
+    ) {
+        let album = self.album(id).cloned().unwrap_or_else(|| Album {
+            id: id.to_string(),
+            href: format!("/api/albums/{id}"),
+            ..Album::default()
+        });
         let id = id.to_string();
-        self.call(
+        self.write(
             cx,
-            move |s| s.client.delete_album(&album),
-            move |lib, (), cx| {
-                lib.gone(&id);
-                lib.read_albums(cx);
+            move |s| match s.client.delete_album(&album) {
+                Ok(()) | Err(Error::NotFound) => Ok(((), Vec::new())),
+                Err(e) => Err(e),
             },
+            move |lib, (), cx| {
+                lib.take_out_album(&id);
+                cx.defer(then);
+            },
+            failed,
         );
+    }
+
+    /// Takes a deleted album out of what is held and kept, for when the list
+    /// could not be read back without it.
+    fn take_out_album(&mut self, id: &str) {
+        self.gone(id);
+        if let Some(albums) = &mut self.albums
+            && let Some(at) = albums.albums.iter().position(|a| a.id == id)
+        {
+            let album = albums.albums.remove(at);
+            albums.usage.images = albums.usage.images.saturating_sub(album.count);
+            albums.usage.bytes = albums.usage.bytes.saturating_sub(album.bytes);
+            let albums = albums.clone();
+            self.keep(albums, |cache, albums| cache.keep_albums(&albums));
+        }
+    }
+
+    /// As [`Library::take_out_album`], for pictures deleted from albums.
+    fn take_out_images(&mut self, ids: &[String]) {
+        self.images.retain(|id, _| !ids.contains(id));
+        let holding: Vec<AlbumDetail> = self
+            .details
+            .values()
+            .filter(|d| d.images.iter().any(|i| ids.contains(&i.id)))
+            .cloned()
+            .collect();
+        for mut detail in holding {
+            let had = detail.images.len();
+            detail.images.retain(|i| !ids.contains(&i.id));
+            let taken = (had - detail.images.len()) as u64;
+            detail.album.count = detail.album.count.saturating_sub(taken);
+            self.landed(detail);
+        }
     }
 
     pub fn set_cover(&mut self, album: &str, image: String, cx: &mut Context<Self>) {
         let Some(album) = self.album(album).cloned() else {
             return;
         };
-        self.call(
+        self.write(
             cx,
-            move |s| s.client.set_cover(&album, &image).map(|()| album.href),
-            |lib, href, cx| {
-                lib.read_album(&href, cx);
-                lib.read_albums(cx);
+            move |s| {
+                s.client.set_cover(&album, &image)?;
+                Ok(((), vec![album.href]))
             },
+            |_, (), _| {},
+            |_| {},
         );
     }
 
@@ -973,31 +1137,48 @@ impl Library {
         );
     }
 
-    /// Moves `ids` to album `to`, or to a new album titled `title`.
+    /// Moves `ids` to album `to`, or to a new album titled `title`, then
+    /// `then` once both albums are read again.
     pub fn move_images(
         &mut self,
         ids: Vec<String>,
         to: Option<String>,
         title: String,
         cx: &mut Context<Self>,
+        then: impl FnOnce(&mut App) + 'static,
     ) {
-        self.call(
+        let from = self.holding(&ids);
+        self.write(
             cx,
-            move |s| s.client.move_images(&s.me, &ids, to.as_deref(), &title),
-            |lib, _, cx| lib.refresh(cx),
+            move |s| {
+                let moved = s.client.move_images(&s.me, &ids, to.as_deref(), &title)?;
+                let mut touched = from;
+                touched.push(moved.href);
+                Ok(((), touched))
+            },
+            |_, (), cx| cx.defer(then),
+            |_| {},
         );
     }
 
-    pub fn delete_images(&mut self, ids: Vec<String>, cx: &mut Context<Self>) {
-        self.call(
+    /// Deletes `ids`, then `then` once the albums they were in are read
+    /// again without them; `failed` when they were not deleted.
+    pub fn delete_images(
+        &mut self,
+        ids: Vec<String>,
+        cx: &mut Context<Self>,
+        then: impl FnOnce(&mut App) + 'static,
+        failed: impl FnOnce(&mut App) + 'static,
+    ) {
+        let from = self.holding(&ids);
+        self.write(
             cx,
-            move |s| s.client.delete_images(&s.me, &ids),
+            move |s| Ok((s.client.delete_images(&s.me, &ids)?, from)),
             |lib, gone, cx| {
-                for id in gone {
-                    lib.images.remove(&id);
-                }
-                lib.refresh(cx);
+                lib.take_out_images(&gone);
+                cx.defer(then);
             },
+            failed,
         );
     }
 
@@ -1066,6 +1247,45 @@ impl Library {
         self.problem = None;
         cx.notify();
     }
+}
+
+/// What a write changed, read back before anything draws it: the albums'
+/// list, and each album it touched, `None` for one it removed.
+struct ReadBack {
+    albums: Albums,
+    details: Vec<(String, Option<AlbumDetail>)>,
+}
+
+/// The albums' list and the albums at `hrefs`, asked for at once, so a
+/// write's read back costs one round trip more than the write.
+fn read_back(s: &Session, hrefs: &[String]) -> Result<ReadBack, Error> {
+    fn joined<T>(handle: std::thread::ScopedJoinHandle<'_, T>) -> T {
+        handle
+            .join()
+            .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+    }
+    std::thread::scope(|scope| {
+        let list = scope.spawn(|| s.client.albums(&s.me));
+        let reads: Vec<_> = hrefs
+            .iter()
+            .map(|href| {
+                scope.spawn(move || {
+                    let id = href.rsplit('/').next().unwrap_or_default().to_string();
+                    match s.client.album(href) {
+                        Ok(detail) => Ok((id, Some(detail))),
+                        Err(Error::NotFound) => Ok((id, None)),
+                        Err(e) => Err(e),
+                    }
+                })
+            })
+            .collect();
+        let albums = joined(list)?;
+        let details = reads
+            .into_iter()
+            .map(joined)
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(ReadBack { albums, details })
+    })
 }
 
 /// End `client`'s session on the server, off the UI thread, minding nothing

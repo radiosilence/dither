@@ -17,7 +17,7 @@ use crate::albums::{art, count, tile, title};
 use crate::library::{Library, library};
 use crate::pictures::pictures;
 use crate::sending;
-use crate::shell::{Route, back, go};
+use crate::shell::{Route, back, go, showing};
 
 /// Pictures dragged within an album, to put them elsewhere in its order:
 /// the one under the pointer, or every one picked when it is among them.
@@ -75,6 +75,12 @@ pub struct AlbumPage {
     width: CollectionWidth,
     /// Picking: the pictures picked, in the order they were.
     picking: Option<Vec<String>>,
+    /// The album as it was when deleted here: what shows while the page
+    /// slides away, rather than the album's absence.
+    held: Option<AlbumDetail>,
+    /// Deleted here: the page goes back once the deletion is read back,
+    /// and draws `held` until it has gone.
+    leaving: bool,
     _watch: Vec<Subscription>,
 }
 
@@ -97,6 +103,8 @@ impl AlbumPage {
             library,
             width: CollectionWidth::default(),
             picking: None,
+            held: None,
+            leaving: false,
             _watch: watch,
         }
     }
@@ -243,6 +251,7 @@ impl AlbumPage {
             album.title.clone(),
             album.description.clone(),
         );
+        let this = cx.entity().downgrade();
         // With the other verbs, not trailing: on a phone the header stacks,
         // and a trailing menu sat alone on a row of its own.
         header.action(
@@ -251,6 +260,7 @@ impl AlbumPage {
                 .koan_menu_on_press("album-more-menu", window, cx, move |menu, _, _| {
                     let (rename, describe, clear, delete) =
                         (id.clone(), id.clone(), id.clone(), id.clone());
+                    let page = this.clone();
                     let (name, described) = (name.clone(), description.clone());
                     let mut menu = menu
                         .item(MenuEntry::new("rename…").on_click(move |_, window, cx| {
@@ -305,6 +315,7 @@ impl AlbumPage {
                         .item(MenuEntry::new("delete album…").destructive().on_click(
                             move |_, window, cx| {
                                 let id = delete.clone();
+                                let page = page.clone();
                                 sheet::confirm(
                                     Confirm {
                                         title: "delete this album?".into(),
@@ -319,8 +330,49 @@ impl AlbumPage {
                                     window,
                                     cx,
                                     move |cx| {
-                                        library(cx).update(cx, |lib, cx| lib.delete_album(&id, cx));
-                                        back(cx);
+                                        let id = id.clone();
+                                        let page = page.clone();
+                                        let failed = page.clone();
+                                        let deleting = page.update(cx, |page, cx| {
+                                            if page.leaving {
+                                                return true;
+                                            }
+                                            let lib = page.library.read(cx);
+                                            page.held =
+                                                lib.details.get(&page.id).cloned().or_else(|| {
+                                                    let album = lib.album(&page.id)?.clone();
+                                                    Some(AlbumDetail {
+                                                        album,
+                                                        ..AlbumDetail::default()
+                                                    })
+                                                });
+                                            page.leaving = true;
+                                            false
+                                        });
+                                        if matches!(deleting, Ok(true)) {
+                                            return;
+                                        }
+                                        let left = Route::Album(id.clone());
+                                        // Back only once the albums are read
+                                        // without it, so the list it goes back
+                                        // to is already right.
+                                        library(cx).update(cx, |lib, cx| {
+                                            lib.delete_album(
+                                                &id,
+                                                cx,
+                                                move |cx| {
+                                                    // Left while it was being deleted: nothing to
+                                                    // go back from, and if it is come back to it
+                                                    // says it is gone.
+                                                    if showing(cx) == Some(left) {
+                                                        back(cx);
+                                                    } else {
+                                                        stay(&page, cx);
+                                                    }
+                                                },
+                                                move |cx| stay(&failed, cx),
+                                            )
+                                        });
                                     },
                                 );
                             },
@@ -568,15 +620,10 @@ impl AlbumPage {
                                 {
                                     let ids = new.clone();
                                     move |title, cx| {
-                                        let ids = ids.clone();
+                                        let (ids, done) = (ids.clone(), picked_out(&done));
                                         library(cx).update(cx, |lib, cx| {
-                                            lib.move_images(ids, None, title, cx)
+                                            lib.move_images(ids, None, title, cx, done)
                                         });
-                                        done.update(cx, |page, cx| {
-                                            page.picking = None;
-                                            cx.notify();
-                                        })
-                                        .ok();
                                     }
                                 },
                             );
@@ -589,14 +636,10 @@ impl AlbumPage {
                         let (id, ids, done) = (id.clone(), to_move.clone(), entity.clone());
                         menu = menu.item(MenuEntry::new(name.clone()).on_click(move |_, _, cx| {
                             let (id, ids) = (id.clone(), ids.clone());
+                            let done = picked_out(&done);
                             library(cx).update(cx, |lib, cx| {
-                                lib.move_images(ids, Some(id), String::new(), cx)
+                                lib.move_images(ids, Some(id), String::new(), cx, done)
                             });
-                            done.update(cx, |page, cx| {
-                                page.picking = None;
-                                cx.notify();
-                            })
-                            .ok();
                         }));
                     }
                     menu
@@ -617,13 +660,8 @@ impl AlbumPage {
                 window,
                 cx,
                 move |cx| {
-                    let ids = ids.clone();
-                    library(cx).update(cx, |lib, cx| lib.delete_images(ids, cx));
-                    done.update(cx, |page, cx| {
-                        page.picking = None;
-                        cx.notify();
-                    })
-                    .ok();
+                    let (ids, done) = (ids.clone(), picked_out(&done));
+                    library(cx).update(cx, |lib, cx| lib.delete_images(ids, cx, done, |_| {}));
                 },
             );
         });
@@ -636,7 +674,11 @@ impl Render for AlbumPage {
         let look = Look::of(window, cx);
         let library = self.library.read(cx);
         let writes = library.writes();
-        let detail = library.details.get(&self.id).cloned();
+        let mut detail = library.details.get(&self.id).cloned();
+        if self.leaving {
+            // Deleted here and sliding away: drawn as it was until gone.
+            detail = detail.or_else(|| self.held.clone());
+        }
         let gone = detail.is_none()
             && library
                 .albums
@@ -728,6 +770,29 @@ impl Render for AlbumPage {
             .child(div().flex_1().min_h_0().child(collection))
             .children(self.selection(window, cx))
             .into_any_element()
+    }
+}
+
+/// `page` is not leaving after all: it draws what the library holds.
+fn stay(page: &WeakEntity<AlbumPage>, cx: &mut App) {
+    page.update(cx, |page, cx| {
+        page.leaving = false;
+        page.held = None;
+        cx.notify();
+    })
+    .ok();
+}
+
+/// Ends picking on `page`, once what was done to the pictures picked has
+/// been read back: the picks stay until the pictures have moved.
+fn picked_out(page: &WeakEntity<AlbumPage>) -> impl FnOnce(&mut App) + 'static {
+    let page = page.clone();
+    move |cx| {
+        page.update(cx, |page, cx| {
+            page.picking = None;
+            cx.notify();
+        })
+        .ok();
     }
 }
 

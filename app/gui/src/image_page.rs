@@ -2,7 +2,7 @@
 //! to copy, and what the server knows of it. A video plays in the browser:
 //! GPUI draws no video, so its picture opens the file's page there.
 
-use dither_client::api::{Image, Status, failure};
+use dither_client::api::{Image, Status, Views, failure};
 use dither_client::upload::{clock, human};
 use koan_kit::app::*;
 use koan_kit::components::sheet::{self, Confirm};
@@ -36,6 +36,9 @@ pub struct ImagePage {
     focus: FocusHandle,
     /// Reading it again while the server makes it.
     poll: Option<Task<()>>,
+    /// Deleted here: the picture as it was, drawn while the page slides
+    /// away once the deletion is read back, rather than its absence.
+    leaving: Option<(Image, Option<Views>)>,
     _watch: Vec<Subscription>,
 }
 
@@ -60,8 +63,24 @@ impl ImagePage {
             caption: None,
             focus: cx.focus_handle(),
             poll: None,
+            leaving: None,
             _watch: watch,
         }
+    }
+
+    /// Holds the picture as it shows now, to draw while the page slides
+    /// away after deleting it.
+    fn leave(&mut self, cx: &App) {
+        let lib = self.library.read(cx);
+        self.leaving = lib
+            .images
+            .get(&self.id)
+            .map(|d| (d.image.clone(), Some(d.views.clone())))
+            .or_else(|| {
+                let album = lib.details.get(&self.album)?;
+                let image = album.images.iter().find(|i| i.id == self.id)?;
+                Some((image.clone(), None))
+            });
     }
 
     /// Reads the picture again every [`POLL`] while the server is making
@@ -273,6 +292,15 @@ fn line(label: &str, value: impl Into<SharedString>) -> FormRow {
     FormRow::new(label).value(value)
 }
 
+/// `page` is not leaving after all: it draws what the library holds.
+fn stay(page: &WeakEntity<ImagePage>, cx: &mut App) {
+    page.update(cx, |page, cx| {
+        page.leaving = None;
+        cx.notify();
+    })
+    .ok();
+}
+
 impl Render for ImagePage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let look = Look::of(window, cx);
@@ -290,7 +318,7 @@ impl Render for ImagePage {
             let image = album.images.iter().find(|i| i.id == self.id)?;
             Some((image.clone(), None))
         };
-        let Some((image, views)) = read.or_else(held) else {
+        let Some((image, views)) = read.or_else(held).or_else(|| self.leaving.clone()) else {
             let gone = lib
                 .details
                 .get(&self.album)
@@ -430,6 +458,7 @@ impl Render for ImagePage {
         if writes {
             let (album, cover) = (self.album.clone(), self.id.clone());
             let delete = self.id.clone();
+            let this = cx.entity().downgrade();
             form = form.section(
                 FormSection::new().row(
                     FormRow::new("").control(
@@ -451,6 +480,7 @@ impl Render for ImagePage {
                                     .destructive(true)
                                     .on_click(move |_, window, cx| {
                                         let id = delete.clone();
+                                        let page = this.clone();
                                         sheet::confirm(
                                             Confirm {
                                                 title: "delete this picture?".into(),
@@ -465,10 +495,41 @@ impl Render for ImagePage {
                                             cx,
                                             move |cx| {
                                                 let ids = vec![id.clone()];
-                                                library(cx).update(cx, |lib, cx| {
-                                                    lib.delete_images(ids, cx)
+                                                let deleting = page.update(cx, |page, cx| {
+                                                    let deleting = page.leaving.is_some();
+                                                    if !deleting {
+                                                        page.leave(cx);
+                                                    }
+                                                    deleting
                                                 });
-                                                back(cx);
+                                                if matches!(deleting, Ok(true)) {
+                                                    return;
+                                                }
+                                                let left = page
+                                                    .read_with(cx, |page, _| Route::Image {
+                                                        album: page.album.clone(),
+                                                        image: page.id.clone(),
+                                                    })
+                                                    .ok();
+                                                let (page, failed) = (page.clone(), page.clone());
+                                                // Back only once its album is read without it,
+                                                // and only from its own page: another may be
+                                                // showing by then.
+                                                library(cx).update(cx, |lib, cx| {
+                                                    lib.delete_images(
+                                                        ids,
+                                                        cx,
+                                                        move |cx| {
+                                                            if left.is_some() && showing(cx) == left
+                                                            {
+                                                                back(cx);
+                                                            } else {
+                                                                stay(&page, cx);
+                                                            }
+                                                        },
+                                                        move |cx| stay(&failed, cx),
+                                                    )
+                                                });
                                             },
                                         );
                                     }),
