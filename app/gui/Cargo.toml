@@ -1,6 +1,6 @@
 [package]
 name = "dither-gui"
-description = "dither's app: albums, uploads and share links in a window, drawn with kōan's koan-kit"
+description = "dïther's app: albums, uploads and share links in a window, drawn with kōan's koan-kit"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

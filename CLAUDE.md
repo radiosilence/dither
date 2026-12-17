@@ -1,6 +1,6 @@
-# dither
+# dïther
 
-An image host: axum, askama, Datastar and Tailwind, with images in an S3 bucket and state in SQLite. It ships as the image `ghcr.io/radiosilence/dither` and the Pulumi component `@radiosilence/dither-pulumi` in `deploy/pulumi`, which share one version; jaritanet deploys it by pinning that package. The README is authoritative on behaviour and configuration, `docs/api.md` on the API, `app/README.md` on the app and `ARCHITECTURE.md` on the mechanisms. Keep the README to what someone using or running dither needs to know.
+An image host: axum, askama, Datastar and Tailwind, with images in an S3 bucket and state in SQLite. It ships as the image `ghcr.io/radiosilence/dither` and the Pulumi component `@radiosilence/dither-pulumi` in `deploy/pulumi`, which share one version; jaritanet deploys it by pinning that package. The README is authoritative on behaviour and configuration, `docs/api.md` on the API, `app/README.md` on the app and `ARCHITECTURE.md` on the mechanisms. The name is written dïther wherever a person reads it; what is typed or matched (the repository, crate, binary, image, package, domain, URL scheme, bundle identifier, data directories, `Dither.dmg` and the logs) is plain `dither`. Keep the README to what someone using or running dither needs to know.
 
 ## Rules that hold the design together
 

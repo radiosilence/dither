@@ -25,7 +25,7 @@ targets:
       - path: Sources
       - path: Assets.xcassets
     dependencies:
-      # "Share → dither" for pictures and videos.
+      # "Share → dïther" for pictures and videos.
       - target: DitherShare
     settings:
       base:
@@ -87,7 +87,7 @@ targets:
     info:
       path: ../target/ios-project/DitherShare-Info.plist
       properties:
-        CFBundleDisplayName: dither
+        CFBundleDisplayName: dïther
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         NSExtension:

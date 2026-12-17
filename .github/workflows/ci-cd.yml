@@ -596,7 +596,7 @@ jobs:
           path: app/shots
           if-no-files-found: ignore
 
-  # The app for macOS: dither.app in a DMG, built on the larger macOS runner
+  # The app for macOS: dïther.app in a DMG, built on the larger macOS runner
   # kōan's Apple builds use (`xcode-27`, with Xcode for GPUI's Metal
   # shaders), kept as the run's artifact. Signed with the Developer ID when its
   # certificate is a secret; without it, signed ad hoc, which is enough to try

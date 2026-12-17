@@ -13,7 +13,7 @@ pub fn install(entered: Entered, cx: &mut App) {
     update::init(
         Updater {
             product: Product {
-                name: "dither",
+                name: "dïther",
                 repo: "radiosilence/dither",
                 version: crate::VERSION,
                 dmg: "Dither.dmg",

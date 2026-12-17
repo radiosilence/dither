@@ -424,10 +424,6 @@ msgstr ""
 msgid "description"
 msgstr ""
 
-#: templates/layout/header.html templates/sign/layout.html
-msgid "dither: your albums"
-msgstr ""
-
 #: templates/album/viewer/body.html
 msgid "download"
 msgstr ""
@@ -438,6 +434,10 @@ msgstr ""
 
 #: templates/layout.html
 msgid "drop to upload"
+msgstr ""
+
+#: templates/layout/header.html templates/sign/layout.html
+msgid "dïther: your albums"
 msgstr ""
 
 #: templates/player.html

@@ -1,7 +1,7 @@
 {
   "name": "@radiosilence/dither-pulumi",
   "version": "0.22.0",
-  "description": "Pulumi component that deploys dither, an image host, into Kubernetes",
+  "description": "Pulumi component that deploys dïther, an image host, into Kubernetes",
   "license": "MIT",
   "author": "James Cleveland <jc@blit.cc>",
   "type": "module",

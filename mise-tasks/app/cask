@@ -17,7 +17,7 @@ cask "dither" do
   sha256 "$sha"
 
   url "https://github.com/radiosilence/dither/releases/download/v#{version}/Dither.dmg"
-  name "dither"
+  name "dïther"
   desc "Client for a self-hosted image and video host"
   homepage "https://github.com/radiosilence/dither"
 
@@ -25,7 +25,7 @@ cask "dither" do
   depends_on arch: :arm64
   depends_on macos: :tahoe
 
-  app "dither.app"
+  app "dïther.app"
 
   uninstall quit: "cc.blit.dither"
 
