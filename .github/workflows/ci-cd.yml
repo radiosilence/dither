@@ -680,12 +680,8 @@ jobs:
         with:
           toolchain: stable
           targets: aarch64-apple-ios-sim
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          workspaces: app -> target/ios
-          save-if: ${{ github.ref == 'refs/heads/main' }}
-          shared-key: app-ios-sim
-          cache-on-failure: true
+      # No cache: saving it has hung until the job timed out, and a step that
+      # runs after the job's own cannot be given a limit.
       - name: Metal toolchain
         run: xcrun metal --version >/dev/null 2>&1 || xcodebuild -downloadComponent MetalToolchain
       - run: brew install xcodegen
