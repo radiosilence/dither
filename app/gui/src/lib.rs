@@ -77,7 +77,7 @@ pub fn run() {
     // app has started as well as after.
     #[cfg(target_os = "ios")]
     application.on_open_urls(shared::opened);
-    application.run(|cx: &mut App| {
+    application.run(move |cx: &mut App| {
         theme::init(cx);
         install(cx);
         #[cfg(target_os = "ios")]
