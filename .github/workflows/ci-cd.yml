@@ -703,6 +703,8 @@ jobs:
       # not the app's.
       - name: Screenshots
         continue-on-error: true
+        # A simulator can hang as well as fail; they take about six minutes.
+        timeout-minutes: 10
         working-directory: app
         run: |
           device=$(xcrun simctl list devices available -j \
