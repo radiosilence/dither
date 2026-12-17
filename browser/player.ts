@@ -85,12 +85,12 @@ function draw(p: Player) {
       if (video.buffered.start(i) <= at + 0.5) buffered = Math.max(buffered, video.buffered.end(i));
     }
     const share = (n: number) => `${total > 0 ? Math.min(100, (n / total) * 100) : 0}%`;
-    p.seek.style.setProperty("--played", share(Number(p.seek.value)));
-    p.seek.style.setProperty("--buffered", share(buffered));
+    p.seek.style.setProperty("--fill", share(Number(p.seek.value)));
+    p.seek.style.setProperty("--reach", share(buffered));
   }
   if (p.volume) {
     p.volume.value = String(video.muted ? 0 : video.volume);
-    p.volume.style.setProperty("--played", `${Number(p.volume.value) * 100}%`);
+    p.volume.style.setProperty("--fill", `${Number(p.volume.value) * 100}%`);
   }
   if (p.speed) p.speed.textContent = `${video.playbackRate}×`;
 }
@@ -300,7 +300,7 @@ function enhance(root: HTMLElement) {
       p.dragging = true;
       quick(Number(seek.value));
       if (p.now) p.now.textContent = clock(Number(seek.value));
-      seek.style.setProperty("--played", `${(Number(seek.value) / (length(p) || 1)) * 100}%`);
+      seek.style.setProperty("--fill", `${(Number(seek.value) / (length(p) || 1)) * 100}%`);
     });
     seek.addEventListener("change", () => {
       video.currentTime = Number(seek.value);

@@ -456,12 +456,13 @@ pub(in crate::web) async fn caption(
 /// What tells the page that an action on the images chosen was made, so its
 /// script closes the viewer and ends the choice: a cancel or a failed request
 /// does neither.
-const DONE: &str =
-    r#"<i hidden data-init="el.remove(), dispatchEvent(new CustomEvent('dither-done'))"></i>"#;
+#[derive(Template)]
+#[template(path = "album/done.html")]
+struct Done;
 
-/// [`DONE`], as an event that appends it to the page.
+/// [`Done`], as an event that appends it to the page.
 pub(in crate::web) fn done() -> askama_datastar::PatchElements {
-    Html::trusted(DONE)
+    Done.draw()
         .patch()
         .selector("body")
         .mode(askama_datastar::ElementPatchMode::Append)
