@@ -235,7 +235,7 @@ impl ComposePage {
                     });
                     let ids = vec![id.clone()];
                     page.library
-                        .update(cx, |lib, cx| lib.delete_images(ids, cx, |_| {}));
+                        .update(cx, |lib, cx| lib.delete_images(ids, cx, |_| {}, |_| {}));
                 })),
             )
             .into_any_element()

@@ -292,6 +292,15 @@ fn line(label: &str, value: impl Into<SharedString>) -> FormRow {
     FormRow::new(label).value(value)
 }
 
+/// `page` is not leaving after all: it draws what the library holds.
+fn stay(page: &WeakEntity<ImagePage>, cx: &mut App) {
+    page.update(cx, |page, cx| {
+        page.leaving = None;
+        cx.notify();
+    })
+    .ok();
+}
+
 impl Render for ImagePage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let look = Look::of(window, cx);
@@ -486,11 +495,40 @@ impl Render for ImagePage {
                                             cx,
                                             move |cx| {
                                                 let ids = vec![id.clone()];
-                                                page.update(cx, |page, cx| page.leave(cx)).ok();
-                                                // Back only once its album is
-                                                // read without it.
+                                                let deleting = page.update(cx, |page, cx| {
+                                                    let deleting = page.leaving.is_some();
+                                                    if !deleting {
+                                                        page.leave(cx);
+                                                    }
+                                                    deleting
+                                                });
+                                                if matches!(deleting, Ok(true)) {
+                                                    return;
+                                                }
+                                                let left = page
+                                                    .read_with(cx, |page, _| Route::Image {
+                                                        album: page.album.clone(),
+                                                        image: page.id.clone(),
+                                                    })
+                                                    .ok();
+                                                let (page, failed) = (page.clone(), page.clone());
+                                                // Back only once its album is read without it,
+                                                // and only from its own page: another may be
+                                                // showing by then.
                                                 library(cx).update(cx, |lib, cx| {
-                                                    lib.delete_images(ids, cx, back)
+                                                    lib.delete_images(
+                                                        ids,
+                                                        cx,
+                                                        move |cx| {
+                                                            if left.is_some() && showing(cx) == left
+                                                            {
+                                                                back(cx);
+                                                            } else {
+                                                                stay(&page, cx);
+                                                            }
+                                                        },
+                                                        move |cx| stay(&failed, cx),
+                                                    )
                                                 });
                                             },
                                         );

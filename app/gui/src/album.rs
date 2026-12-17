@@ -17,7 +17,7 @@ use crate::albums::{art, count, tile, title};
 use crate::library::{Library, library};
 use crate::pictures::pictures;
 use crate::sending;
-use crate::shell::{Route, back, go};
+use crate::shell::{Route, back, go, showing};
 
 /// Pictures dragged within an album, to put them elsewhere in its order:
 /// the one under the pointer, or every one picked when it is among them.
@@ -333,7 +333,10 @@ impl AlbumPage {
                                         let id = id.clone();
                                         let page = page.clone();
                                         let failed = page.clone();
-                                        page.update(cx, |page, cx| {
+                                        let deleting = page.update(cx, |page, cx| {
+                                            if page.leaving {
+                                                return true;
+                                            }
                                             let lib = page.library.read(cx);
                                             page.held =
                                                 lib.details.get(&page.id).cloned().or_else(|| {
@@ -344,21 +347,31 @@ impl AlbumPage {
                                                     })
                                                 });
                                             page.leaving = true;
-                                        })
-                                        .ok();
+                                            false
+                                        });
+                                        if matches!(deleting, Ok(true)) {
+                                            return;
+                                        }
+                                        let left = Route::Album(id.clone());
                                         // Back only once the albums are read
                                         // without it, so the list it goes back
                                         // to is already right.
                                         library(cx).update(cx, |lib, cx| {
-                                            lib.delete_album(&id, cx, back, move |cx| {
-                                                failed
-                                                    .update(cx, |page, cx| {
-                                                        page.leaving = false;
-                                                        page.held = None;
-                                                        cx.notify();
-                                                    })
-                                                    .ok();
-                                            })
+                                            lib.delete_album(
+                                                &id,
+                                                cx,
+                                                move |cx| {
+                                                    // Left while it was being deleted: nothing to
+                                                    // go back from, and if it is come back to it
+                                                    // says it is gone.
+                                                    if showing(cx) == Some(left) {
+                                                        back(cx);
+                                                    } else {
+                                                        stay(&page, cx);
+                                                    }
+                                                },
+                                                move |cx| stay(&failed, cx),
+                                            )
                                         });
                                     },
                                 );
@@ -648,7 +661,7 @@ impl AlbumPage {
                 cx,
                 move |cx| {
                     let (ids, done) = (ids.clone(), picked_out(&done));
-                    library(cx).update(cx, |lib, cx| lib.delete_images(ids, cx, done));
+                    library(cx).update(cx, |lib, cx| lib.delete_images(ids, cx, done, |_| {}));
                 },
             );
         });
@@ -758,6 +771,16 @@ impl Render for AlbumPage {
             .children(self.selection(window, cx))
             .into_any_element()
     }
+}
+
+/// `page` is not leaving after all: it draws what the library holds.
+fn stay(page: &WeakEntity<AlbumPage>, cx: &mut App) {
+    page.update(cx, |page, cx| {
+        page.leaving = false;
+        page.held = None;
+        cx.notify();
+    })
+    .ok();
 }
 
 /// Ends picking on `page`, once what was done to the pictures picked has

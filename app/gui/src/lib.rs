@@ -23,6 +23,7 @@ pub mod sign_in;
 #[cfg(not(target_os = "ios"))]
 pub mod updates;
 pub mod work;
+pub mod writes;
 
 use dither_client::config::{self, Config};
 use koan_kit::app::*;

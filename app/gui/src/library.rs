@@ -29,6 +29,7 @@ use futures::stream;
 use koan_kit::app::*;
 
 use crate::work::blocking;
+use crate::writes::Writes;
 
 /// The account signed in to: a client holding its token, and what the
 /// server said of the account and itself.
@@ -97,15 +98,9 @@ pub struct Library {
     /// How many requests to the server are in flight: a page pulled to
     /// refresh is held open while any is.
     pub reading: usize,
-    /// Writes in flight ([`Library::write`]): a read landing meanwhile may
-    /// hold what the write is about to change, so it is let go.
-    writing: usize,
-    /// How many writes have landed: a read asked for before the last of
-    /// them may hold what it changed, so it is let go too.
-    wrote: u64,
-    /// A read was let go for a write: everything is read again once the
-    /// writes have landed, so nothing waits on the answer let go.
-    missed: bool,
+    /// The writes under way ([`Library::write`]), and what they mean for the
+    /// answers that land around them.
+    writing: Writes,
     /// ffmpeg, as last looked for: what Settings says of encoding here.
     pub tools: Option<Result<Tools, String>>,
     feed: Option<Stop>,
@@ -156,9 +151,7 @@ impl Library {
             tools: None,
             fetching: 0,
             reading: 0,
-            writing: 0,
-            wrote: 0,
-            missed: false,
+            writing: Writes::default(),
             feed: None,
             demo,
         };
@@ -186,20 +179,21 @@ impl Library {
             .or_else(|| self.albums.as_ref()?.albums.iter().find(|a| a.id == id))
     }
 
-    /// A mark for a read about to be asked for: [`Library::current`] says
-    /// on its answer whether it may be drawn.
-    fn mark(&self) -> u64 {
-        self.wrote
+    /// Whether a read asked for at `mark` is still worth drawing. One that is
+    /// not would draw what was before a write; everything is read again in
+    /// its place, at once or when the last write ends.
+    fn current(&mut self, mark: u64, cx: &mut Context<Self>) -> bool {
+        let current = self.writing.current(mark);
+        self.catch_up(cx);
+        current
     }
 
-    /// Whether a read asked for at `mark` is still worth drawing: no write
-    /// is in flight and none landed since it was asked. A read that is not
-    /// would draw what was before the write, and the write's own read back
-    /// draws what is.
-    fn current(&mut self, mark: u64) -> bool {
-        let current = self.writing == 0 && self.wrote == mark;
-        self.missed |= !current;
-        current
+    /// Reads everything again if an answer was let go and no write is left
+    /// to wait for.
+    fn catch_up(&mut self, cx: &mut Context<Self>) {
+        if self.writing.due() {
+            self.refresh(cx);
+        }
     }
 
     /// The account kept from last time: what was kept of it drawn at once,
@@ -642,6 +636,7 @@ impl Library {
     /// `updated_at` nor its count) and each picture read. Signed in but not yet confirmed, as when the server could not
     /// be reached at launch, it asks the server about the session again.
     pub fn refresh(&mut self, cx: &mut Context<Self>) {
+        self.writing.refreshed();
         if !self.opening
             && !self.confirmed
             && let (Some(account), Some(session)) =
@@ -727,12 +722,12 @@ impl Library {
     }
 
     pub fn read_albums(&mut self, cx: &mut Context<Self>) {
-        let mark = self.mark();
+        let mark = self.writing.mark();
         self.call(
             cx,
             |s| s.client.albums(&s.me),
             move |lib, albums, cx| {
-                if lib.current(mark) {
+                if lib.current(mark, cx) {
                     lib.listed(albums, cx);
                 }
             },
@@ -782,7 +777,7 @@ impl Library {
         self.reading_ahead
             .extend(stale.iter().map(|(id, _)| id.clone()));
         let asked = session.clone();
-        let mark = self.mark();
+        let mark = self.writing.mark();
         cx.spawn(async move |this, cx| {
             let mut read = stream::iter(stale)
                 .map(|(id, href)| {
@@ -798,7 +793,9 @@ impl Library {
                     lib.reading_ahead.remove(&id);
                     // An error here is left for the page, which reads the
                     // album itself when it opens.
-                    if let (Some(Ok(detail)), true) = (detail, lib.current(mark)) {
+                    if let Some(Ok(detail)) = detail
+                        && lib.current(mark, cx)
+                    {
                         lib.landed(detail);
                         cx.notify();
                     }
@@ -835,15 +832,15 @@ impl Library {
     fn fetch_album(&mut self, href: &str, cx: &mut Context<Self>) {
         let href = href.to_string();
         let id = href.rsplit('/').next().unwrap_or_default().to_string();
-        let mark = self.mark();
+        let mark = self.writing.mark();
         self.call(
             cx,
             move |s| match s.client.album(&href) {
                 Err(Error::NotFound) => Ok(None),
                 read => read.map(Some),
             },
-            move |lib, detail, _| match detail {
-                _ if !lib.current(mark) => {}
+            move |lib, detail, cx| match detail {
+                _ if !lib.current(mark, cx) => {}
                 Some(detail) => lib.landed(detail),
                 None => lib.gone(&id),
             },
@@ -876,7 +873,8 @@ impl Library {
     /// then is `done` run, so a page that moves on in `done` arrives at
     /// what is, and nothing drawn changes twice. `failed` when the job did
     /// not happen, after the library is read again to undo anything drawn
-    /// ahead of it.
+    /// ahead of it. `done` runs whatever became of the read back, so it
+    /// takes out itself what the write removed.
     pub fn write<T: Send + 'static>(
         &mut self,
         cx: &mut Context<Self>,
@@ -884,7 +882,7 @@ impl Library {
         done: impl FnOnce(&mut Library, T, &mut Context<Library>) + 'static,
         failed: impl FnOnce(&mut App) + 'static,
     ) {
-        self.writing += 1;
+        let mark = self.writing.begin();
         self.call_or(
             cx,
             move |s| {
@@ -896,10 +894,10 @@ impl Library {
                 Ok((value, read_back(s, &touched)))
             },
             move |lib, (value, back), cx| {
-                lib.writing = lib.writing.saturating_sub(1);
-                lib.wrote += 1;
+                let alone = lib.writing.end(mark);
+                let ended = matches!(back, Err(Error::SignedOut));
                 match back {
-                    Ok(back) => {
+                    Ok(back) if alone => {
                         for (id, detail) in back.details {
                             match detail {
                                 Some(detail) => lib.landed(detail),
@@ -908,20 +906,21 @@ impl Library {
                         }
                         lib.listed(back.albums, cx);
                     }
-                    Err(Error::SignedOut) => return lib.ended(cx),
-                    Err(_) => lib.missed = true,
-                }
-                if lib.writing == 0 && std::mem::take(&mut lib.missed) {
-                    lib.refresh(cx);
+                    _ => lib.writing.miss(),
                 }
                 done(lib, value, cx);
+                if ended {
+                    lib.ended(cx);
+                } else {
+                    lib.catch_up(cx);
+                }
             },
             move |cx| {
                 if let Some(shared) = cx.try_global::<Shared>() {
                     shared.0.clone().update(cx, |lib, cx| {
-                        lib.writing = lib.writing.saturating_sub(1);
-                        lib.missed = false;
-                        lib.refresh(cx);
+                        lib.writing.end(mark);
+                        lib.writing.miss();
+                        lib.catch_up(cx);
                     });
                 }
                 failed(cx);
@@ -979,6 +978,13 @@ impl Library {
                     uploads.add(&album, files);
                 }
                 lib.opened.insert(album.id.clone());
+                // Not read back: its page opens on it empty, not as gone.
+                lib.details
+                    .entry(album.id.clone())
+                    .or_insert_with(|| AlbumDetail {
+                        album: album.clone(),
+                        ..AlbumDetail::default()
+                    });
                 cx.defer(move |cx| made(album, cx));
             },
             failed,
@@ -1052,15 +1058,52 @@ impl Library {
             href: format!("/api/albums/{id}"),
             ..Album::default()
         });
+        let id = id.to_string();
         self.write(
             cx,
             move |s| match s.client.delete_album(&album) {
                 Ok(()) | Err(Error::NotFound) => Ok(((), Vec::new())),
                 Err(e) => Err(e),
             },
-            |_, (), cx| cx.defer(then),
+            move |lib, (), cx| {
+                lib.take_out_album(&id);
+                cx.defer(then);
+            },
             failed,
         );
+    }
+
+    /// Takes a deleted album out of what is held and kept, for when the list
+    /// could not be read back without it.
+    fn take_out_album(&mut self, id: &str) {
+        self.gone(id);
+        if let Some(albums) = &mut self.albums
+            && let Some(at) = albums.albums.iter().position(|a| a.id == id)
+        {
+            let album = albums.albums.remove(at);
+            albums.usage.images = albums.usage.images.saturating_sub(album.count);
+            albums.usage.bytes = albums.usage.bytes.saturating_sub(album.bytes);
+            let albums = albums.clone();
+            self.keep(albums, |cache, albums| cache.keep_albums(&albums));
+        }
+    }
+
+    /// As [`Library::take_out_album`], for pictures deleted from albums.
+    fn take_out_images(&mut self, ids: &[String]) {
+        self.images.retain(|id, _| !ids.contains(id));
+        let holding: Vec<AlbumDetail> = self
+            .details
+            .values()
+            .filter(|d| d.images.iter().any(|i| ids.contains(&i.id)))
+            .cloned()
+            .collect();
+        for mut detail in holding {
+            let had = detail.images.len();
+            detail.images.retain(|i| !ids.contains(&i.id));
+            let taken = (had - detail.images.len()) as u64;
+            detail.album.count = detail.album.count.saturating_sub(taken);
+            self.landed(detail);
+        }
     }
 
     pub fn set_cover(&mut self, album: &str, image: String, cx: &mut Context<Self>) {
@@ -1119,24 +1162,23 @@ impl Library {
     }
 
     /// Deletes `ids`, then `then` once the albums they were in are read
-    /// again without them.
+    /// again without them; `failed` when they were not deleted.
     pub fn delete_images(
         &mut self,
         ids: Vec<String>,
         cx: &mut Context<Self>,
         then: impl FnOnce(&mut App) + 'static,
+        failed: impl FnOnce(&mut App) + 'static,
     ) {
         let from = self.holding(&ids);
         self.write(
             cx,
             move |s| Ok((s.client.delete_images(&s.me, &ids)?, from)),
             |lib, gone, cx| {
-                for id in gone {
-                    lib.images.remove(&id);
-                }
+                lib.take_out_images(&gone);
                 cx.defer(then);
             },
-            |_| {},
+            failed,
         );
     }
 
