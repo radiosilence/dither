@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.22.0
+
+### Added
+
+- **A picture's colours are behind its pages.** Albums, pictures and videos stand on a slowly drifting blur of themselves, on the web, shared links included, and in the app. As an album scrolls, the colours follow the picture in view. They stand still with reduced motion, and are gone with reduced transparency.
+
+### Changed
+
+- **The app's toolbar is frosted.** Pages scroll under it and blur as they pass, where they used to stop at a line.
+- **The app's main buttons are filled and no longer oversized.** Upload, post, share and sign in were outlines taller than the buttons beside them; they are now filled with the accent, as on the web, and the same height as their neighbours.
+- **One app for releases and builds from main.** "Get builds from main" in the app's settings switches between them, and turned off it offers to go back to the latest release. This replaces the `dither@main` cask.
+- **The web pages take kōan's newer look.** Fields stand on a shaded ground with no outline, the top bar frosts what scrolls under it, page titles are smaller, and everything is drawn with more contrast where the system asks for it. A thumbnail still loading, or one that failed to, shows the ensō, and the player's scrubber and volume are the kit's sliders.
+
+### Fixed
+
+- **The app draws a change once, when it is done.** Deleting, moving, a new album and other changes wait for the server and read back what they touched before the page moves on, so a deleted album no longer shows in the list for a moment.
+
 ## 0.21.0
 
 ### Added
