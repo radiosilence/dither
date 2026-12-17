@@ -172,7 +172,7 @@ pub fn sniff(bytes: &[u8]) -> Result<Source, &'static str> {
     if bytes.starts_with(b"BM") {
         return Err("BMP isn't supported: convert it to PNG or JPEG");
     }
-    Err("that isn't an image dither can host: JPEG, PNG, GIF, WebP and TIFF are")
+    Err("that isn't an image dïther can host: JPEG, PNG, GIF, WebP and TIFF are")
 }
 
 /// The container `bytes` begin as, when it is one videos come in. Image

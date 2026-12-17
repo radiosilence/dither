@@ -22,7 +22,7 @@ final class ShareViewController: UIViewController {
     override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = .systemBackground
-        label.text = "opening dither…"
+        label.text = "opening dïther…"
         label.font = .monospacedSystemFont(ofSize: 17, weight: .regular)
         label.numberOfLines = 0
         label.textAlignment = .center
@@ -59,7 +59,7 @@ final class ShareViewController: UIViewController {
             let group = files.containerURL(
                 forSecurityApplicationGroupIdentifier: Self.group)
         else {
-            return finish("dither couldn't take these.")
+            return finish("dïther couldn't take these.")
         }
         let inbox = group.appending(path: "Inbox", directoryHint: .isDirectory)
         // Written beside the inbox and moved in whole, so the app never takes
@@ -70,7 +70,7 @@ final class ShareViewController: UIViewController {
             (try? files.createDirectory(at: inbox, withIntermediateDirectories: true)) != nil,
             (try? files.createDirectory(at: staging, withIntermediateDirectories: true)) != nil
         else {
-            return finish("dither couldn't take these.")
+            return finish("dïther couldn't take these.")
         }
 
         var saved = 0
@@ -79,12 +79,12 @@ final class ShareViewController: UIViewController {
         }
         if saved == 0 {
             try? files.removeItem(at: staging)
-            return finish("nothing here dither can send.")
+            return finish("nothing here dïther can send.")
         }
         let share = inbox.appending(path: staging.lastPathComponent, directoryHint: .isDirectory)
         guard (try? files.moveItem(at: staging, to: share)) != nil else {
             try? files.removeItem(at: staging)
-            return finish("dither couldn't take these.")
+            return finish("dïther couldn't take these.")
         }
         // A running app hears this and takes the share even when it cannot
         // be opened.
@@ -97,7 +97,7 @@ final class ShareViewController: UIViewController {
             extensionContext?.completeRequest(returningItems: nil)
             return
         }
-        finish(saved == 1 ? "saved: open dither to post it." : "saved: open dither to post them.")
+        finish(saved == 1 ? "saved: open dïther to post it." : "saved: open dïther to post them.")
     }
 
     /// A video or a picture, copied as it is under its own name; a second of

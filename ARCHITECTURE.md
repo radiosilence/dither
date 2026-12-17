@@ -1,6 +1,6 @@
 # Architecture
 
-dither is one binary that runs as a web process (`serve`) and as workers
+dïther is one binary that runs as a web process (`serve`) and as workers
 (`worker`). The [README](README.md) describes what it does; CLAUDE.md the rules
 that hold the design together. This document describes how the parts work.
 
@@ -93,7 +93,7 @@ image and album and UTC day. A `304` is not counted. Counts gather in memory and
 are written every minute.
 
 A view is a page, or an original or display copy opened on its own or embedded
-elsewhere. A file fetched by one of dither's pages belongs to that page's view,
+elsewhere. A file fetched by one of dïther's pages belongs to that page's view,
 which the `same-origin` referrer policy shows without telling other sites anything.
 A video played in ranges counts once, from a range that starts the file and is more
 than the few bytes Safari probes with. Link preview fetchers are counted separately
@@ -156,7 +156,7 @@ the glue between them is [askama_datastar](https://github.com/radiosilence/askam
 
 ```
 src/web/mod.rs              the route table, and nothing else
-src/web/paths.rs            every address dither serves, as functions of ids
+src/web/paths.rs            every address dïther serves, as functions of ids
 src/web/state.rs            the state every handler shares
 src/web/layers.rs           counting, preview logging, marked writes, hardening, app-host only
 src/web/client.rs           the host asked for, the client's address, link preview fetchers

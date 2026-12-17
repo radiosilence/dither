@@ -164,7 +164,7 @@ impl Render for SignInPage {
         let form = Form::new("sign-in-form").section(account);
         let head = Stack::column()
             .space(Space::S)
-            .child(Text::new(TypeRole::Display).tone(Tone::Ink).child("dither"))
+            .child(Text::new(TypeRole::Display).tone(Tone::Ink).child("dïther"))
             .child(
                 Text::new(TypeRole::Body)
                     .tone(Tone::Muted)

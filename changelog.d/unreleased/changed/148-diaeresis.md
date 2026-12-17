@@ -1,0 +1,1 @@
+- **The name is written dïther.** Pages, the apps and their menus use the new spelling. Addresses, commands, the Homebrew cask and downloads are still plain `dither`, so nothing needs changing.

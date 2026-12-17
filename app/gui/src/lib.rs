@@ -88,13 +88,13 @@ pub fn run() {
             sending::keep_running(cx);
         }
         #[cfg(target_os = "macos")]
-        koan_kit::menu_bar::MenuBar::new("dither")
+        koan_kit::menu_bar::MenuBar::new("dïther")
             .version(VERSION)
             .updates()
             .install(cx);
         #[cfg(not(target_os = "ios"))]
         updates::install(entered, cx);
-        let opening = MainWindow::new("dither", "cc.blit.dither")
+        let opening = MainWindow::new("dïther", "cc.blit.dither")
             .size(1100.0, 760.0)
             .buttons_at(ToolbarMetrics::WINDOW_BUTTONS_ORIGIN)
             .open(cx, |window, cx| {

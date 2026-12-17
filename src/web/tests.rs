@@ -1010,7 +1010,7 @@ async fn the_app_pages_draw_and_carry_their_policy() {
     let page = app.get(&format!("/albums/{album}")).await;
     assert!(page.text().contains(&format!("data-id=\"{id}\"")));
     // The signed-in pages say what they run; the public ones do not.
-    let version = format!("dither {}", env!("CARGO_PKG_VERSION"));
+    let version = format!("dïther {}", env!("CARGO_PKG_VERSION"));
     assert!(page.text().contains(&version));
     assert!(
         !app.get(&format!("/a/{album}"))
@@ -1140,7 +1140,9 @@ async fn a_public_domain_of_its_own_serves_nothing_but_public_pages() {
     let front = app.send(on_public("/".into())).await;
     assert_eq!(front.status, StatusCode::OK);
     assert!(
-        !front.text().contains("dither"),
+        !["dither", "dïther"]
+            .iter()
+            .any(|name| front.text().contains(name)),
         "the public front page names nothing"
     );
     // A private album is never shown there, even to its owner.

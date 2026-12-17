@@ -1,4 +1,4 @@
-# dither's app
+# dïther's app
 
 A native client for macOS, Linux, iOS and iPadOS. It does what the web UI does,
 and converts files before sending them:
@@ -67,7 +67,7 @@ koan-kit's `Wash`, and hold still while another window is in front.
 
 ## Building for macOS
 
-`mise run app:bundle` makes `target/bundle/dither.app` and `Dither.dmg`, signed ad
+`mise run app:bundle` makes `target/bundle/dïther.app` and `Dither.dmg`, signed ad
 hoc unless `DITHER_SIGN_IDENTITY` names a Developer ID. CI builds the DMG on every
 change to the app, as the `dither-macos` artifact. On main it is also notarised, and
 published as the rolling `main-build` prerelease or with the version's release.
@@ -102,7 +102,7 @@ optional, and save making a certificate on each run.
 - Photos are chosen in Apple's picker, which runs outside the app, so it asks for
   no access to the library. Photos supplies JPEG and H.264 copies, or the originals
   when videos are kept as recorded.
-- "Share → dither" copies what it is handed into the `group.cc.blit.dither` app
+- "Share → dïther" copies what it is handed into the `group.cc.blit.dither` app
   group and opens the app at it (`dither://shared/<share>`), or says to open it
   where iOS will not. The app makes the share an untitled album and starts
   sending at once, and opens "new post": each picture or video with its upload's

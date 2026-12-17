@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-#MISE description="Package the app for macOS: a signed dither.app in a DMG"
+#MISE description="Package the app for macOS: a signed dïther.app in a DMG"
 #
-# Builds the release binary and packages it as app/target/bundle/dither.app
+# Builds the release binary and packages it as app/target/bundle/dïther.app
 # and Dither.dmg. Signed with DITHER_SIGN_IDENTITY when it names a Developer
 # ID (with the hardened runtime and a timestamp, as notarising needs), and
 # ad hoc otherwise, which runs on the machine that built it and, once
@@ -26,7 +26,7 @@ if [ -n "${DITHER_APP_VERSION:-}" ]; then
 fi
 cargo build --release --locked -p dither-gui
 out=target/bundle
-app="$out/dither.app"
+app="$out/dïther.app"
 rm -rf "$app" "$out/Dither.dmg"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp target/release/dither "$app/Contents/MacOS/dither"
@@ -38,8 +38,8 @@ cat > "$app/Contents/Info.plist" <<PLIST
 <dict>
     <key>CFBundleExecutable</key><string>dither</string>
     <key>CFBundleIdentifier</key><string>cc.blit.dither</string>
-    <key>CFBundleName</key><string>dither</string>
-    <key>CFBundleDisplayName</key><string>dither</string>
+    <key>CFBundleName</key><string>dïther</string>
+    <key>CFBundleDisplayName</key><string>dïther</string>
     <key>CFBundlePackageType</key><string>APPL</string>
     <key>CFBundleShortVersionString</key><string>${version}</string>
     <key>CFBundleVersion</key><string>${build}</string>
@@ -67,7 +67,7 @@ ln -s /Applications "$stage/Applications"
 # hdiutil fails now and then on a busy machine ("Resource busy"), so it is
 # given three tries, saying why each failed.
 for try in 1 2 3; do
-    if hdiutil create -volname dither -srcfolder "$stage" -fs HFS+ -format UDZO "$out/Dither.dmg"; then
+    if hdiutil create -volname dïther -srcfolder "$stage" -fs HFS+ -format UDZO "$out/Dither.dmg"; then
         break
     fi
     echo "hdiutil failed (try $try)" >&2

@@ -72,7 +72,7 @@ impl Render for SettingsPage {
         );
         let here = encoding_section(&encoding, lib.tools.as_ref());
         let about = FormSection::titled("about")
-            .row(FormRow::new("app").value(format!("dither {}", crate::VERSION)));
+            .row(FormRow::new("app").value(format!("dïther {}", crate::VERSION)));
         #[cfg(not(target_os = "ios"))]
         let updates = crate::updates::section(&lib.config.settings.updates, &look, cx);
         #[cfg(target_os = "ios")]

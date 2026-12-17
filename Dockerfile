@@ -31,7 +31,7 @@ ENV VIDEO=on
 
 USER 65532:65532
 
-LABEL org.opencontainers.image.title="dither"
+LABEL org.opencontainers.image.title="dïther"
 LABEL org.opencontainers.image.licenses="MIT"
 LABEL org.opencontainers.image.source="https://github.com/radiosilence/dither"
 

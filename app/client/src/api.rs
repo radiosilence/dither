@@ -577,7 +577,7 @@ impl Client {
                 // app API (0.19).
                 Error::NotFound => Error::Refused {
                     status: 404,
-                    message: "this server has no app sign-in: it isn't dither, or needs dither 0.19 or later".into(),
+                    message: "this server has no app sign-in: it isn't dïther, or needs dïther 0.19 or later".into(),
                     retry: false,
                 },
                 e => e,
@@ -1033,7 +1033,7 @@ mod tests {
     fn signing_in_where_there_is_no_app_api_says_so() {
         let mut c = Client::new(&answering(404, 1), None).unwrap();
         let e = c.sign_in("someone", "secret").unwrap_err();
-        assert!(e.to_string().contains("dither 0.19"), "{e}");
+        assert!(e.to_string().contains("dïther 0.19"), "{e}");
         assert!(!e.retry());
     }
 

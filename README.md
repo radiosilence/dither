@@ -1,4 +1,4 @@
-# dither
+# dïther
 
 A self-hosted image and video host. Upload to albums behind a sign-in, and share
 them by unlisted links that preview in chat apps and on social sites. Accounts
@@ -25,7 +25,7 @@ the log. Everything is discarded on exit. Videos need `ffmpeg` and `ffprobe` on
 
 ## Deploying
 
-dither is one binary that runs as two processes:
+dïther is one binary that runs as two processes:
 
 - `dither serve` is the web UI, public pages and API. It keeps a SQLite database
   on local disk, so run exactly one.
@@ -85,10 +85,10 @@ hides the origin and the name stays out of public configuration.
 
 ### Behind a CDN
 
-dither uses the client's address to limit sign-in attempts and to count visitors.
+dïther uses the client's address to limit sign-in attempts and to count visitors.
 List the CDN's address ranges in `TRUSTED_PROXIES`; otherwise everyone behind one
 edge shares its allowance of sign-in attempts and counts as one address. A reverse
-proxy that reaches dither from a public address must be listed too, since
+proxy that reaches dïther from a public address must be listed too, since
 `X-Forwarded-For` is believed for sign-in limits only from private, loopback and
 trusted addresses.
 

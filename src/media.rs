@@ -256,7 +256,7 @@ fn open_tiff(bytes: &[u8]) -> Result<tiff::decoder::Decoder<Cursor<&[u8]>>, Reje
         * u64::from(colour.bit_depth()).div_ceil(8);
     if samples > colour.num_samples() && (predicted || row > TIFF_ROW) {
         return Err(Reject::Unsupported(
-            "this TIFF has extra channels dither can't read: save it without them",
+            "this TIFF has extra channels dïther can't read: save it without them",
         ));
     }
     // A tile may be wider than the image, and its rows are allocated whole.
