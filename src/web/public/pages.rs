@@ -1,8 +1,10 @@
 //! What anyone with a link sees: an album, an image's page, and the public
 //! domain's front page.
 //!
-//! The pages are plain HTML and CSS, with script only where there is a video,
-//! for the player, which enhances a `<video>` that plays without it; with the
+//! The pages are plain HTML and CSS, with script in two places: where there is
+//! a video, for the player, which enhances a `<video>` that plays without it;
+//! and where an album holds several pictures, for the kit's, which has the
+//! colours behind the page follow the picture in view. With the
 //! Open Graph and Twitter card tags link previews are built from (Reddit,
 //! WhatsApp, Discord, iMessage, Slack and the rest), and `noindex`, since an
 //! unlisted album should be found by its link and not by a search engine.
@@ -28,29 +30,51 @@ use super::files::{counted, not_found, visible};
 use crate::db::Image;
 use crate::media::{DISPLAY_MAX, fit, preview_size};
 use crate::metrics::{self, Served};
-use crate::web::layout::{Helpers as _, human};
+use crate::web::layout::{Helpers as _, human, wash, wash_url};
 use crate::web::{AppState, paths};
 
 /// Public pages: nothing by default and nothing to post or fetch; images,
 /// styles and the typeface from here. `data:` images are the kit's own glyphs
 /// (a checkbox's tick, a select's chevron), which its stylesheet carries as
-/// data URLs. A page without a video runs no script at all; one holding a
-/// video plays it from here, with the player's script from here too, and
-/// still nothing inline.
-fn public_policy(video: bool) -> HeaderValue {
+/// data URLs, and the colours a page opens on. A page runs no script at all
+/// unless it holds a video, which plays from here with the player's, or
+/// several pictures, whose colours the wash's follows; both from here, and
+/// nothing inline.
+fn public_policy(needs: Needs) -> HeaderValue {
     let policy = Csp::new()
         .deny("default-src")
         .deny("connect-src")
         .deny("form-action");
-    if video {
-        policy.allow("media-src", "'self'")
-    } else {
-        policy.deny("script-src")
+    match needs {
+        Needs::Nothing => policy.deny("script-src"),
+        Needs::Wash => policy,
+        Needs::Player => policy.allow("media-src", "'self'"),
     }
     .header_value()
 }
-static CSP_PUBLIC: LazyLock<HeaderValue> = LazyLock::new(|| public_policy(false));
-static CSP_PUBLIC_VIDEO: LazyLock<HeaderValue> = LazyLock::new(|| public_policy(true));
+static CSP_PUBLIC: LazyLock<HeaderValue> = LazyLock::new(|| public_policy(Needs::Nothing));
+static CSP_PUBLIC_WASH: LazyLock<HeaderValue> = LazyLock::new(|| public_policy(Needs::Wash));
+static CSP_PUBLIC_VIDEO: LazyLock<HeaderValue> = LazyLock::new(|| public_policy(Needs::Player));
+
+/// What a public page runs.
+#[derive(Clone, Copy)]
+pub(super) enum Needs {
+    Nothing,
+    /// The wash's script.
+    Wash,
+    /// The player's script, and the wash's where it has that too.
+    Player,
+}
+
+impl Needs {
+    fn of(video: bool, follows: bool) -> Self {
+        match (video, follows) {
+            (true, _) => Self::Player,
+            (false, true) => Self::Wash,
+            (false, false) => Self::Nothing,
+        }
+    }
+}
 /// An animated picture up to this size is its own `og:image`, so it plays in
 /// the previews that play one (X's limit is 5 MB).
 const OG_ANIMATED_MAX: u64 = 5_000_000;
@@ -76,6 +100,8 @@ pub struct Pic {
     pub tall: bool,
     /// A video, drawn by the player rather than as a picture.
     pub clip: Option<Clip>,
+    /// The colours behind the page while it is the one in view.
+    pub wash: Option<String>,
 }
 
 impl Pic {
@@ -101,6 +127,7 @@ impl Pic {
             caption_html: crate::markdown::html(&i.caption),
             tall: u64::from(i.height) * 20 > u64::from(i.width) * 23,
             clip: i.is_video().then(|| clip(i)),
+            wash: wash_url(i),
         }
     }
 }
@@ -187,6 +214,11 @@ struct AlbumPage {
     description: askama_datastar::Html,
     count: u64,
     pics: Vec<Pic>,
+    wash: kit::Wash<'static>,
+    /// The cover's colours, behind the top of the page.
+    cover_wash: Option<String>,
+    /// Whether the colours follow the picture in view, by the kit's script.
+    follows: bool,
 }
 
 pub struct AlbumLink {
@@ -202,6 +234,9 @@ struct ImagePage {
     video: bool,
     pic: Pic,
     meta: String,
+    wash: kit::Wash<'static>,
+    /// Never: there is one picture.
+    follows: bool,
     /// The album, when it holds more than this image.
     album: Option<AlbumLink>,
 }
@@ -216,16 +251,16 @@ struct Landing;
 
 crate::i18n::translated!(AlbumPage, ImagePage, Missing, Landing);
 
-pub(super) fn page(html: String, private: bool, video: bool) -> Response {
+pub(super) fn page(html: String, private: bool, needs: Needs) -> Response {
     let cache = if private {
         "private, no-store"
     } else {
         "public, max-age=60"
     };
-    let policy = if video {
-        &CSP_PUBLIC_VIDEO
-    } else {
-        &CSP_PUBLIC
+    let policy = match needs {
+        Needs::Nothing => &CSP_PUBLIC,
+        Needs::Wash => &CSP_PUBLIC_WASH,
+        Needs::Player => &CSP_PUBLIC_VIDEO,
     };
     (
         [(header::CONTENT_SECURITY_POLICY, HeaderValue::clone(policy))],
@@ -245,7 +280,7 @@ pub(super) fn page(html: String, private: bool, video: bool) -> Response {
 /// The public domain's front page, which says nothing: a name there would
 /// be a thread from the domain back to whoever runs it.
 pub async fn landing() -> Response {
-    page(Landing.render().unwrap_or_default(), false, false)
+    page(Landing.render().unwrap_or_default(), false, Needs::Nothing)
 }
 
 pub async fn album(
@@ -291,8 +326,12 @@ pub async fn album(
         video: cover.and_then(|c| og_video(public, c)),
     };
     let video = images.iter().any(Image::is_video);
+    let follows = images.iter().filter(|i| i.wash.is_some()).count() > 1;
     let html = AlbumPage {
         og,
+        wash: wash(cover),
+        cover_wash: cover.and_then(wash_url),
+        follows,
         video,
         title: album.title.clone(),
         description: crate::markdown::html(&album.description),
@@ -303,7 +342,7 @@ pub async fn album(
     metrics::served(Served::Page, 0);
     match html {
         Ok(html) => counted(
-            page(html, album.private, video),
+            page(html, album.private, Needs::of(video, follows)),
             &album,
             None,
             Served::Page,
@@ -379,6 +418,8 @@ async fn image_page(state: &AppState, headers: &HeaderMap, id: &str) -> Response
         video: image.is_video(),
         pic: Pic::new(&image),
         meta,
+        wash: wash(Some(&image)),
+        follows: false,
         album: album_link,
     }
     .render();
@@ -387,7 +428,7 @@ async fn image_page(state: &AppState, headers: &HeaderMap, id: &str) -> Response
         Ok(html) => {
             let video = image.is_video();
             counted(
-                page(html, album.private, video),
+                page(html, album.private, Needs::of(video, false)),
                 &album,
                 Some(id),
                 Served::Page,

@@ -2,7 +2,7 @@
 {# A title for the preview: the one a person gave, or what the page holds. #}
 {% macro og_title() %}{% if !og.title.is_empty() %}{{ og.title }}{% else if og.album_count.is_some() %}{{ __n("%{count} image", "%{count} images", og.album_count.unwrap_or_default()) }}{% else if og.video.is_some() %}{{ __("a video") }}{% else %}{{ __("an image") }}{% endif %}{% endmacro %}
 {% block title %}{% call og_title() %}{% endcall %}{% endblock %}
-{% block kit %}{{ kit::Head::new(css_url()).noindex() }}{% endblock %}
+{% block kit %}{% if follows %}{{ kit::Head::new(css_url()).noindex().wash(crate::web::paths::WASH_JS) }}{% else %}{{ kit::Head::new(css_url()).noindex() }}{% endif %}{% endblock %}
 {% block head %}
 {% if video %}<script type="module" src="{{ player_js_url() }}"></script>{% endif %}
 <link rel="canonical" href="{{ og.url }}">
@@ -33,6 +33,7 @@
 {% endblock %}
 {% block body %}
 <body class="public">
+{{ wash }}
 {% block main %}{% endblock %}
 </body>
 {% endblock %}

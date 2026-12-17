@@ -12,6 +12,9 @@ pub const IMAGE: &str = "/{slug}";
 pub const THUMB: &str = "/t/{file}";
 pub const DISPLAY: &str = "/d/{file}";
 pub const PREVIEW: &str = "/p/{file}";
+pub const WASH: &str = "/w/{file}";
+/// The kit's script that has a page's wash follow its pictures.
+pub const WASH_JS: &str = "/assets/wash.js";
 /// Apple's association file, which links the app to this site's logins.
 pub const APPLE_APP_SITE_ASSOCIATION: &str = "/.well-known/apple-app-site-association";
 
@@ -52,6 +55,11 @@ pub fn display_video(id: &str) -> String {
 /// The picture a link preview shows.
 pub fn preview(id: &str) -> String {
     format!("/p/{id}.jpg")
+}
+
+/// The picture a page's wash is drawn from while it shows image `id`.
+pub fn wash(id: &str) -> String {
+    format!("/w/{id}.png")
 }
 
 /// `path` on the public pages' own address, `base` (`Config::public_url`):

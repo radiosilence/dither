@@ -5,6 +5,8 @@
 //! in the same statement, so a request naming someone else's image changes
 //! nothing and reads as not found.
 
+use koan_kit_web::wash::Field;
+
 use super::*;
 
 /// An upload that finished and waits to be processed: what is known of it
@@ -33,6 +35,10 @@ pub struct Made {
     /// from an older worker's report, which never says so.
     #[serde(default)]
     pub converted_from_recorded: bool,
+    /// The colours of its wash (`wash::Field`'s bytes). Absent from an older
+    /// worker's report, and made later by one that knows of them.
+    #[serde(default)]
+    pub wash: Vec<u8>,
 }
 
 /// A job a worker has claimed: the image to make and whose it is.
@@ -229,7 +235,7 @@ impl Db {
         self.write_as(owner, move |tx| {
             let n = tx.execute(
                 "UPDATE images SET state = 'ready', width = ?1, height = ?2, bytes = ?3, animated = ?4, \
-                   display = ?5, sha256 = ?6, duration_ms = ?7, audio = ?8, converted_from_recorded = ?12, \
+                   display = ?5, sha256 = ?6, duration_ms = ?7, audio = ?8, converted_from_recorded = ?12, wash = ?13, \
                    lease_until = NULL, claimed_by = NULL \
                  WHERE id = ?9 AND state = 'processing' AND claimed_by = ?11 \
                    AND album IN (SELECT id FROM albums WHERE owner = ?10)",
@@ -245,7 +251,8 @@ impl Db {
                     id,
                     o,
                     worker,
-                    made.converted_from_recorded
+                    made.converted_from_recorded,
+                    Field::from_bytes(&made.wash).map(|_| made.wash),
                 ],
             )?;
             if n == 0 {
@@ -253,6 +260,36 @@ impl Db {
             }
             tx.execute("DELETE FROM strays WHERE id = ?1", [&id])?;
             Ok(true)
+        })
+        .await
+    }
+
+    /// Images whose wash no worker has made: those from before there was one,
+    /// and those an older worker made. The newest first, `limit` at most.
+    pub async fn unwashed(&self, limit: u32) -> Result<Vec<String>> {
+        self.run_quiet(move |c| {
+            c.prepare_cached(
+                "SELECT id FROM images WHERE wash IS NULL AND state = 'ready' \
+                 ORDER BY created_at DESC LIMIT ?1",
+            )?
+            .query_map([limit], |r| r.get(0))?
+            .collect()
+        })
+        .await
+    }
+
+    /// Keep image `id`'s wash, or that there is none to be had of it. False
+    /// when it is not waiting for one.
+    pub async fn record_wash(&self, id: &str, wash: Option<Field>) -> Result<bool> {
+        let id = id.to_string();
+        self.run_quiet(move |c| {
+            let wash = wash.as_ref().map_or(&[][..], Field::as_bytes);
+            c.execute(
+                "UPDATE images SET wash = ?1 \
+                 WHERE id = ?2 AND wash IS NULL AND state = 'ready'",
+                params![wash, id],
+            )
+            .map(|n| n == 1)
         })
         .await
     }
@@ -381,6 +418,42 @@ mod tests {
                 .image
                 .id,
             video
+        );
+    }
+
+    /// An image made before its worker kept a wash is waiting for one until
+    /// it has it, or is known to have none.
+    #[tokio::test]
+    async fn an_image_without_a_wash_waits_for_one() {
+        let db = Db::temp().await;
+        let (picture, video) = queued(&db).await;
+        for video in [true, false] {
+            db.claim("w", video, now() + 60_000, &[])
+                .await
+                .unwrap()
+                .unwrap();
+        }
+        assert!(db.unwashed(9).await.unwrap().is_empty(), "nothing is made");
+        let field = Field::of_rgba(&[9, 99, 199, 255], 1, 1).unwrap();
+        let washed = Made {
+            wash: field.as_bytes().to_vec(),
+            ..Made::default()
+        };
+        assert!(db.finish_job("ann", "w", &video, washed).await.unwrap());
+        let older = Made::default();
+        assert!(db.finish_job("ann", "w", &picture, older).await.unwrap());
+        assert_eq!(
+            db.unwashed(9).await.unwrap(),
+            std::slice::from_ref(&picture)
+        );
+        let (image, _) = db.image(&video).await.unwrap().unwrap();
+        assert_eq!(image.wash.as_ref(), Some(&field));
+
+        assert!(db.record_wash(&picture, None).await.unwrap());
+        assert!(db.unwashed(9).await.unwrap().is_empty());
+        assert!(
+            !db.record_wash(&picture, Some(field)).await.unwrap(),
+            "settled once"
         );
     }
 

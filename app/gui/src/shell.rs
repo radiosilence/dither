@@ -7,8 +7,12 @@
 //! `PageStack`): a page opened slides in over the one it left, back slides it
 //! away, and a swipe from the leading edge takes it back under the finger.
 //! Every page in the history is kept, so the one under is there to show.
+//!
+//! The window's ground is a wash of the picture in front: an album's cover,
+//! the picture leading the album as it scrolls, or the picture open.
 
 use std::path::PathBuf;
+use std::time::Duration;
 
 use koan_kit::app::*;
 use koan_kit::components::sheet::{self, Layer};
@@ -17,7 +21,8 @@ use koan_kit::components::{
     ToolbarButton, ToolbarTitle, bar_inset, bar_probe, draws_decorations, landed, moves_window,
     page_shown, system_insets, window_buttons,
 };
-use koan_kit::theme::{Icon, Look, Tone};
+use koan_kit::theme::wash::{Wash, WindowWash};
+use koan_kit::theme::{Icon, KoanTheme, Look, Tone};
 
 use crate::album::AlbumPage;
 use crate::albums::AlbumsPage;
@@ -70,6 +75,10 @@ impl Route {
     }
 }
 
+/// How long one picture's wash dissolves into the next: shorter than
+/// kōan's between records, since pictures pass as fast as a finger moves.
+const DISSOLVE: Duration = Duration::from_millis(1200);
+
 #[derive(Clone)]
 enum Showing {
     Albums,
@@ -91,6 +100,9 @@ pub struct Shell {
     /// Whether the window is a touch screen's, as it last drew: there the
     /// pages slide.
     touch: bool,
+    wash: Entity<Wash>,
+    /// The path of the picture the wash is painted from.
+    washed: Option<String>,
     library: Entity<Library>,
     sign_in: Entity<SignInPage>,
     albums: Entity<AlbumsPage>,
@@ -124,9 +136,17 @@ pub fn step(route: Route, cx: &mut App) {
                 let page = shell.page(&route, cx);
                 shell.history.pop();
                 shell.history.push((route, page));
+                shell.follow_picture(cx);
                 cx.notify();
             }
         });
+    }
+}
+
+/// The picture in front has changed: the wash follows it.
+pub fn follow_picture(cx: &mut App) {
+    if let Some(shell) = cx.try_global::<Handle>().and_then(|h| h.0.upgrade()) {
+        shell.update(cx, |shell, cx| shell.follow_picture(cx));
     }
 }
 
@@ -144,7 +164,24 @@ impl Shell {
         let albums = cx.new(AlbumsPage::new);
         let settings = cx.new(SettingsPage::new);
         let asking = sheet::asking(cx);
+        let active = window.is_window_active();
+        let wash = cx.new(|cx| {
+            let mut wash = Wash::new().dissolving_over(DISSOLVE);
+            wash.drift(active, cx);
+            wash
+        });
         let mut watch = vec![
+            koan_kit::theme::follow_appearance(window, cx),
+            // Still while another window is in front, presenting nothing.
+            cx.observe_window_activation(window, |shell: &mut Shell, window, cx| {
+                let active = window.is_window_active();
+                shell.wash.update(cx, |wash, cx| wash.drift(active, cx));
+            }),
+            cx.observe_global::<KoanTheme>(|_, cx| cx.notify()),
+            // A picture arriving may be the one the wash waits for.
+            cx.observe(&pictures(cx), |shell: &mut Shell, _, cx| {
+                shell.follow_picture(cx)
+            }),
             cx.observe(&asking, |_, _, cx| cx.notify()),
             cx.observe(&library, |shell: &mut Shell, library, cx| {
                 let signed_in = library.read(cx).signed_in();
@@ -155,6 +192,7 @@ impl Shell {
                     shell.history.truncate(1);
                     shell.history[0] = (Route::Albums, Showing::Albums);
                 }
+                shell.follow_picture(cx);
                 cx.notify();
             }),
         ];
@@ -165,6 +203,8 @@ impl Shell {
             stack: PageStack::new(),
             elastic: Elastic::new(),
             touch: false,
+            wash,
+            washed: None,
             library,
             sign_in,
             albums,
@@ -249,7 +289,48 @@ impl Shell {
             Route::Settings => self.library.update(cx, |lib, cx| lib.look_for_tools(cx)),
             Route::Album(_) | Route::Image { .. } | Route::Compose(_) => {}
         }
+        self.follow_picture(cx);
         cx.notify();
+    }
+
+    /// The path of the picture in front: the one open, or an album's leading
+    /// as it scrolls, its cover at its top. `None` on a page of no picture.
+    fn picture(&self, cx: &App) -> Option<String> {
+        let library = self.library.read(cx);
+        if !library.signed_in() {
+            return None;
+        }
+        let path = match &self.history.last()?.1 {
+            Showing::Album(page) => {
+                let page = page.read(cx);
+                page.leading(cx)
+                    .or_else(|| library.album(page.id())?.thumb.clone())
+            }
+            Showing::Image(page) => page.read(cx).thumb(cx),
+            Showing::Albums | Showing::Compose(_) | Showing::Settings => None,
+        };
+        path.filter(|path| !path.is_empty())
+    }
+
+    /// Paints the wash from the picture in front, once it is here: until
+    /// then the wash stays as it was.
+    fn follow_picture(&mut self, cx: &mut Context<Self>) {
+        let path = self.picture(cx);
+        if path == self.washed {
+            return;
+        }
+        let sleeve = match &path {
+            None => None,
+            Some(path) => {
+                let sleeve = pictures(cx).update(cx, |pictures, cx| pictures.sleeve(path, cx));
+                if sleeve.is_none() {
+                    return;
+                }
+                sleeve
+            }
+        };
+        self.washed = path;
+        self.wash.update(cx, |wash, cx| wash.set_sleeve(sleeve, cx));
     }
 
     /// Files dropped on the window: to the album showing, or to a new album
@@ -406,6 +487,15 @@ impl Render for Shell {
             })
         });
         let insets = system_insets(Clear::Keyboard, window);
+        // Less transparency asked for: the bare ground.
+        let wash = (!look.opaque).then_some(&self.wash);
+        WindowWash::set(window, wash, cx);
+        let wash = wash.map(|wash| {
+            div()
+                .absolute()
+                .inset_0()
+                .child(AnyView::from(wash.clone()).cached(StyleRefinement::default().size_full()))
+        });
         div()
             .id("shell")
             .relative()
@@ -419,6 +509,7 @@ impl Render for Shell {
             .pl(insets.left)
             .pr(insets.right)
             .pb(insets.bottom)
+            .children(wash)
             .child(
                 // Files dragged from outside light the page they would land
                 // in, only while they can: signed in, with writes allowed.

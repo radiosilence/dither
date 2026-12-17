@@ -68,6 +68,17 @@ impl ImagePage {
         }
     }
 
+    /// The path of its thumbnail, once it has one.
+    pub fn thumb(&self, cx: &App) -> Option<String> {
+        let lib = self.library.read(cx);
+        let here = lib.images.get(&self.id).map(|d| &d.image);
+        let image = here.or_else(|| {
+            let album = lib.details.get(&self.album)?;
+            album.images.iter().find(|i| i.id == self.id)
+        })?;
+        Some(image.thumb.clone())
+    }
+
     /// Holds the picture as it shows now, to draw while the page slides
     /// away after deleting it.
     fn leave(&mut self, cx: &App) {

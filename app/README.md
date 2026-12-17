@@ -61,6 +61,10 @@ when it is done: the app waits for the server to make it and reads back the
 albums it touched, then shows the result and moves on, so nothing drawn changes
 twice. A rename or a new order shows at once and is checked behind that.
 
+The colours behind a page are those of the picture in front: the one open, or an
+album's leading one as it scrolls, its cover at the top. They are drawn on the GPU by
+koan-kit's `Wash`, and hold still while another window is in front.
+
 ## Building for macOS
 
 `mise run app:bundle` makes `target/bundle/dither.app` and `Dither.dmg`, signed ad

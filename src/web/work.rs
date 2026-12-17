@@ -12,12 +12,15 @@
 //! POST /work/{id}/files/{variant}/done {bytes, sha256} → 204 once what was put there is placed
 //! POST /work/{id}/end              {outcome, ms}      → 204
 //! POST /work/release               (stopping)         → 204
+//! GET  /work/unwashed                                 → [id], images with no wash yet
+//! GET  /work/{id}/thumb                               → its thumbnail, empty when lost | 404 unless it has none
+//! PUT  /work/{id}/wash             the colours        → 204, with none when it cannot be read
 //! ```
 
 use std::sync::Arc;
 
 use axum::Router;
-use axum::body::Body;
+use axum::body::{Body, Bytes};
 use axum::extract::{DefaultBodyLimit, Path, Request, State};
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::middleware::{self, Next};
@@ -56,6 +59,9 @@ pub fn router(work: Work) -> Router {
         .route("/work/{id}/files/{variant}/url", post(put_url))
         .route("/work/{id}/files/{variant}/done", post(put_done))
         .route("/work/{id}/end", post(end))
+        .route("/work/unwashed", get(unwashed))
+        .route("/work/{id}/thumb", get(thumb))
+        .route("/work/{id}/wash", put(wash))
         .layer(middleware::from_fn_with_state(work.clone(), allowed))
         .with_state(work)
 }
@@ -293,6 +299,54 @@ async fn end(
     }
     match work.hub.end(&worker, &id, body.outcome, body.ms).await {
         Ok(()) => StatusCode::NO_CONTENT.into_response(),
+        Err(e) => failed(e),
+    }
+}
+
+/// Images a worker is told of at a time.
+const UNWASHED: u32 = 50;
+
+async fn unwashed(State(work): State<Work>) -> Response {
+    match work.hub.db().unwashed(UNWASHED).await {
+        Ok(ids) => Json(ids).into_response(),
+        Err(e) => failed(e),
+    }
+}
+
+/// An image's thumbnail, for a worker to make its wash from: only while it
+/// has none.
+async fn thumb(State(work): State<Work>, Path(id): Path<String>) -> Response {
+    if !crate::id::valid(&id) {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    match work.hub.db().image(&id).await {
+        Ok(Some((image, _))) if image.ready() && image.wash.is_none() => {}
+        Ok(_) => return StatusCode::NOT_FOUND.into_response(),
+        Err(e) => return failed(e),
+    }
+    match work
+        .hub
+        .store()
+        .get(&crate::store::key(Variant::Thumb, &id))
+        .await
+    {
+        Ok(Some(crate::store::Body::Bytes(bytes))) => bytes.into_response(),
+        Ok(Some(crate::store::Body::Stream { stream, .. })) => {
+            Body::from_stream(stream).into_response()
+        }
+        // Lost: no bytes, of which the worker makes no wash, and says so.
+        Ok(None) => Body::empty().into_response(),
+        Err(e) => failed(e),
+    }
+}
+
+async fn wash(State(work): State<Work>, Path(id): Path<String>, body: Bytes) -> Response {
+    let field = koan_kit_web::wash::Field::from_bytes(&body);
+    if !crate::id::valid(&id) || (field.is_none() && !body.is_empty()) {
+        return StatusCode::BAD_REQUEST.into_response();
+    }
+    match work.hub.db().record_wash(&id, field).await {
+        Ok(_) => StatusCode::NO_CONTENT.into_response(),
         Err(e) => failed(e),
     }
 }

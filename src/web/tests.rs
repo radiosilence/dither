@@ -122,6 +122,63 @@ async fn an_upload_is_served_as_a_file_a_page_and_an_album() {
     assert!(html.contains("<meta property=\"og:title\" content=\"trip\">"));
 }
 
+/// The colours behind a page: on the page as it opens, at an address of their
+/// own for the pages whose picture changes, and only for who may see it.
+#[tokio::test]
+async fn a_picture_is_behind_its_pages() {
+    let app = app().await;
+    let (album, done) = app.upload(&[&jpeg(300, 200), &jpeg(200, 300)]).await;
+    let (first, second) = (image_id(&done[0]), image_id(&done[1]));
+
+    let wash = app.get(&paths::wash(&first)).await;
+    assert_eq!(wash.status, StatusCode::OK);
+    assert_eq!(wash.header("content-type"), "image/png");
+    assert!(wash.header("cache-control").contains("immutable"));
+    assert!(image::load_from_memory(&wash.body).is_ok());
+
+    // One picture needs no script, and may run none.
+    let page = app.get(&format!("/{first}")).await;
+    let html = page.text();
+    assert!(html.contains("class=\"wash bright\""), "{html}");
+    assert!(html.contains("<img src=\"data:image/png;base64,"), "{html}");
+    assert!(!html.contains("<script"), "{html}");
+    let policy = page.header("content-security-policy");
+    assert!(policy.contains("script-src 'none'"), "{policy}");
+    assert!(policy.contains("data:"), "{policy}");
+
+    // Several do, from here.
+    let page = app.get(&paths::public_album(&album)).await;
+    let html = page.text();
+    for id in [&first, &second] {
+        assert!(
+            html.contains(&format!("data-wash-item=\"/w/{id}.png\"")),
+            "{html}"
+        );
+    }
+    assert!(
+        html.contains(&format!("data-wash=\"/w/{first}.png\"")),
+        "{html}"
+    );
+    assert_eq!(html.matches("<script").count(), 1, "{html}");
+    let policy = page.header("content-security-policy");
+    assert!(policy.contains("script-src 'self'"), "{policy}");
+    let script = html
+        .split("src=\"")
+        .find_map(|s| s.split('"').next().filter(|s| s.contains("wash.js")))
+        .unwrap();
+    assert_eq!(app.get(script).await.status, StatusCode::OK);
+
+    app.state
+        .db
+        .run(move |c| c.execute("UPDATE albums SET private = 1", []).map(drop))
+        .await
+        .unwrap();
+    let hidden = app.get_anonymous(&paths::wash(&first)).await;
+    assert_eq!(hidden.status, StatusCode::NOT_FOUND);
+    let mine = app.get(&paths::wash(&first)).await;
+    assert_eq!(mine.header("cache-control"), "private, no-store");
+}
+
 #[tokio::test]
 async fn a_tiff_is_served_as_a_png() {
     let app = app().await;

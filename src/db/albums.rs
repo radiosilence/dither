@@ -5,6 +5,8 @@
 //! in the same statement, so a request naming someone else's album or image changes
 //! nothing and reads as not found.
 
+use koan_kit_web::wash::Field;
+
 use super::*;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -66,6 +68,8 @@ pub struct Image {
     /// A video asked to be kept as recorded that was converted instead,
     /// since MP4 cannot hold it or what was kept did not decode cleanly.
     pub converted_from_recorded: bool,
+    /// The colours of its wash, once a worker has made them.
+    pub wash: Option<Field>,
 }
 
 /// Whether an image's copies are there to serve. A picture is ready when its
@@ -149,6 +153,9 @@ impl Image {
             as_recorded: r.get("as_recorded")?,
             tiff_bytes: r.get::<_, i64>("tiff_bytes")? as u64,
             converted_from_recorded: r.get("converted_from_recorded")?,
+            wash: r
+                .get::<_, Option<Vec<u8>>>("wash")?
+                .and_then(|bytes| Field::from_bytes(&bytes)),
         })
     }
 
