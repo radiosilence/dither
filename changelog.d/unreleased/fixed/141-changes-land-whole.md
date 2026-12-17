@@ -1,0 +1,1 @@
+- **The app draws a change once, when it is done.** Deleting, moving, a new album and other changes wait for the server and read back what they touched before the page moves on, so a deleted album no longer shows in the list for a moment.
