@@ -280,6 +280,10 @@ impl Hub {
         &self.store
     }
 
+    pub fn db(&self) -> &Db {
+        &self.db
+    }
+
     /// Worker `name` was heard from, saying what it makes when it asks for
     /// a job.
     fn heard(&self, name: &str, makes: Option<(bool, bool)>) {

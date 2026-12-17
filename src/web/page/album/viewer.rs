@@ -21,7 +21,7 @@ use crate::error::{AppError, AppResult};
 use crate::jobs::Failure;
 use crate::media::{DISPLAY_MAX, fit};
 use crate::store;
-use crate::web::layout::{Draw, Helpers as _, human};
+use crate::web::layout::{Draw, Helpers as _, human, wash_url};
 use crate::web::public::clip::{Clip, clip};
 use crate::web::{AppState, paths};
 
@@ -29,6 +29,7 @@ use crate::web::{AppState, paths};
 #[template(path = "album/viewer/body.html")]
 pub(in crate::web) struct Viewer {
     id: String,
+    wash: Option<String>,
     album: String,
     src: String,
     width: u32,
@@ -268,6 +269,7 @@ pub(in crate::web) async fn region(
         failure: image.failure,
         converted: image.converted_from_recorded,
         views: view_counts(state, &image.id).await?.draw(),
+        wash: wash_url(&image),
         id: image.id,
     };
     Ok(viewer.draw())

@@ -17,6 +17,7 @@ use std::io::Cursor;
 use fast_image_resize::{FilterType, PixelType, ResizeAlg, ResizeOptions, Resizer};
 use image::metadata::Orientation;
 use image::{DynamicImage, ImageDecoder, ImageReader};
+use koan_kit_web::wash::Field;
 use sha2::{Digest, Sha256};
 
 use crate::sanitize::{self, Source};
@@ -48,6 +49,7 @@ pub struct Processed {
     pub display: Option<Vec<u8>>,
     pub preview: Vec<u8>,
     pub sha256: [u8; 32],
+    pub wash: Option<Field>,
 }
 
 /// Why an upload was refused, in words for the person who sent it.
@@ -398,6 +400,22 @@ pub async fn cost_of(path: &std::path::Path, size: u64, max_pixels: u64) -> Resu
 pub struct Stills {
     pub thumb: Vec<u8>,
     pub preview: Vec<u8>,
+    pub wash: Option<Field>,
+}
+
+/// The colours of a picture's wash, from its thumbnail.
+fn wash(thumb: &DynamicImage) -> Option<Field> {
+    Field::of_rgba(&thumb.to_rgba8(), thumb.width(), thumb.height())
+}
+
+/// The colours of a stored thumbnail's wash, for an image made before its
+/// worker kept them. `None` when it cannot be read.
+pub fn wash_of(thumb: &[u8]) -> Option<Field> {
+    let mut reader = ImageReader::with_format(Cursor::new(thumb), image::ImageFormat::WebP);
+    let mut limits = image::Limits::default();
+    (limits.max_image_width, limits.max_image_height) = (Some(4096), Some(4096));
+    reader.limits(limits);
+    wash(&reader.decode().ok()?)
 }
 
 pub fn stills(frame: &[u8], max_pixels: u64) -> Result<Stills, Reject> {
@@ -407,6 +425,7 @@ pub fn stills(frame: &[u8], max_pixels: u64) -> Result<Stills, Reject> {
     let thumb = resize(&img, thumb_size(width, height));
     Ok(Stills {
         preview: jpeg_preview(&img, preview_size(width, height, false), icc.as_deref()),
+        wash: wash(&thumb),
         thumb: webp(&thumb, THUMB_QUALITY, icc.as_deref()),
     })
 }
@@ -453,6 +472,7 @@ pub fn process(bytes: &[u8], max_pixels: u64) -> Result<Processed, Reject> {
         animated: clean.animated,
         sha256: Sha256::digest(&clean.bytes).into(),
         original: clean.bytes,
+        wash: wash(&thumb),
         thumb: webp(&thumb, THUMB_QUALITY, icc.as_deref()),
         display: display.map(|d| webp(&d, DISPLAY_QUALITY, icc.as_deref())),
     })
@@ -792,6 +812,18 @@ mod tests {
         let preview = image::load_from_memory(&p.preview).unwrap();
         assert_eq!((preview.width(), preview.height()), (1200, 800));
         assert_eq!(p.sha256, <[u8; 32]>::from(Sha256::digest(&p.original)));
+    }
+
+    #[test]
+    fn a_wash_made_later_is_the_one_made_at_once() {
+        let made = process(&jpeg(900, 600), 100_000_000).unwrap();
+        let at_once = made.wash.expect("every picture has one");
+        let later = wash_of(&made.thumb).expect("its thumbnail is read");
+        // The thumbnail is lossy, so nearly.
+        for (a, b) in at_once.as_bytes().iter().zip(later.as_bytes()) {
+            assert!(a.abs_diff(*b) < 12, "{a} and {b}");
+        }
+        assert!(wash_of(b"not a picture").is_none());
     }
 
     #[test]

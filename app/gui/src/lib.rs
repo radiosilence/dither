@@ -37,6 +37,8 @@ pub const VERSION: &str = env!("DITHER_APP_VERSION");
 /// Sets up the app's globals: the library and the pictures, from the
 /// configuration in `config::dir()`.
 pub fn install(cx: &mut App) {
+    // The pages are pictures, so the window takes more of their colour.
+    cx.global_mut::<theme::KoanTheme>().wash_level = theme::wash::Level::Bright;
     let config = match Config::load(&config::dir()) {
         Ok(config) => config,
         Err(e) => {

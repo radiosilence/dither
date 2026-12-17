@@ -22,7 +22,7 @@ use crate::auth::session::Session;
 use crate::db::{AlbumEdit, Image, Status, TEXT_MAX, TITLE_MAX, cut};
 use crate::error::{AppError, AppResult};
 use crate::jobs::Failure;
-use crate::web::layout::{Draw, Helpers as _, Name, Shell, human};
+use crate::web::layout::{Draw, Helpers as _, Name, Shell, human, wash_url};
 use crate::web::{AppState, paths};
 
 pub(in crate::web) struct Album;
@@ -75,6 +75,8 @@ impl AlbumPage {
 #[template(path = "album/grid.html")]
 pub(in crate::web) struct Grid {
     cover: String,
+    /// The colours behind the album, its cover's.
+    wash: Option<String>,
     tiles: Vec<Tile>,
 }
 
@@ -93,6 +95,7 @@ pub(in crate::web) fn progress(id: &str, done: u16) -> kit::Meter<'static> {
 struct Tile {
     id: String,
     thumb: String,
+    wash: Option<String>,
     view: String,
     animated: bool,
     captioned: bool,
@@ -110,6 +113,7 @@ impl Tile {
         Self {
             id: i.id.clone(),
             thumb: paths::thumb(&i.id),
+            wash: wash_url(i),
             view: paths::viewer(&i.id),
             animated: i.animated,
             length: (i.is_video() && i.ready()).then(|| crate::video::clock(i.seconds())),
@@ -215,6 +219,7 @@ pub(in crate::web) async fn regions(
     let bytes: u64 = images.iter().map(|i| i.stored()).sum();
     let count = images.len() as u64;
     let grid = Grid {
+        wash: images.iter().find(|i| i.id == cover).and_then(wash_url),
         cover,
         tiles: images
             .iter()
@@ -260,6 +265,7 @@ impl Page for Album {
     async fn body(s: &AppState, _: &Session, album: crate::db::Album) -> AppResult<Body> {
         let (grid, summary, foot, _) = regions(s, &album).await?;
         let views = view_counts(s, &album.id).await?;
+        let cover = s.db.image(&grid.cover).await?;
         let page = AlbumPage {
             shell: Shell::of(s),
             share: paths::absolute(&s.config.public_url, &paths::public_album(&album.id)),
@@ -272,7 +278,9 @@ impl Page for Album {
             foot: foot.draw(),
             views: views.draw(),
         };
-        Ok(Body::of(&page).heading(album.title))
+        Ok(Body::of(&page)
+            .heading(album.title)
+            .wash(cover.as_ref().map(|(image, _)| image)))
     }
 }
 

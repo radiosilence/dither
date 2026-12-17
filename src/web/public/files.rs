@@ -11,11 +11,12 @@ use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use futures_util::StreamExt;
 
-use super::pages::{Missing, page};
-use crate::db::Album;
+use super::pages::{Missing, Needs, page};
+use crate::db::{Album, Status};
 use crate::metrics::{self, Served};
 use crate::store::{self, Variant};
 use crate::web::client::on_public_host;
+use crate::web::layout::WASH_LEVEL;
 use askama::Template;
 
 use crate::web::{AppState, paths};
@@ -63,7 +64,7 @@ pub(super) fn counted(
 /// link is handed out before it is ready), and a shared cache keys neither.
 pub async fn not_found() -> Response {
     let html = Missing.render().unwrap_or_default();
-    let mut response = page(html, false, false);
+    let mut response = page(html, false, Needs::Nothing);
     *response.status_mut() = StatusCode::NOT_FOUND;
     response
         .headers_mut()
@@ -157,6 +158,50 @@ pub async fn preview(
     }
 }
 
+/// The colours of an image's wash, drawn for the page's: a few kilobytes,
+/// made from what its row holds. Seen by whoever may see the image, and
+/// counted as nothing, being part of a page.
+pub async fn wash(
+    State(state): State<AppState>,
+    Path(file): Path<String>,
+    headers: HeaderMap,
+) -> Response {
+    let Some(id) = file.strip_suffix(".png").filter(|id| crate::id::valid(id)) else {
+        return not_found().await;
+    };
+    let Ok(Some((image, album))) = state.db.image(id).await else {
+        return not_found().await;
+    };
+    let Some(field) = image.wash.filter(|_| image.status == Status::Ready) else {
+        return not_found().await;
+    };
+    if !visible(&state, &headers, &album).await {
+        return not_found().await;
+    }
+    let cache = kept(&album);
+    (
+        [
+            (header::CONTENT_TYPE, "image/png"),
+            (header::CACHE_CONTROL, cache),
+            (header::CONTENT_SECURITY_POLICY, CSP_FILE),
+        ],
+        field.png(WASH_LEVEL),
+    )
+        .into_response()
+}
+
+/// How long a file of `album`'s is kept. A shared cache (a CDN in front)
+/// keeps one ten minutes, so making its album private or deleting it stops it
+/// being served within that. A browser keeps it for good: whoever has it has
+/// seen it.
+fn kept(album: &Album) -> &'static str {
+    if album.private {
+        "private, no-store"
+    } else {
+        "public, max-age=31536000, s-maxage=600, immutable"
+    }
+}
+
 async fn file(
     state: &AppState,
     headers: &HeaderMap,
@@ -206,14 +251,7 @@ async fn file(
     // copy, which the viewer's HTML embeds. Thumbnails and previews are only
     // ever parts of pages and previews.
     let viewable = matches!(served, Served::Original | Served::Display);
-    // A shared cache (a CDN in front) keeps a file ten minutes, so making its
-    // album private or deleting it stops it being served within that. A
-    // browser keeps it for good: whoever has it has seen it.
-    let cache = if album.private {
-        "private, no-store"
-    } else {
-        "public, max-age=31536000, s-maxage=600, immutable"
-    };
+    let cache = kept(&album);
     let modified = httpdate::fmt_http_date(
         std::time::UNIX_EPOCH + std::time::Duration::from_millis(image.created_at as u64),
     );

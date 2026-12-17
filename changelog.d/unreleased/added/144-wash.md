@@ -1,0 +1,1 @@
+- **A picture's colours are behind its pages.** Albums, pictures and videos stand on a slowly drifting blur of themselves, on the web, shared links included, and in the app. As an album scrolls, the colours follow the picture in view. They stand still with reduced motion, and are gone with reduced transparency.

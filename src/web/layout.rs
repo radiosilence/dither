@@ -4,9 +4,29 @@
 use askama::Template;
 use askama_datastar::Html;
 use koan_kit_web as kit;
+use koan_kit_web::wash::Level;
 
 use super::{AppState, assets, paths};
 use crate::auth::session::Session;
+use crate::db::Image;
+
+/// How much of a picture's colour its page takes: pages here are pictures.
+pub(super) const WASH_LEVEL: Level = Level::Bright;
+
+/// A page's wash, opening on `image`'s colours where they are known, so they
+/// are there as the page first shows. The kit's script takes it on from there.
+pub(super) fn wash(image: Option<&Image>) -> kit::Wash<'static> {
+    let wash = kit::Wash::new().level(WASH_LEVEL);
+    match image.and_then(|i| Some((i, i.wash.as_ref()?))) {
+        Some((i, colours)) => wash.picture(paths::wash(&i.id), colours.data_url(WASH_LEVEL)),
+        None => wash,
+    }
+}
+
+/// Where the colours of `image`'s wash are, once there are any.
+pub(super) fn wash_url(image: &Image) -> Option<String> {
+    image.wash.as_ref().map(|_| paths::wash(&image.id))
+}
 
 /// The document every signed-in page is drawn in, around the page's own body.
 #[derive(Template)]
@@ -16,6 +36,7 @@ pub(super) struct Layout {
     pub(super) title: Html,
     pub(super) header: Html,
     pub(super) main: Html,
+    pub(super) wash: kit::Wash<'static>,
     /// The page's starting signals, as JSON.
     pub(super) signals: String,
 }

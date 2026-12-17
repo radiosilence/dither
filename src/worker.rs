@@ -35,6 +35,9 @@ use crate::video::{self, Tools};
 const RENEW: Duration = Duration::from_secs(20);
 /// How often progress is reported, at most.
 const REPORT: Duration = Duration::from_secs(1);
+/// How long between looks for images with no wash, once there are none: those
+/// an older worker makes while this one runs.
+const UNWASHED: Duration = Duration::from_secs(3600);
 /// The processing budget's unit.
 const MIB: u64 = 1 << 20;
 
@@ -95,6 +98,11 @@ impl Making {
     }
 }
 
+/// A wash's colours as a report carries them: none is empty.
+fn colours(wash: Option<koan_kit_web::wash::Field>) -> Vec<u8> {
+    wash.map_or_else(Vec::new, |field| field.as_bytes().to_vec())
+}
+
 /// What a worker sends of a job: bytes it holds, or a file it made.
 enum Copy {
     Bytes(Bytes),
@@ -153,6 +161,7 @@ pub async fn run(config: &Config) -> anyhow::Result<()> {
     tokio::select! {
         () = worker.clone().claim_forever(false) => unreachable!("claims until stopped"),
         () = videos => unreachable!("claims until stopped"),
+        () = worker.wash_forever() => unreachable!("looks until stopped"),
         () = crate::signal() => {}
     }
     worker.let_go().await;
@@ -223,6 +232,55 @@ impl Worker {
                 }
             }
         }
+    }
+
+    /// Make the wash of every image that has none, one at a time behind the
+    /// jobs, from its thumbnail. Two workers making the same one waste a
+    /// moment and agree, so nothing is claimed.
+    async fn wash_forever(&self) {
+        if !self.makes_pictures {
+            return std::future::pending().await;
+        }
+        loop {
+            match self.unwashed().await {
+                Ok(0) => tokio::time::sleep(UNWASHED).await,
+                Ok(made) => tracing::info!(made, "made washes"),
+                // A web process from before there were washes has no such
+                // route, and one that is restarting none at all.
+                Err(e) => {
+                    tracing::debug!(error = %e, "making washes");
+                    tokio::time::sleep(Duration::from_secs(60)).await;
+                }
+            }
+        }
+    }
+
+    /// Make the washes of the next few images without one: how many.
+    async fn unwashed(&self) -> anyhow::Result<usize> {
+        let get = |path: String| async move {
+            let response = self
+                .request(reqwest::Method::GET, &path)
+                .timeout(Duration::from_secs(60))
+                .send()
+                .await?;
+            anyhow::Ok(response.error_for_status()?)
+        };
+        let ids: Vec<String> = get("/work/unwashed".into()).await?.json().await?;
+        for id in &ids {
+            // Made by another worker since: its thumbnail is no longer given.
+            let Ok(thumb) = get(format!("/work/{id}/thumb")).await else {
+                continue;
+            };
+            let thumb = thumb.bytes().await?;
+            let wash = tokio::task::spawn_blocking(move || crate::media::wash_of(&thumb)).await?;
+            self.request(reqwest::Method::PUT, &format!("/work/{id}/wash"))
+                .body(colours(wash))
+                .timeout(Duration::from_secs(60))
+                .send()
+                .await?
+                .error_for_status()?;
+        }
+        Ok(ids.len())
     }
 
     async fn ask(&self, want: &Want) -> anyhow::Result<Option<Job>> {
@@ -667,6 +725,7 @@ impl Worker {
             duration_ms: None,
             audio: false,
             converted_from_recorded: false,
+            wash: colours(processed.wash),
         };
         let mut puts = vec![
             (Variant::Original, Bytes::from(processed.original)),
@@ -859,6 +918,7 @@ impl Worker {
             // Asked to be kept as recorded and not: MP4 cannot hold it, or
             // it did not decode.
             converted_from_recorded: job.as_recorded && (!fits || unclean),
+            wash: colours(still.wash),
         })
     }
 }

@@ -14,9 +14,10 @@ use axum::Extension;
 use axum::extract::{OriginalUri, State};
 use axum::http::HeaderMap;
 use axum::response::{IntoResponse, Response};
+use koan_kit_web as kit;
 
 use super::AppState;
-use super::layout::{Draw, Header, Layout, Main, Name, Shell, Title, flash_cleared};
+use super::layout::{self, Draw, Header, Layout, Main, Name, Shell, Title, flash_cleared};
 use crate::auth::session::Session;
 use crate::error::AppResult;
 
@@ -45,6 +46,8 @@ pub(super) struct Body {
     html: Html,
     /// What a person called what the page shows, such as an album's title.
     heading: String,
+    /// The colours the page opens on.
+    wash: kit::Wash<'static>,
 }
 
 impl Body {
@@ -52,7 +55,14 @@ impl Body {
         Self {
             html: view.draw(),
             heading: String::new(),
+            wash: layout::wash(None),
         }
+    }
+
+    /// The page's picture, whose colours are behind it as it first shows.
+    pub(super) fn wash(mut self, image: Option<&crate::db::Image>) -> Self {
+        self.wash = layout::wash(image);
+        self
     }
 
     pub(super) fn heading(mut self, heading: String) -> Self {
@@ -102,6 +112,7 @@ pub(super) async fn respond<P: Page>(
         title,
         header,
         main,
+        wash: body.wash,
         signals: signals(url, &seen).to_string(),
     };
     Ok(layout.draw().into_response())

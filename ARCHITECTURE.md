@@ -132,6 +132,20 @@ account's role is read on every request. Sign-in allows an address ten tries a
 minute and an account sixty failures a minute, the latter not applied to networks
 the account signed in from in the last week.
 
+## The wash
+
+Behind each page are the colours of its picture: the album's cover, the picture or
+video in view as an album scrolls, or the one open. A worker reduces each thumbnail
+to 16 by 16 colours, which the image's row keeps in 768 bytes. The web process draws
+a page's from those, inside the page for the picture it opens on, so they are there
+at first paint without a request, and at `/w/<id>.png` for the rest. koan-kit-web
+draws and moves them (`Wash`, `wash.js`), on the compositor alone.
+
+An image made before there were washes gets one from its stored thumbnail. Each
+worker asks `/work/unwashed` as it starts and hourly after, and works through what
+it is told. Two workers may make the same one and agree, so there is no claim to
+lose, and an image without one only leaves the ground plain.
+
 ## The web layer
 
 This follows séanced's (radiosilence/seanced, `ARCHITECTURE.md`), the model for

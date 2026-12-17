@@ -15,6 +15,7 @@ use dither_client::cache::{Cache, PICTURES_BUDGET};
 use koan_kit::app::image::RenderImage;
 use koan_kit::app::*;
 use koan_kit::components::{Arrival, CoverArt, TileSleeve};
+use koan_kit::theme::wash::{SIDE, Sleeve};
 use koan_kit::theme::{KoanTheme, Motion};
 use smallvec::smallvec;
 
@@ -125,6 +126,24 @@ impl Pictures {
             Picture::Missing(_) => (CoverArt::Missing, None),
         };
         Art { cover, arrival }
+    }
+
+    /// The picture at `path` for the window's wash, once it has arrived;
+    /// asked for now if it has not been.
+    pub fn sleeve(&mut self, path: &str, cx: &mut Context<Self>) -> Option<Sleeve> {
+        let Picture::Ready(image, _) = self.picture(path, SIDE, false, cx) else {
+            return None;
+        };
+        let size = image.size(0);
+        let mut rgba = image.as_bytes(0)?.to_vec();
+        for pixel in rgba.as_chunks_mut::<4>().0 {
+            pixel.swap(0, 2);
+        }
+        Sleeve::new(
+            rgba.into(),
+            size.width.0.unsigned_abs(),
+            size.height.0.unsigned_abs(),
+        )
     }
 
     /// The picture at `path` at `side` (and `square`), if it is here at any

@@ -1,14 +1,14 @@
 {% extends "public/layout.html" %}
 {% import "player.html" as player %}
 {% block main %}
-<main id="main" class="mx-auto max-w-[1000px] pt-8 pb-24 max-wide:pt-5">
+<main id="main"{% if let Some(wash) = cover_wash %} data-wash="{{ wash }}"{% endif %} class="mx-auto max-w-[1000px] pt-8 pb-24 max-wide:pt-5">
   <header class="mb-6 px-[22px]">
     {% if !title.is_empty() %}<h1 class="normal-case">{{ title }}</h1>{% endif %}
     {% if !description.is_empty() %}<div class="prose">{{ description }}</div>{% endif %}
     <p class="text-meta text-muted">{{ __n("%{count} image", "%{count} images", *count) }}</p>
   </header>
   {% for p in pics %}
-  <figure id="{{ p.id }}" class="pic{% if p.tall %} tall{% endif %}">
+  <figure id="{{ p.id }}" class="pic{% if p.tall %} tall{% endif %}"{% if let Some(wash) = p.wash.as_ref() %} data-wash-item="{{ wash }}"{% endif %}>
     {% if let Some(c) = p.clip.as_ref() %}
     {% call player::clip(c) %}{% endcall %}
     {% else %}

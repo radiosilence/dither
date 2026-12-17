@@ -17,7 +17,7 @@ use crate::albums::{art, count, tile, title};
 use crate::library::{Library, library};
 use crate::pictures::pictures;
 use crate::sending;
-use crate::shell::{Route, back, go, showing};
+use crate::shell::{Route, back, follow_picture, go, showing};
 
 /// Pictures dragged within an album, to put them elsewhere in its order:
 /// the one under the pointer, or every one picked when it is among them.
@@ -78,6 +78,8 @@ pub struct AlbumPage {
     /// The album as it was when deleted here: what shows while the page
     /// slides away, rather than the album's absence.
     held: Option<AlbumDetail>,
+    /// The picture leading the page as it scrolls; `None` at its top.
+    leading: Option<usize>,
     /// Deleted here: the page goes back once the deletion is read back,
     /// and draws `held` until it has gone.
     leaving: bool,
@@ -104,9 +106,22 @@ impl AlbumPage {
             width: CollectionWidth::default(),
             picking: None,
             held: None,
+            leading: None,
             leaving: false,
             _watch: watch,
         }
+    }
+
+    pub fn id(&self) -> &str {
+        &self.id
+    }
+
+    /// The path of the thumbnail of the picture leading the page as it
+    /// scrolls; `None` at its top, and while that picture is being made.
+    pub fn leading(&self, cx: &App) -> Option<String> {
+        let detail = self.library.read(cx).details.get(&self.id)?;
+        let image = detail.images.get(self.leading?)?;
+        (!image.thumb.is_empty()).then(|| image.thumb.clone())
     }
 
     /// Pictures dragged onto `onto`, put there in the album's order.
@@ -713,6 +728,13 @@ impl Render for AlbumPage {
         let header = self.header(&detail, writes, window, cx);
         let mut collection = Collection::new("album", &self.width)
             .under_bar()
+            .on_leading({
+                let page = cx.entity().downgrade();
+                move |leading, _, cx| {
+                    page.update(cx, |page, _| page.leading = leading).ok();
+                    follow_picture(cx);
+                }
+            })
             .header(header);
         let rows = sending::rows(Some(&self.id), cx);
         if !rows.is_empty() {

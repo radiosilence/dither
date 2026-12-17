@@ -1627,14 +1627,14 @@ dependencies = [
 
 [[package]]
 name = "koan-kit-web"
-version = "0.22.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "49d99fbc82812aa4534fab86edd82d8bcd5e49a3e788189e4c09fb31adfbb3b8"
+version = "0.24.0"
+source = "git+https://github.com/radiosilence/koan?branch=web-wash#cd213255087091dfacb45ed2d3495eba3955cb5b"
 dependencies = [
  "askama",
  "askama_datastar",
  "axum",
  "base64",
+ "png",
  "qrcode",
  "serde_json",
  "sha2",
