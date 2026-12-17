@@ -933,7 +933,7 @@ jobs:
       contents: read
     env:
       VERSION: ${{ needs.changes.outputs.main_version }}
-      # The workflow token cannot write to the tap.
+      # The workflow token here is read-only.
       GH_TOKEN: ${{ secrets.RELEASE_TOKEN }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -972,17 +972,6 @@ jobs:
               -f sha="$GITHUB_SHA" -F force=true > /dev/null
             gh release edit main-build --prerelease --title "$VERSION" --notes-file notes.md
           fi
-      - name: The dither@main cask
-        run: |
-          tap="$RUNNER_TEMP/tap"
-          git clone -q "https://x-access-token:${GH_TOKEN}@github.com/radiosilence/homebrew-tap.git" "$tap"
-          mise-tasks/app/cask "$tap"
-          cd "$tap"
-          git add -A
-          git diff --cached --quiet && exit 0
-          git -c user.name="github-actions[bot]" -c user.email="github-actions[bot]@users.noreply.github.com" \
-            commit -m "dither@main: the app built from main"
-          git push
 
   # `main` and `sha-<short>` follow the last commit whose checks passed and
   # changed the image. Retagging needs no rebuild. A release run and a later

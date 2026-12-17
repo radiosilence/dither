@@ -15,14 +15,14 @@ on GPUI. `ios` holds the Xcode project and the share extension.
 ## Installing on a Mac
 
 ```sh
-brew install --cask radiosilence/tap/dither        # releases
-brew install --cask radiosilence/tap/dither@main   # each change to main
+brew install --cask radiosilence/tap/dither
 ```
 
 Or take `Dither.dmg` from a [release](https://github.com/radiosilence/dither/releases).
 It needs macOS 26 on Apple silicon. However it was installed, the app downloads new
-versions and installs them as it quits; Settings turns that off, or switches between
-releases and builds from main.
+versions and installs them as it quits; Settings turns that off. "Get builds from
+main" there follows each change to main ahead of the releases; turned off, it offers
+to go back to the latest release.
 
 On Linux, build it from source. On iOS, it is on TestFlight.
 

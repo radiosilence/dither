@@ -66,6 +66,10 @@ pub extern "C" fn dither_gui_main() {
 
 /// Runs the app until its window closes.
 pub fn run() {
+    // First: a process started to finish an update does that and exits here.
+    // The server keeps the albums, so there is no data to copy or put back.
+    #[cfg(not(target_os = "ios"))]
+    let entered = koan_kit::update::enter(None);
     let application = koan_kit::app::platform::application().with_assets(theme::icons::Assets);
     photos::sweep();
     share_out::sweep();
@@ -87,7 +91,7 @@ pub fn run() {
             .updates()
             .install(cx);
         #[cfg(not(target_os = "ios"))]
-        updates::install(cx);
+        updates::install(entered, cx);
         let opening = MainWindow::new("dither", "cc.blit.dither")
             .size(1100.0, 760.0)
             .buttons_at(ToolbarMetrics::WINDOW_BUTTONS_ORIGIN)
