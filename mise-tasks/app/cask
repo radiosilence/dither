@@ -1,39 +1,27 @@
 #!/usr/bin/env bash
-#MISE description="Write the app's Homebrew cask, for a release or for builds from main"
+#MISE description="Write the app's Homebrew cask for a release"
 #USAGE arg "<tap>" help="A checkout of radiosilence/homebrew-tap"
-#USAGE arg "[version]" help="The release; without one, the cask for main"
-#USAGE arg "[sha256]" help="The release's DMG"
+#USAGE arg "<version>" help="The release"
+#USAGE arg "<sha256>" help="The release's DMG"
 #
 # `auto_updates`, because the app replaces itself: `brew upgrade` leaves it
 # alone unless asked with --greedy.
 set -euo pipefail
 tap=${usage_tap:-${1:?a checkout of the tap}}
-version=${usage_version:-${2:-}}
-sha=${usage_sha256:-${3:-}}
-if [ -n "$version" ]; then
-    : "${sha:?the sha256 of the DMG}"
-    token=dither other=dither@main from="v#{version}"
-    desc="Client for a self-hosted image and video host"
-    pin="version \"$version\"
-  sha256 \"$sha\""
-else
-    token=dither@main other=dither from=main-build
-    desc="Client for a self-hosted image and video host, built from main"
-    pin="version :latest
-  sha256 :no_check"
-fi
+version=${usage_version:-${2:?the release}}
+sha=${usage_sha256:-${3:?the sha256 of the DMG}}
 mkdir -p "$tap/Casks"
-cat > "$tap/Casks/$token.rb" <<CASK
-cask "$token" do
-  $pin
+cat > "$tap/Casks/dither.rb" <<CASK
+cask "dither" do
+  version "$version"
+  sha256 "$sha"
 
-  url "https://github.com/radiosilence/dither/releases/download/$from/Dither.dmg"
+  url "https://github.com/radiosilence/dither/releases/download/v#{version}/Dither.dmg"
   name "dither"
-  desc "$desc"
+  desc "Client for a self-hosted image and video host"
   homepage "https://github.com/radiosilence/dither"
 
   auto_updates true
-  conflicts_with cask: "$other"
   depends_on arch: :arm64
   depends_on macos: :tahoe
 
@@ -48,4 +36,4 @@ cask "$token" do
   ]
 end
 CASK
-echo "wrote $tap/Casks/$token.rb"
+echo "wrote $tap/Casks/dither.rb"

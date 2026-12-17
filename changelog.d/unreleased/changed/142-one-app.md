@@ -1,0 +1,1 @@
+- **One app for releases and builds from main.** "Get builds from main" in the app's settings switches between them, and turned off it offers to go back to the latest release. This replaces the `dither@main` cask.

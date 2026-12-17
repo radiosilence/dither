@@ -4,33 +4,30 @@
 use dither_client::config::{self, Updates};
 use koan_kit::app::*;
 use koan_kit::theme::Look;
-use koan_kit::update::{self, Cask, Channel, Prefs, Updater};
+use koan_kit::update::{self, Cask, Channel, Entered, Prefs, Product, Updater};
 
 use crate::library::library;
 
 /// Starts the updater, following the settings as they were read.
-pub fn install(cx: &mut App) {
+pub fn install(entered: Entered, cx: &mut App) {
     update::init(
         Updater {
-            name: "dither",
-            repo: "radiosilence/dither",
-            version: crate::VERSION,
-            build: env!("DITHER_APP_COMMIT"),
-            dmg: "Dither.dmg",
-            // None is released; Linux is built from source, which never
-            // checks.
-            appimage: "dither",
-            casks: &[
-                Cask {
+            product: Product {
+                name: "dither",
+                repo: "radiosilence/dither",
+                version: crate::VERSION,
+                dmg: "Dither.dmg",
+                // None is released; Linux is built from source, which never
+                // checks.
+                appimage: "dither",
+                cask: Some(Cask {
                     token: "dither",
                     upgrade: "brew upgrade --cask radiosilence/tap/dither",
-                },
-                // `version :latest`, which only --greedy upgrades.
-                Cask {
-                    token: "dither@main",
-                    upgrade: "brew upgrade --cask --greedy radiosilence/tap/dither@main",
-                },
-            ],
+                }),
+            },
+            build: env!("DITHER_APP_COMMIT"),
+            entered,
+            helper: None,
             cache: config::cache(),
             state: config::state(),
             window: |cx| cx.windows().first().copied(),

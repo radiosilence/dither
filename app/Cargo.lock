@@ -1544,7 +1544,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e35d6e78f4cebb90e51d543db8fe41528851d6deeef6ef21ebd4bfdc1e784776"
 dependencies = [
  "libc",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -3194,7 +3194,7 @@ checksum = "e2db585e1d738fc771bf08a151420d3ed193d9d895a36df7f6f8a9456b911ddc"
 [[package]]
 name = "koan-kit"
 version = "0.79.0"
-source = "git+https://github.com/radiosilence/koan?rev=7cfea422d35277c64322827bd8327ba139c6bbf8#7cfea422d35277c64322827bd8327ba139c6bbf8"
+source = "git+https://github.com/radiosilence/koan?rev=a4e1dee908d0076288998078a3f3c633eac0d53d#a4e1dee908d0076288998078a3f3c633eac0d53d"
 dependencies = [
  "ashpd",
  "block2 0.6.2",
@@ -3202,18 +3202,31 @@ dependencies = [
  "gpui-koan",
  "gpui-koan-platform",
  "image",
+ "koan-update",
  "log",
  "objc2 0.6.5",
  "objc2-app-kit 0.3.2",
  "objc2-foundation 0.3.2",
  "objc2-ui-kit",
  "parking_lot 0.13.0",
+ "smallvec",
+ "unicode-segmentation",
+]
+
+[[package]]
+name = "koan-update"
+version = "0.79.0"
+source = "git+https://github.com/radiosilence/koan?rev=a4e1dee908d0076288998078a3f3c633eac0d53d#a4e1dee908d0076288998078a3f3c633eac0d53d"
+dependencies = [
+ "block2 0.6.2",
+ "libc",
+ "log",
+ "objc2 0.6.5",
+ "objc2-foundation 0.3.2",
  "reqwest",
  "serde",
  "sha2",
- "smallvec",
  "thiserror 2.0.21",
- "unicode-segmentation",
 ]
 
 [[package]]
@@ -4758,7 +4771,7 @@ dependencies = [
  "once_cell",
  "socket2",
  "tracing",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -5184,7 +5197,7 @@ dependencies = [
  "errno",
  "libc",
  "linux-raw-sys",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -5241,7 +5254,7 @@ dependencies = [
  "security-framework",
  "security-framework-sys",
  "webpki-root-certs",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -5836,7 +5849,7 @@ dependencies = [
  "getrandom 0.4.4",
  "once_cell",
  "rustix",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -6924,7 +6937,7 @@ version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
 dependencies = [
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
