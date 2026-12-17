@@ -1,0 +1,1 @@
+- **The iOS simulator build keeps no cache.** Saving it hung until the job timed out, which held back a release.
