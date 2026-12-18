@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.23.1
+
+### Fixed
+
+- **Video uploads.** The browser restores the saved conversion preference even when the album page loads before the upload script.
+
 ## 0.23.0
 
 ### Changed
