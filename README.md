@@ -246,3 +246,5 @@ Open a still picture in the web viewer to preview four effects. Pocket uses four
 ## Album hearts
 
 Turn on *allow hearts* to let visitors send a heart from a shared album. The album shows the total. Private albums never accept hearts. Switching hearts off hides the public count and preserves it for the owner. The browser remembers a tap locally. The count measures reactions, not unique visitors.
+
+On iOS and desktop, open a public album to see its heart count and toggle *allow hearts*. The control appears when the server supports reactions. Visitors send hearts on the shared page.

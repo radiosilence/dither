@@ -128,3 +128,5 @@ optional, and save making a certificate on each run.
   album's page has "share" for its address.
 - Saved passwords for dither.win are offered through `webcredentials:dither.win`,
   which the server confirms at `/.well-known/apple-app-site-association`.
+
+On iOS and desktop, open a public album to see its heart count and toggle *allow hearts*. The control appears when the server supports reactions. Visitors send hearts on the shared page.

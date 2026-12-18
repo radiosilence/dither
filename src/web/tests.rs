@@ -1916,6 +1916,9 @@ async fn hearts_require_an_opted_in_public_album_and_a_marked_same_origin_post()
         StatusCode::NOT_FOUND
     );
     assert_eq!(send().await.json(), json!(1));
+    let detail = app.get(&paths::api_album(&album)).await.json();
+    assert_eq!(detail["album"]["hearts"], 1);
+    assert_eq!(detail["album"]["accepts_hearts"], true);
     let page = app.get_anonymous(&paths::public_album(&album)).await;
     assert!(page.text().contains("data-heart="));
     assert!(

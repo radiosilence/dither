@@ -236,6 +236,23 @@ impl AlbumPage {
         if !writes {
             return header;
         }
+        if let Some(accepts) = album.accepts_hearts.filter(|_| !album.private) {
+            let id = self.id.clone();
+            header = header.action(
+                Toggle::new(
+                    "allow-hearts",
+                    format!("allow hearts · ♥ {}", album.hearts),
+                    accepts,
+                )
+                .on_change(move |on, _, cx| {
+                    let edit = AlbumEdit {
+                        accepts_hearts: Some(*on),
+                        ..Default::default()
+                    };
+                    library(cx).update(cx, |lib, cx| lib.edit_album(&id, edit, cx));
+                }),
+            );
+        }
         let (id, private) = (self.id.clone(), album.private);
         header = header.action(Toggle::new("private", "private", private).on_change(
             move |on, _, cx| {
