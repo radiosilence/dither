@@ -13,7 +13,7 @@
 <div class="dropzone short" data-dropzone>
   {{ kit::Button::primary(__("add images")).data("pick", "") }}
   <p class="m-0 text-meta text-muted">{{ __("or drop them anywhere, or paste") }}</p>
-  {% if shell.max_video.is_some() %}{{ kit::Check::new("as-recorded", __("keep videos as recorded")).class("text-fine").attr("title", __("Otherwise a video is converted to H.264 at its own size, which plays everywhere.")).data("as-recorded", "").datastar("init", "dither.remember(el)") }}{% endif %}
+  {% if shell.max_video.is_some() %}{{ kit::Check::new("as-recorded", __("keep videos as recorded")).class("text-fine").attr("title", __("Otherwise a video is converted to H.264 at its own size, which plays everywhere.")).data("as-recorded", "").datastar("init", "window.dither?.remember(el)") }}{% endif %}
 </div>
 <div class="toolbar compact">
   {{ summary }}
