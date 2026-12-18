@@ -132,6 +132,10 @@ account's role is read on every request. Sign-in allows an address ten tries a
 minute and an account sixty failures a minute, the latter not applied to networks
 the account signed in from in the last week.
 
+## Picture effects
+
+The owner stores one preset name per still image. The viewer and public pages reduce a decoded display copy to at most 480 pixels on its long side (960 for newsprint), then apply a 4×4 ordered dither on a canvas. The browser keeps the rendered canvas for the life of that view. The web process never decodes an upload. Direct files and link previews retain their original colours.
+
 ## The wash
 
 Behind each page are the colours of its picture: the album's cover, the picture or

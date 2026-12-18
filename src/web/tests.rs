@@ -1856,3 +1856,34 @@ async fn the_selection_sends_the_images_ticked() {
     assert_eq!(deleted.status, StatusCode::OK, "{}", deleted.text());
     assert!(app.state.db.images(&album).await.unwrap().is_empty());
 }
+
+#[tokio::test]
+async fn a_picture_effect_is_reversible_and_leaves_the_file_alone() {
+    let app = app().await;
+    let (album, done) = app.upload(&[&jpeg(60, 40)]).await;
+    let id = image_id(&done[0]);
+    let url = paths::effect(&id);
+    let file = paths::original(&id, "jpg");
+    let original = app.get_anonymous(&file).await;
+    assert_eq!(original.status, StatusCode::OK);
+    assert_eq!(
+        app.post(&url, json!({"effect":"unknown"})).await.status,
+        StatusCode::BAD_REQUEST
+    );
+    assert!(!app.state.db.set_effect("bob", &id, "paper").await.unwrap());
+    for preset in ["pocket", "st", "cga", "paper", "original"] {
+        assert_eq!(
+            app.post(&url, json!({"effect":preset})).await.status,
+            StatusCode::NO_CONTENT
+        );
+        for page in [paths::public_album(&album), paths::image_page(&id)] {
+            let shown = app.get_anonymous(&page).await;
+            assert!(shown.text().contains(&format!("data-effect=\"{preset}\"")));
+            assert_eq!(
+                shown.text().contains("/assets/effects.js"),
+                preset != "original"
+            );
+        }
+        assert_eq!(app.get_anonymous(&file).await.body, original.body);
+    }
+}

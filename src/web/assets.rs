@@ -21,6 +21,14 @@ static APP_JS: Asset = Asset::new(
     "text/javascript; charset=utf-8",
 );
 /// browser/player.ts, likewise: the video player, on public pages too.
+static EFFECTS_JS: Asset = Asset::new(
+    include_bytes!(concat!(env!("OUT_DIR"), "/effects.js")),
+    "text/javascript; charset=utf-8",
+);
+pub fn effects_js_url() -> String {
+    EFFECTS_JS.url("/assets/effects.js")
+}
+
 static PLAYER_JS: Asset = Asset::new(
     include_bytes!(concat!(env!("OUT_DIR"), "/player.js")),
     "text/javascript; charset=utf-8",
@@ -61,6 +69,7 @@ pub async fn serve(Path(name): Path<String>, RawQuery(query): RawQuery) -> Respo
     let asset = match name.as_str() {
         "app.css" => &APP_CSS,
         "app.js" => &APP_JS,
+        "effects.js" => &EFFECTS_JS,
         "player.js" => &PLAYER_JS,
         "join.js" => &JOIN_JS,
         "icon.svg" => &ICON_SVG,

@@ -94,6 +94,7 @@ pub struct Pic {
     pub height: u32,
     /// The caption's words without its Markdown, for alt text.
     pub caption: String,
+    pub effect: String,
     /// The caption drawn from its Markdown.
     pub caption_html: askama_datastar::Html,
     /// Portrait: drawn narrower in an album, so it fits a screen.
@@ -123,6 +124,7 @@ impl Pic {
             file,
             width: i.width,
             height: i.height,
+            effect: i.effect.clone(),
             caption: crate::markdown::plain(&i.caption),
             caption_html: crate::markdown::html(&i.caption),
             tall: u64::from(i.height) * 20 > u64::from(i.width) * 23,
@@ -206,6 +208,7 @@ fn summary(text: &str, max: usize) -> String {
 #[derive(Template)]
 #[template(path = "public/album.html")]
 struct AlbumPage {
+    effects: bool,
     og: Og,
     /// Whether it holds a video, and so needs the player's script.
     video: bool,
@@ -230,6 +233,7 @@ pub struct AlbumLink {
 #[derive(Template)]
 #[template(path = "public/image.html")]
 struct ImagePage {
+    effects: bool,
     og: Og,
     video: bool,
     pic: Pic,
@@ -327,7 +331,9 @@ pub async fn album(
     };
     let video = images.iter().any(Image::is_video);
     let follows = images.iter().filter(|i| i.wash.is_some()).count() > 1;
+    let effects = images.iter().any(|i| i.effect != "original");
     let html = AlbumPage {
+        effects,
         og,
         wash: wash(cover),
         cover_wash: cover.and_then(wash_url),
@@ -342,7 +348,7 @@ pub async fn album(
     metrics::served(Served::Page, 0);
     match html {
         Ok(html) => counted(
-            page(html, album.private, Needs::of(video, follows)),
+            page(html, album.private, Needs::of(video, follows || effects)),
             &album,
             None,
             Served::Page,
@@ -413,7 +419,9 @@ async fn image_page(state: &AppState, headers: &HeaderMap, id: &str) -> Response
         title: album.title.clone(),
         count: siblings,
     });
+    let effects = image.effect != "original";
     let html = ImagePage {
+        effects,
         og,
         video: image.is_video(),
         pic: Pic::new(&image),
@@ -428,7 +436,7 @@ async fn image_page(state: &AppState, headers: &HeaderMap, id: &str) -> Response
         Ok(html) => {
             let video = image.is_video();
             counted(
-                page(html, album.private, Needs::of(video, false)),
+                page(html, album.private, Needs::of(video, effects)),
                 &album,
                 Some(id),
                 Served::Page,

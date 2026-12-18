@@ -42,6 +42,7 @@ pub struct Image {
     pub album: String,
     pub position: i64,
     pub caption: String,
+    pub effect: String,
     pub kind: Kind,
     pub width: u32,
     pub height: u32,
@@ -128,6 +129,7 @@ impl Image {
             album: r.get("album")?,
             position: r.get("position")?,
             caption: r.get("caption")?,
+            effect: r.get("effect")?,
             kind: Kind::parse(&kind).ok_or_else(|| {
                 rusqlite::Error::FromSqlConversionFailure(
                     0,
@@ -358,6 +360,20 @@ impl Db {
                 "UPDATE albums SET cover = ?1, updated_at = ?2 WHERE id = ?3 AND owner = ?4 \
                  AND EXISTS (SELECT 1 FROM images WHERE id = ?1 AND album = ?3 AND state = 'ready')",
                 params![image, now(), album, o],
+            )
+            .map(|n| n == 1)
+        })
+        .await
+    }
+
+    pub async fn set_effect(&self, owner: &str, image: &str, effect: &str) -> Result<bool> {
+        let (o, image, effect) = (owner.to_owned(), image.to_owned(), effect.to_owned());
+        self.run_as(owner, move |c| {
+            c.execute(
+                "UPDATE images SET effect = ?1 WHERE id = ?2 AND animated = 0
+                 AND duration_ms IS NULL AND state = 'ready'
+                 AND album IN (SELECT id FROM albums WHERE owner = ?3)",
+                params![effect, image, o],
             )
             .map(|n| n == 1)
         })

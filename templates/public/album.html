@@ -13,7 +13,7 @@
     {% call player::clip(c) %}{% endcall %}
     {% else %}
     <a href="{{ p.page }}">
-      <img{% if p.tall %} class="tall"{% endif %} src="{{ p.src }}"{% if !p.srcset.is_empty() %} srcset="{{ p.srcset }}" sizes="(max-width: 1000px) 100vw, 1000px"{% endif %} width="{{ p.width }}" height="{{ p.height }}" alt="{{ p.caption }}"{% if loop.first %} fetchpriority="high"{% else %} loading="lazy"{% endif %} decoding="async">
+      <img{% if p.tall %} class="tall"{% endif %} data-effect="{{ p.effect }}" src="{{ p.src }}"{% if !p.srcset.is_empty() %} srcset="{{ p.srcset }}" sizes="(max-width: 1000px) 100vw, 1000px"{% endif %} width="{{ p.width }}" height="{{ p.height }}" alt="{{ p.caption }}"{% if loop.first %} fetchpriority="high"{% else %} loading="lazy"{% endif %} decoding="async">
     </a>
     {% endif %}
     {% if !p.caption_html.is_empty() %}<figcaption class="prose">{{ p.caption_html }}</figcaption>{% endif %}

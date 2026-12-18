@@ -4,6 +4,7 @@
 {% block title %}{% call og_title() %}{% endcall %}{% endblock %}
 {% block kit %}{% if follows %}{{ kit::Head::new(css_url()).noindex().wash(crate::web::paths::WASH_JS) }}{% else %}{{ kit::Head::new(css_url()).noindex() }}{% endif %}{% endblock %}
 {% block head %}
+{% if effects %}<script type="module" src="{{ effects_js_url() }}"></script>{% endif %}
 {% if video %}<script type="module" src="{{ player_js_url() }}"></script>{% endif %}
 <link rel="canonical" href="{{ og.url }}">
 <meta property="og:type" content="{% if og.video.is_some() %}video.other{% else %}website{% endif %}">

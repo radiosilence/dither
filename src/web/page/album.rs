@@ -439,6 +439,34 @@ pub(in crate::web) async fn delete(
 }
 
 #[derive(serde::Deserialize)]
+pub(in crate::web) struct Effect {
+    effect: String,
+}
+
+pub(in crate::web) async fn effect(
+    State(state): State<AppState>,
+    Extension(session): Extension<Session>,
+    Path(id): Path<String>,
+    Json(body): Json<Effect>,
+) -> AppResult<StatusCode> {
+    if !matches!(
+        body.effect.as_str(),
+        "original" | "pocket" | "paper" | "cga" | "st"
+    ) {
+        return Err(AppError::BadRequest("unknown effect".into()));
+    }
+    if state
+        .db
+        .set_effect(&session.username, &id, &body.effect)
+        .await?
+    {
+        Ok(StatusCode::NO_CONTENT)
+    } else {
+        Err(AppError::NotFound)
+    }
+}
+
+#[derive(serde::Deserialize)]
 pub(in crate::web) struct Caption {
     caption: String,
 }

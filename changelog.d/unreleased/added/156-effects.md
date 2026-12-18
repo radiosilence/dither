@@ -1,0 +1,1 @@
+- **Picture effects.** Preview and save a reversible palette for a still picture on its shared pages.

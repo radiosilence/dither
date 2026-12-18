@@ -238,3 +238,7 @@ Node. Each change adds a [changelog fragment](changelog.d/README.md).
 ## Licence
 
 [MIT](LICENSE)
+
+## Picture effects
+
+Open a still picture in the web viewer to preview four effects. Pocket uses four greens, newsprint uses two inks, CGA uses cyan and magenta, and ST uses three bits per colour channel. Save the effect to show it on the shared album and picture pages. Save original to remove it. Direct file links, downloads and social previews keep the original colours. Videos and animations play as uploaded.

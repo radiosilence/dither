@@ -3728,7 +3728,7 @@
     overflow: hidden;
   }
 
-  .stage img {
+  .stage img, .stage canvas.fx {
     inset: calc(var(--spacing) * 2);
     -webkit-user-select: none;
     user-select: none;
@@ -3738,6 +3738,29 @@
     max-height: calc(100% - 16px);
     margin: auto;
     position: absolute;
+  }
+
+  .stage canvas.fx, .single canvas.fx {
+    object-fit: contain;
+    width: 100%;
+  }
+
+  .fx {
+    image-rendering: pixelated;
+  }
+
+  img[data-effect][hidden] {
+    display: none;
+  }
+
+  .effects {
+    gap: calc(var(--spacing) * 2);
+    display: grid;
+  }
+
+  .effects [aria-pressed="true"] {
+    background-color: var(--ink);
+    color: var(--surface);
   }
 
   .nav {
@@ -3801,7 +3824,7 @@
     margin-bottom: calc(var(--spacing) * 10);
   }
 
-  .pic img {
+  .pic img, .pic canvas.fx {
     background-color: var(--surface);
     width: 100%;
     height: auto;
@@ -3809,7 +3832,7 @@
     display: block;
   }
 
-  .pic img.tall {
+  .pic img.tall, .pic canvas.fx.tall {
     max-width: min(100%, 620px);
   }
 
@@ -3825,7 +3848,7 @@
     margin-bottom: calc(var(--spacing) * 4);
   }
 
-  .single img {
+  .single img, .single canvas.fx {
     background-color: var(--surface);
     object-fit: contain;
     width: auto;

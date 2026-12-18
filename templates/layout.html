@@ -2,6 +2,7 @@
 {% block kit %}{{ kit::Head::new(css_url()).datastar("/assets/datastar.js").wash(crate::web::paths::WASH_JS) }}{% endblock %}
 {% block title_element %}{{ title }}{% endblock %}
 {% block head %}
+<script type="module" src="{{ effects_js_url() }}"></script>
 <script type="module" src="{{ app_js_url() }}"></script>
 <script type="module" src="{{ player_js_url() }}"></script>
 {% endblock %}
