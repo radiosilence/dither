@@ -1,0 +1,1 @@
+- **Video uploads.** The browser restores the saved conversion preference even when the album page loads before the upload script.

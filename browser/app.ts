@@ -1181,9 +1181,6 @@ addEventListener("paste", (ev) => {
   void add(files);
 });
 
-// Whether videos are kept as recorded is remembered between visits: a
-// preference, not something the server keeps. Each box is set as it appears
-// (`data-init`), whichever page brought it.
 function remember(label: Element) {
   const box = label.querySelector("input");
   if (!box) return;
@@ -1202,6 +1199,9 @@ document.addEventListener("change", (ev) => {
 
 // Datastar expressions reach these.
 window.dither = { show, remember };
+
+// Datastar can run data-init before this module loads. Later patches call remember directly.
+document.querySelectorAll("[data-as-recorded]").forEach(remember);
 
 // A module, so nothing above becomes a global a page could collide with.
 export {};

@@ -127,7 +127,8 @@ default. Each is converted to H.264 and stereo AAC in an MP4, at up to 4K and
 60 fps, with HDR tone-mapped to SDR. A video already in that form is not
 re-encoded.
 
-Tick *keep videos as recorded* to skip the conversion; the video then plays only
+Tick *keep videos as recorded* to skip the conversion. The browser remembers
+this choice across albums. The video then plays only
 in browsers that support its codec. One that does not decode cleanly, or whose
 codec MP4 cannot hold, is converted anyway and its owner is told.
 
