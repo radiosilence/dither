@@ -175,7 +175,7 @@ links. Deleting an account deletes its albums.
   on the kernel; the worker logs what is in force when it starts.
 - File types are decided by content, not name. Images are served with a sandboxing
   Content-Security-Policy, and pages allow no inline script.
-- Every change checks ownership in the same database statement, and needs a header
+- Every edit to album content or settings checks ownership in the same database statement, and needs a header
   that a cross-site form cannot send.
 - Passwords are hashed with argon2id, and sign-in attempts are limited by address
   and by account.

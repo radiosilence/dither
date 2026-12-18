@@ -1,2 +1,1 @@
-- **Picture effects.** Preview and save a reversible palette for a still picture on its shared pages.
-- **Album hearts.** Owners can enable anonymous reactions on a shared album. Private albums never accept them.
+- **Picture effects and album hearts.** Owners can preview and save a reversible palette for each still picture and enable anonymous hearts on shared albums.

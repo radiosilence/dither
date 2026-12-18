@@ -1,7 +1,7 @@
 //! Albums and their images: making, editing, ordering, moving and deleting
 //! them, and what an album holds.
 //!
-//! Every statement here that a person can cause takes the owner and checks it
+//! Each edit to album content or settings takes the owner and checks it
 //! in the same statement, so a request naming someone else's album or image changes
 //! nothing and reads as not found.
 

@@ -8,7 +8,7 @@
 //! writes opens with `BEGIN IMMEDIATE`, so it waits for the lock up front
 //! rather than failing when it upgrades a read.
 //!
-//! Every statement that changes something takes the owner and checks it, so
+//! Each edit to album content or settings takes the owner and checks it, so
 //! a handler cannot forget to: a request naming someone else's album changes
 //! nothing and reads as not found.
 //!

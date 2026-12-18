@@ -78,8 +78,9 @@ function init() {
   }, true);
   document.querySelectorAll<HTMLImageElement>("img[data-effect]").forEach(draw);
   const viewer = document.body;
+  if (!viewer.classList.contains("app")) return;
   // Datastar can reuse the stage image while replacing the controls.
-  new MutationObserver(() => {
+  function syncViewer() {
     const panel = viewer.querySelector<HTMLElement>("[data-effects]");
     const img = viewer.querySelector<HTMLImageElement>("img[data-effect]");
     if (!panel || !img) return;
@@ -90,7 +91,9 @@ function init() {
     img.dataset["effect"] = saved;
     buttons(panel, saved);
     draw(img);
-  }).observe(viewer, { childList: true, subtree: true, attributes: true, attributeFilter: ["data-effects"] });
+  }
+  syncViewer();
+  new MutationObserver(syncViewer).observe(viewer, { childList: true, subtree: true, attributes: true, attributeFilter: ["data-effects"] });
   viewer.addEventListener("click", async (event) => {
     const button = event.target instanceof Element ? event.target.closest("button") : null;
     const panel = button?.closest<HTMLElement>("[data-effects]");

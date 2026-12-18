@@ -14,8 +14,8 @@ pub struct Inner {
     /// Every password checked goes through this, with its ceiling on argon2
     /// and its budget of failures per account.
     pub verifier: koan_auth::password::Verifier,
-    /// Posts to the sign-in pages, per address.
     pub reactions: koan_auth::limit::RateLimiter,
+    /// Posts to the sign-in pages, per address.
     pub sign_ins: koan_auth::limit::RateLimiter,
     /// Tries at changing a password, per account, whatever their outcome:
     /// each is two argon2 runs, one under the write lock.
