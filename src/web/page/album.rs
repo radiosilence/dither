@@ -36,7 +36,6 @@ struct AlbumPage {
     description: String,
     private: bool,
     accepts_hearts: bool,
-    hearts: i64,
     /// The address its link shares.
     share: String,
     grid: Html,
@@ -133,6 +132,7 @@ impl Tile {
 #[derive(Template)]
 #[template(path = "album/summary.html")]
 pub(in crate::web) struct Summary {
+    hearts: i64,
     count: u64,
     size: Option<String>,
 }
@@ -229,6 +229,7 @@ pub(in crate::web) async fn regions(
             .collect(),
     };
     let summary = Summary {
+        hearts: album.hearts,
         count,
         size: (bytes > 0).then(|| human(bytes)),
     };
@@ -276,7 +277,6 @@ impl Page for Album {
             description: album.description,
             private: album.private,
             accepts_hearts: album.accepts_hearts,
-            hearts: album.hearts,
             grid: grid.draw(),
             summary: summary.draw(),
             foot: foot.draw(),

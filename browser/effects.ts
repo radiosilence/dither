@@ -1,33 +1,91 @@
-// Bayer thresholds keep the pattern anchored to the picture when the page resizes.
+// Each position in the camera's 4×4 matrix has three programmable cutoffs.
+// Use an evenly spaced Bayer ramp, with a green LCD tint for display.
 const bayer = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5];
 const pocket = [0x12251b, 0x396346, 0x90ae54, 0xdce98a];
+const clustered = [12, 5, 6, 13, 4, 0, 1, 7, 11, 3, 2, 8, 15, 10, 9, 14];
 const paper = [0x181714, 0xfff9ec];
-const cga = [0x101020, 0x55ffff, 0xff55ff, 0xffffff];
+const cga = [0, 0x55ffff, 0xff55ff, 0xffffff];
+
+type RGB = [number, number, number];
+
+// Median cut on the ST's 512 possible colours, weighted by pixel frequency.
+function stPalette(data: Uint8ClampedArray) {
+  const colours = new Map<number, { rgb: RGB; count: number }>();
+  const level = (i: number) => Math.round((data[i] ?? 0) * 7 / 255);
+  for (let i = 0; i < data.length; i += 4) {
+    if (!data[i + 3]) continue;
+    const rgb: RGB = [level(i), level(i + 1), level(i + 2)];
+    const key = (rgb[0] << 6) | (rgb[1] << 3) | rgb[2];
+    const hit = colours.get(key);
+    if (hit) hit.count++;
+    else colours.set(key, { rgb, count: 1 });
+  }
+  if (!colours.size) return [];
+  const boxes = [[...colours.values()]];
+  while (boxes.length < 16) {
+    let widest = 0, axis = 0;
+    let chosen;
+    for (const box of boxes) {
+      for (const channel of [0, 1, 2]) {
+        const values = box.map(c => c.rgb[channel] ?? 0);
+        const range = Math.max(...values) - Math.min(...values);
+        if (range > widest) {
+          widest = range;
+          axis = channel;
+          chosen = box;
+        }
+      }
+    }
+    if (!chosen) break;
+    chosen.sort((a, b) => (a.rgb[axis] ?? 0) - (b.rgb[axis] ?? 0));
+    let half = chosen.reduce((n, c) => n + c.count, 0) / 2;
+    let split = 0;
+    while (half > 0 && split < chosen.length - 1) half -= chosen[split++]?.count ?? 0;
+    boxes.push(chosen.splice(split));
+  }
+  return boxes.map(box => {
+    const count = box.reduce((n, c) => n + c.count, 0);
+    const mean = (k: number) => box.reduce((n, c) => n + (c.rgb[k] ?? 0) * c.count, 0) / count;
+    const channel = (k: number) => Math.round(Math.round(mean(k)) * 255 / 7);
+    return (channel(0) << 16) | (channel(1) << 8) | channel(2);
+  });
+}
 
 export function dither(data: Uint8ClampedArray, width: number, preset: string) {
-  const ramp = preset === "pocket" ? pocket : paper;
+  const palette = preset === "st" ? stPalette(data) : cga;
+  const colour = preset === "cga" || preset === "st";
+  const errors = colour ? new Float32Array(data.length) : null;
+  const stride = width * 4;
   for (let i = 0; i < data.length; i += 4) {
-    const n = i / 4;
-    const threshold = ((bayer[((Math.floor(n / width) & 3) << 2) + ((n % width) & 3)] ?? 0) + 0.5) / 16;
+    if (!data[i + 3]) continue;
+    const x = (i / 4) % width;
     const r = data[i] ?? 0, g = data[i + 1] ?? 0, b = data[i + 2] ?? 0;
-    if (preset === "st") {
-      // Three bits per primary, as on the original Atari ST.
-      for (let k = i; k < i + 3; k++) data[k] = Math.floor((data[k] ?? 0) * 7 / 255 + threshold) * 255 / 7;
-      continue;
-    }
     let rgb = 0;
-    if (preset === "cga") {
+    if (errors) {
+      const red = r + (errors[i] ?? 0), green = g + (errors[i + 1] ?? 0), blue = b + (errors[i + 2] ?? 0);
       let best = Infinity;
-      const bias = (threshold - 0.5) * 154;
-      for (const colour of cga) {
-        const distance = (r + bias - (colour >> 16)) ** 2 + (g + bias - ((colour >> 8) & 255)) ** 2 + (b + bias - (colour & 255)) ** 2;
+      for (const entry of palette) {
+        const distance = (red - (entry >> 16)) ** 2 + (green - ((entry >> 8) & 255)) ** 2 + (blue - (entry & 255)) ** 2;
         if (distance < best) {
           best = distance;
-          rgb = colour;
+          rgb = entry;
         }
+      }
+      // Floyd–Steinberg, left to right. Transparent pixels absorb errors.
+      for (let k = 0; k < 3; k++) {
+        const p = i + k;
+        const error = ((data[p] ?? 0) + (errors[p] ?? 0) - ((rgb >> (16 - 8 * k)) & 255)) / 16;
+        if (x + 1 < width) errors[p + 4] = (errors[p + 4] ?? 0) + 7 * error;
+        if (i + stride >= data.length) continue;
+        if (x) errors[p + stride - 4] = (errors[p + stride - 4] ?? 0) + 3 * error;
+        errors[p + stride] = (errors[p + stride] ?? 0) + 5 * error;
+        if (x + 1 < width) errors[p + stride + 4] = (errors[p + stride + 4] ?? 0) + error;
       }
     } else {
       const light = (54 * r + 183 * g + 19 * b) / (256 * 255);
+      const matrix = preset === "paper" ? clustered : bayer;
+      const threshold = ((matrix[(Math.floor(i / stride) % 4) * 4 + x % 4] ?? 0) + 0.5) / 16;
+      const ramp = preset === "pocket" ? pocket : paper;
       rgb = ramp[Math.floor(light * (ramp.length - 1) + threshold)] ?? 0;
     }
     data[i] = rgb >> 16;
@@ -46,12 +104,14 @@ function draw(img: HTMLImageElement) {
   canvas.className = img.classList.contains("tall") ? "fx tall" : "fx";
   canvas.setAttribute("role", "img");
   canvas.setAttribute("aria-label", img.alt || preset);
-  const scale = Math.min(1, (preset === "paper" ? 960 : 480) / Math.max(img.naturalWidth, img.naturalHeight));
+  const [maxWidth, maxHeight]: [number, number] = preset === "paper" ? [512, 512] : preset === "pocket" ? [128, 112] : [320, 200];
+  const scale = Math.min(1, maxWidth / img.naturalWidth, maxHeight / img.naturalHeight);
   canvas.width = Math.max(1, Math.round(img.naturalWidth * scale));
   canvas.height = Math.max(1, Math.round(img.naturalHeight * scale));
   const ctx = canvas.getContext("2d");
   if (!ctx) return;
   try {
+    ctx.imageSmoothingQuality = "high";
     ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
     const pixels = ctx.getImageData(0, 0, canvas.width, canvas.height);
     dither(pixels.data, canvas.width, preset);

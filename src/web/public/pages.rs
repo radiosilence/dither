@@ -254,7 +254,7 @@ struct Landing;
 crate::i18n::translated!(AlbumPage, ImagePage, Missing, Landing);
 
 pub(super) fn page(html: String, private: bool, needs: Needs) -> Response {
-    let cache = if private {
+    let cache = if private || matches!(needs, Needs::Hearts | Needs::HeartsVideo) {
         "private, no-store"
     } else {
         "public, max-age=60"

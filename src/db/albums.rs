@@ -377,14 +377,20 @@ impl Db {
     /// Check publication and the owner's opt-in at the moment the counter changes.
     pub async fn heart(&self, id: &str) -> Result<Option<i64>> {
         let id = id.to_owned();
+        let pool = self.0.clone();
         self.run(move |c| {
-            c.query_row(
-                "UPDATE albums SET hearts = hearts + 1
-                 WHERE id = ?1 AND private = 0 AND accepts_hearts = 1 RETURNING hearts",
-                [id],
-                |row| row.get(0),
-            )
-            .optional()
+            let result = c
+                .query_row(
+                    "UPDATE albums SET hearts = hearts + 1
+                 WHERE id = ?1 AND private = 0 AND accepts_hearts = 1 RETURNING hearts, owner",
+                    [id],
+                    |row| Ok((row.get(0)?, row.get::<_, String>(1)?)),
+                )
+                .optional()?;
+            Ok(result.map(|(count, owner)| {
+                pool.changed(owner.into());
+                count
+            }))
         })
         .await
     }

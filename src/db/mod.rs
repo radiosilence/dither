@@ -83,6 +83,13 @@ pub fn now() -> i64 {
 #[derive(Clone)]
 pub struct Db(Arc<Pool>);
 
+impl Pool {
+    fn changed(&self, owner: Arc<str>) {
+        *self.counts.lock().entry(owner.clone()).or_default() += 1;
+        let _ = self.changes.send(owner);
+    }
+}
+
 struct Pool {
     path: PathBuf,
     idle: parking_lot::Mutex<Vec<Connection>>,
@@ -275,9 +282,7 @@ impl Db {
                     Announce::Writes => pool.writes.send_modify(|n| *n += 1),
                     Announce::Owner(owner) => {
                         pool.writes.send_modify(|n| *n += 1);
-                        *pool.counts.lock().entry(owner.clone()).or_default() += 1;
-                        // No page listening is not an error.
-                        let _ = pool.changes.send(owner);
+                        pool.changed(owner);
                     }
                 }
             }
