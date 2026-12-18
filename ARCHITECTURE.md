@@ -382,3 +382,7 @@ plural form.
 date, and `mise run i18n` rewrites it. Adding a language takes a catalogue beside
 it, its code in that test's list, and choosing it per request. The API's error text
 and the formatting of numbers, sizes and times are not translated.
+
+## Live video
+
+A single in-memory broadcast slot belongs to the creating admin. MediaMTX asks the app about each publishing or viewing request. The stream path identifies the unlisted audience, and publishing also requires a separate random key. The relay holds the rolling HLS window in memory. Neither the worker queue nor object storage handles live media.

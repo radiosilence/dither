@@ -1,0 +1,1 @@
+- **Live broadcasts.** Administrators can use an optional MediaMTX relay to stream from OBS to an unlisted browser player.

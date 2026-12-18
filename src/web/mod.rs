@@ -18,6 +18,7 @@ pub mod assets;
 pub mod client;
 mod layers;
 pub mod layout;
+pub mod live;
 mod page;
 pub mod paths;
 pub mod public;
@@ -108,6 +109,7 @@ pub fn router(state: AppState) -> Router {
         .route(paths::API_CHANGES, get(api::changes::changes));
     // Accounts: the admins' page and its actions.
     let admin = Router::new()
+        .route(paths::BROADCAST, get(live::studio).post(live::change))
         .route(
             paths::ACCOUNTS,
             get(page::serve::<accounts::Accounts>).post(accounts::create),
@@ -140,6 +142,7 @@ pub fn router(state: AppState) -> Router {
             crate::auth::extract::require_session,
         ));
     let app_only = Router::new()
+        .route(paths::RELAY_AUTH, post(live::authorize))
         .route(paths::ALBUM, get(album::page))
         .merge(protected)
         .route(paths::LOGIN, get(sign::login_form).post(sign::login))

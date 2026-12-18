@@ -1,5 +1,6 @@
 <div class="flex items-baseline justify-between gap-4">
   <h1>{{ __("albums") }}</h1>
+  {% if broadcasts %}{{ kit::Button::quiet(__("live broadcast")).href(crate::web::paths::BROADCAST) }}{% endif %}
   {{ kit::Button::quiet(__("new album")).icon(kit::icon::PLUS).data("new-album", "") }}
 </div>
 <div class="dropzone" data-dropzone>

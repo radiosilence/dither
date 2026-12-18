@@ -238,3 +238,7 @@ Node. Each change adds a [changelog fragment](changelog.d/README.md).
 ## Licence
 
 [MIT](LICENSE)
+
+## Live video
+
+[Broadcast from OBS](docs/live.md) through a separate MediaMTX relay. This is disabled until both `LIVE_INGEST_URL` and `LIVE_PLAYER_URL` are configured.
