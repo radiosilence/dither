@@ -35,6 +35,8 @@ struct AlbumPage {
     title: String,
     description: String,
     private: bool,
+    accepts_hearts: bool,
+    hearts: i64,
     /// The address its link shares.
     share: String,
     grid: Html,
@@ -273,6 +275,8 @@ impl Page for Album {
             title: album.title.clone(),
             description: album.description,
             private: album.private,
+            accepts_hearts: album.accepts_hearts,
+            hearts: album.hearts,
             grid: grid.draw(),
             summary: summary.draw(),
             foot: foot.draw(),

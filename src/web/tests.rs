@@ -1887,3 +1887,45 @@ async fn a_picture_effect_is_reversible_and_leaves_the_file_alone() {
         assert_eq!(app.get_anonymous(&file).await.body, original.body);
     }
 }
+
+#[tokio::test]
+async fn hearts_require_an_opted_in_public_album_and_a_marked_same_origin_post() {
+    let app = app_with(|c| c.public_url = "https://pics.test".into()).await;
+    let (album, _) = app.upload(&[&jpeg(40, 30)]).await;
+    let uri = paths::heart(&album);
+    let meta = paths::album_meta(&album);
+    let request = |origin: &str| {
+        Request::post(&uri)
+            .header(header::HOST, "pics.test")
+            .header(header::ORIGIN, origin)
+            .header("x-dither", "1")
+            .body(Body::empty())
+            .unwrap()
+    };
+    let send = || app.send(request("https://pics.test"));
+    assert_eq!(send().await.status, StatusCode::NOT_FOUND);
+    assert_eq!(
+        app.post(&meta, json!({"accepts_hearts":true})).await.status,
+        StatusCode::NO_CONTENT
+    );
+    let mut unmarked = request("https://pics.test");
+    unmarked.headers_mut().remove("x-dither");
+    assert_eq!(app.send(unmarked).await.status, StatusCode::FORBIDDEN);
+    assert_eq!(
+        app.send(request("https://elsewhere.test")).await.status,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(send().await.json(), json!(1));
+    let page = app.get_anonymous(&paths::public_album(&album)).await;
+    assert!(page.text().contains("data-heart="));
+    assert!(
+        page.header("content-security-policy")
+            .contains("connect-src 'self'")
+    );
+    app.post(&meta, json!({"private":true})).await;
+    assert_eq!(send().await.status, StatusCode::NOT_FOUND);
+    app.post(&meta, json!({"private":false,"accepts_hearts":false}))
+        .await;
+    assert_eq!(send().await.status, StatusCode::NOT_FOUND);
+    assert_eq!(app.state.db.album(&album).await.unwrap().unwrap().hearts, 1);
+}

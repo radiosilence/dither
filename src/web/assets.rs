@@ -20,7 +20,6 @@ static APP_JS: Asset = Asset::new(
     include_bytes!(concat!(env!("OUT_DIR"), "/app.js")),
     "text/javascript; charset=utf-8",
 );
-/// browser/player.ts, likewise: the video player, on public pages too.
 static EFFECTS_JS: Asset = Asset::new(
     include_bytes!(concat!(env!("OUT_DIR"), "/effects.js")),
     "text/javascript; charset=utf-8",

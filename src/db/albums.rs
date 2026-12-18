@@ -17,6 +17,8 @@ pub struct Album {
     pub description: String,
     pub cover: Option<String>,
     pub private: bool,
+    pub accepts_hearts: bool,
+    pub hearts: i64,
     pub created_at: i64,
     pub updated_at: i64,
 }
@@ -30,6 +32,8 @@ impl Album {
             description: r.get("description")?,
             cover: r.get("cover")?,
             private: r.get("private")?,
+            accepts_hearts: r.get("accepts_hearts")?,
+            hearts: r.get("hearts")?,
             created_at: r.get("created_at")?,
             updated_at: r.get("updated_at")?,
         })
@@ -184,6 +188,7 @@ pub struct AlbumEdit {
     pub title: Option<String>,
     pub description: Option<String>,
     pub private: Option<bool>,
+    pub accepts_hearts: Option<bool>,
 }
 
 fn images_by_id(c: &Connection, ids: &[String]) -> Result<Vec<Image>> {
@@ -210,6 +215,8 @@ impl Db {
             description: String::new(),
             cover: None,
             private: false,
+            accepts_hearts: false,
+            hearts: 0,
             created_at: now(),
             updated_at: now(),
         };
@@ -307,7 +314,7 @@ impl Db {
             c.execute(
                 "UPDATE albums SET title = COALESCE(?1, title), \
                    description = COALESCE(?2, description), \
-                   private = COALESCE(?3, private), updated_at = ?4 \
+                   private = COALESCE(?3, private), updated_at = ?4, accepts_hearts = COALESCE(?7, accepts_hearts) \
                  WHERE id = ?5 AND owner = ?6",
                 params![
                     edit.title.as_deref().map(str::trim),
@@ -315,7 +322,8 @@ impl Db {
                     edit.private,
                     now(),
                     id,
-                    o
+                    o,
+                    edit.accepts_hearts
                 ],
             )
             .map(|n| n == 1)
@@ -362,6 +370,21 @@ impl Db {
                 params![image, now(), album, o],
             )
             .map(|n| n == 1)
+        })
+        .await
+    }
+
+    /// Check publication and the owner's opt-in at the moment the counter changes.
+    pub async fn heart(&self, id: &str) -> Result<Option<i64>> {
+        let id = id.to_owned();
+        self.run(move |c| {
+            c.query_row(
+                "UPDATE albums SET hearts = hearts + 1
+                 WHERE id = ?1 AND private = 0 AND accepts_hearts = 1 RETURNING hearts",
+                [id],
+                |row| row.get(0),
+            )
+            .optional()
         })
         .await
     }

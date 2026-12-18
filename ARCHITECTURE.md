@@ -386,3 +386,7 @@ plural form.
 date, and `mise run i18n` rewrites it. Adding a language takes a catalogue beside
 it, its code in that test's list, and choosing it per request. The API's error text
 and the formatting of numbers, sizes and times are not translated.
+
+## Album hearts
+
+An album accepts anonymous hearts only when the owner opts in and the album is public. The database checks both conditions in the increment. This route works on the public domain without cookies and requires the marked request header and an origin check. It has a separate limit of 20 requests per network per minute. The database stores a count. Only pages accepting hearts allow same-origin connections in their public content policy.

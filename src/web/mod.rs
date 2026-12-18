@@ -155,6 +155,10 @@ pub fn router(state: AppState) -> Router {
     Router::new()
         .route(paths::ALBUMS, get(albums::home))
         .merge(app_only)
+        .route(
+            paths::HEART,
+            post(public::pages::heart).layer(middleware::from_fn(layers::marked_writes)),
+        )
         .route(paths::PUBLIC_ALBUM, get(public::pages::album))
         .route(paths::THUMB, get(public::files::thumb))
         .route(paths::DISPLAY, get(public::files::display))

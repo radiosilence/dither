@@ -6,6 +6,11 @@
 
 // Public pages and files.
 
+pub const HEART: &str = "/a/{id}/heart";
+pub fn heart(album: &str) -> String {
+    format!("/a/{album}/heart")
+}
+
 pub const PUBLIC_ALBUM: &str = "/a/{id}";
 /// An image's page (`/<id>`) or the image itself (`/<id>.<ext>`).
 pub const IMAGE: &str = "/{slug}";
@@ -321,6 +326,7 @@ mod tests {
         assert_eq!(tiff("x"), filled(TIFF, "x"));
         assert_eq!(effect("x"), filled(EFFECT, "x"));
         assert_eq!(caption("x"), filled(CAPTION, "x"));
+        assert_eq!(heart("x"), filled(HEART, "x"));
         assert_eq!(public_album("x"), filled(PUBLIC_ALBUM, "x"));
         assert_eq!(api_uploads("x"), filled(API_UPLOADS, "x"));
         assert_eq!(api_upload("x"), filled(API_UPLOAD, "x"));

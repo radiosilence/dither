@@ -122,3 +122,32 @@ function init() {
 }
 
 if (typeof document !== "undefined") init();
+
+if (typeof document !== "undefined") {
+  const heart = document.querySelector<HTMLButtonElement>("button[data-heart]");
+  const url = heart?.dataset["heart"];
+  if (heart && url) {
+    const key = "dither.heart." + url;
+    const sent = () => {
+      heart.disabled = true;
+      heart.textContent = heart.dataset["sent"] ?? "♥";
+    };
+    try {
+      if (localStorage.getItem(key)) sent();
+    } catch {}
+    heart.addEventListener("click", async () => {
+      heart.disabled = true;
+      const result: unknown = await fetch(url, {
+        method: "POST", credentials: "omit", headers: { "x-dither": "1" },
+      }).then((res) => res.ok ? res.json() : null).catch(() => null);
+      if (typeof result !== "number") {
+        heart.disabled = false;
+        heart.textContent = heart.dataset["error"] ?? "♥";
+        return;
+      }
+      sent();
+      if (heart.nextElementSibling) heart.nextElementSibling.textContent = "♥ " + result;
+      try { localStorage.setItem(key, "1"); } catch {}
+    });
+  }
+}
