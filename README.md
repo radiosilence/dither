@@ -241,7 +241,9 @@ Node. Each change adds a [changelog fragment](changelog.d/README.md).
 
 ## Picture effects
 
-Open a still picture in the web viewer to preview four effects. Pocket uses four greens, newsprint uses two inks, CGA uses the bright cyan and magenta palette, and ST selects up to 16 colours from 512. Save the effect to show it on the shared album and picture pages. Save original to remove it. Direct file links, downloads and social previews keep the original colours. Videos and animations play as uploaded.
+Source builds require `rustup target add wasm32-unknown-unknown` for the shared Rust filters.
+
+Open a still picture on the web, desktop or iOS to preview four effects. Pocket uses four greens, newsprint uses two inks, CGA uses the bright cyan and magenta palette, and ST selects up to 16 colours from 512. Save the effect to show it on the shared album and picture pages. Save original to remove it. Direct file links, downloads and social previews keep the original colours. Videos and animations play as uploaded.
 
 ## Album hearts
 

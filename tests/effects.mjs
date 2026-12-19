@@ -1,6 +1,16 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { dither } from "../browser/effects.ts";
+import { readFileSync } from "node:fs";
+import { filters } from "../browser/effects.ts";
+
+const { dither, size } = filters(readFileSync(process.env.DITHER_WASM));
+test("the shared core limits the raster dimensions", () => {
+  assert.deepEqual(size("pocket"), {w:128,h:112});
+  assert.deepEqual(size("cga"), {w:320,h:200});
+  assert.deepEqual(size("st"), {w:320,h:200});
+  assert.deepEqual(size("paper"), {w:512,h:512});
+  assert.throws(() => dither(new Uint8ClampedArray(129*4), 129, "pocket"), RangeError);
+});
 
 function gradient(preset) {
   const pixels = new Uint8ClampedArray(512 * 4);
@@ -34,4 +44,13 @@ test("ST low resolution uses 16 three-bit RGB entries", () => {
 test("ordered screens preserve the shade limits", () => {
   assert.equal(gradient("pocket").size, 4);
   assert.equal(gradient("paper").size, 2);
+});
+
+test("web and native use the same RGBA reference", async () => {
+  const { default: fixture } = await import("./palettes.json", { with: { type: "json" } });
+  for (const [name, reference] of Object.entries(fixture.output)) {
+    const pixels = new Uint8ClampedArray(fixture.input);
+    dither(pixels, fixture.width, name);
+    assert.deepEqual(Array.from(pixels), reference, name);
+  }
 });

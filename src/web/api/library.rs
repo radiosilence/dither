@@ -84,6 +84,8 @@ impl ImageOut {
         Self {
             share: viewer::links(&state.config.public_url, &i),
             href: paths::api_image(&i.id),
+            set_effect: (!i.is_video() && !i.animated && i.status == Status::Ready)
+                .then(|| paths::effect(&i.id)),
             thumb: paths::thumb(&i.id),
             poster: i.is_video().then(|| paths::preview(&i.id)),
             display,
@@ -103,6 +105,7 @@ impl ImageOut {
             album: i.album,
             name: i.name,
             caption: i.caption,
+            effect: i.effect,
             width: i.width,
             height: i.height,
             bytes: i.bytes,

@@ -195,6 +195,8 @@ pub struct Image {
     pub ext: String,
     pub name: String,
     pub caption: String,
+    pub effect: crate::effects::Effect,
+    pub set_effect: Option<String>,
     pub width: u32,
     pub height: u32,
     pub bytes: u64,
@@ -672,6 +674,14 @@ impl Client {
             reqwest::Method::PUT,
             &album.set_cover,
             Some(&serde_json::json!({ "image": image })),
+        )
+    }
+
+    pub fn set_effect(&self, url: &str, effect: crate::effects::Effect) -> Result<()> {
+        self.act(
+            reqwest::Method::POST,
+            url,
+            Some(&serde_json::json!({"effect":effect})),
         )
     }
 

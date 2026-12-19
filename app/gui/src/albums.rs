@@ -82,7 +82,9 @@ pub fn art(path: Option<&str>, side: Pixels, square: bool, window: &Window, cx: 
         };
     };
     let pixels = (f32::from(side) * window.scale_factor()).ceil() as u32;
-    pictures(cx).update(cx, |p, cx| p.art(path, pixels, square, cx))
+    pictures(cx).update(cx, |p, cx| {
+        p.art(path, pixels, square, Default::default(), cx)
+    })
 }
 
 /// A tile: its art over a line in `Control` and one in `Meta`.

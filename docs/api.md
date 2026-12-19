@@ -66,3 +66,5 @@ final. `finish` runs to its end if the client disconnects, and asking again
 returns how it ended.
 
 Album responses include `hearts` and `accepts_hearts`. Only the latter can be edited.
+
+Image responses include the saved `effect` and a `set_effect` link for ready stills. POST `{"effect":"pocket"}` to that link to change it. The other values are `paper`, `st`, `cga` and `original`. The last restores the unfiltered view. File URLs stay unchanged.

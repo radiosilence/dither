@@ -1338,6 +1338,7 @@ name = "dither-client"
 version = "0.24.0"
 dependencies = [
  "dirs",
+ "dither-effects",
  "fastrand",
  "figment",
  "objc2-core-foundation",
@@ -1349,6 +1350,14 @@ dependencies = [
  "thiserror 2.0.21",
  "toml_edit 0.23.10+spec-1.0.0",
  "url",
+]
+
+[[package]]
+name = "dither-effects"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
