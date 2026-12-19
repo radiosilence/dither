@@ -169,6 +169,7 @@ async fn serve() -> anyhow::Result<()> {
         stopping,
         config,
     });
+    tokio::spawn(web::live::supervise(state.clone()));
     {
         let state = state.clone();
         tokio::spawn(async move {

@@ -18,7 +18,8 @@ use crate::auth::session::Session;
 pub struct Relay {
     pub ingest: String,
     pub player: String,
-    pub current: Mutex<Option<Broadcast>>,
+    current: Mutex<Option<Broadcast>>,
+    control: String,
 }
 
 pub struct Broadcast {
@@ -28,7 +29,20 @@ pub struct Broadcast {
     expires: Instant,
 }
 
+fn token() -> String {
+    (0..4).map(|_| crate::id::new()).collect()
+}
+
 impl Relay {
+    pub fn new(ingest: String, player: String) -> Self {
+        Self {
+            ingest,
+            player,
+            current: Mutex::default(),
+            control: token(),
+        }
+    }
+
     fn active(&self) -> parking_lot::MutexGuard<'_, Option<Broadcast>> {
         let mut slot = self.current.lock();
         if slot.as_ref().is_some_and(|b| b.expires <= Instant::now()) {
@@ -114,7 +128,7 @@ pub async fn change(
         if slot.is_some() {
             return StatusCode::CONFLICT;
         }
-        let token = || (0..4).map(|_| crate::id::new()).collect();
+
         *slot = Some(Broadcast {
             owner: user.user_id,
             id: token(),
@@ -128,7 +142,13 @@ pub async fn change(
 #[derive(Deserialize)]
 pub struct Access {
     action: String,
+    #[serde(default)]
+    user: String,
+    #[serde(default)]
+    password: String,
+    #[serde(default)]
     protocol: String,
+    #[serde(default)]
     path: String,
     #[serde(default)]
     query: String,
@@ -138,6 +158,9 @@ pub async fn authorize(State(state): State<AppState>, Json(req): Json<Access>) -
     let Some(relay) = &state.config.live else {
         return StatusCode::NOT_FOUND;
     };
+    if req.action == "api" && req.user == "dither" && req.password == relay.control {
+        return StatusCode::NO_CONTENT;
+    }
     let slot = relay.active();
     let Some(stream) = slot.as_ref() else {
         return StatusCode::FORBIDDEN;
@@ -154,6 +177,76 @@ pub async fn authorize(State(state): State<AppState>, Json(req): Json<Access>) -
     }
 }
 
+// HLS authorisation lasts for a session. Close the source so an existing
+// player cannot keep reading new media after expiry or an app restart.
+#[derive(Deserialize)]
+struct Connections {
+    items: Vec<Connection>,
+}
+
+#[derive(Deserialize)]
+struct Connection {
+    id: String,
+    path: String,
+}
+
+impl Relay {
+    async fn disconnect_ended(&self, client: &reqwest::Client) -> anyhow::Result<()> {
+        const API: &str = "http://127.0.0.1:9997/v3/rtmp/conns";
+        let connections = client
+            .get(format!("{API}/list"))
+            .basic_auth("dither", Some(&self.control))
+            .send()
+            .await?
+            .error_for_status()?
+            .json::<Connections>()
+            .await?;
+        for conn in connections.items {
+            let Some(path) = conn.path.strip_prefix("live/") else {
+                continue;
+            };
+            if self
+                .active()
+                .as_ref()
+                .is_some_and(|stream| stream.id == path)
+            {
+                continue;
+            }
+            if !conn.id.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-') {
+                continue;
+            }
+            client
+                .post(format!("{API}/kick/{}", conn.id))
+                .basic_auth("dither", Some(&self.control))
+                .send()
+                .await?
+                .error_for_status()?;
+        }
+        Ok(())
+    }
+}
+
+pub async fn supervise(state: AppState) {
+    let Some(relay) = &state.config.live else {
+        return;
+    };
+    let client = reqwest::Client::builder()
+        .no_proxy()
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(Duration::from_secs(4))
+        .build()
+        .expect("loopback HTTP client");
+    loop {
+        let delay = if let Err(error) = relay.disconnect_ended(&client).await {
+            tracing::warn!(%error, "cannot disconnect ended broadcasts");
+            10
+        } else {
+            2
+        };
+        tokio::time::sleep(Duration::from_secs(delay)).await;
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::{
@@ -165,11 +258,10 @@ mod tests {
 
     async fn studio_app() -> App {
         app_with(|c| {
-            c.live = Some(Relay {
-                ingest: "rtmps://ingest.test".into(),
-                player: "https://watch.test".into(),
-                current: Default::default(),
-            })
+            c.live = Some(Relay::new(
+                "rtmps://ingest.test".into(),
+                "https://watch.test".into(),
+            ));
         })
         .await
     }

@@ -235,11 +235,10 @@ impl Config {
                             );
                         }
                     }
-                    Some(crate::web::live::Relay {
-                        ingest: ingest.trim_end_matches('/').to_owned(),
-                        player: player.trim_end_matches('/').to_owned(),
-                        current: Default::default(),
-                    })
+                    Some(crate::web::live::Relay::new(
+                        ingest.trim_end_matches('/').to_owned(),
+                        player.trim_end_matches('/').to_owned(),
+                    ))
                 }
                 _ => bail!("set both LIVE_INGEST_URL and LIVE_PLAYER_URL"),
             },

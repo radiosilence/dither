@@ -1,6 +1,8 @@
 # Loopback trial. Terminate RTMPS and HTTPS separately for remote clients.
 authMethod: http
 authHTTPAddress: http://127.0.0.1:8080/relay/authorize
+api: true
+apiAddress: 127.0.0.1:9997
 rtsp: false
 srt: false
 webrtc: false

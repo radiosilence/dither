@@ -394,3 +394,5 @@ An album accepts anonymous hearts only when the owner opts in and the album is p
 ## Live video
 
 A single in-memory broadcast slot belongs to the creating admin. MediaMTX asks the app about each publishing or viewing request. The stream path identifies the unlisted audience, and publishing also requires a separate random key. The relay holds the rolling HLS window in memory. Neither the worker queue nor object storage handles live media.
+
+HLS readers retain their authorisation across requests. The server disconnects publishers whose paths have expired through the local relay control API. A per-process credential authorises those API calls through the same callback.
