@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.24.0
+
+### Added
+
+- **Picture effects and album hearts.** Owners can preview and save a reversible palette for each still picture and enable anonymous hearts on shared albums from the web, desktop or iOS app.
+- **Live broadcasts.** Administrators can use an optional MediaMTX relay to stream from OBS to an unlisted browser player.
+
+### Internal
+
+- **CI takes no iOS screenshots.** Nothing read them, and a simulator that hung could hold a release until the job timed out.
+
 ## 0.23.1
 
 ### Fixed
