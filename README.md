@@ -175,7 +175,7 @@ links. Deleting an account deletes its albums.
   on the kernel; the worker logs what is in force when it starts.
 - File types are decided by content, not name. Images are served with a sandboxing
   Content-Security-Policy, and pages allow no inline script.
-- Every change checks ownership in the same database statement, and needs a header
+- Every edit to album content or settings checks ownership in the same database statement, and needs a header
   that a cross-site form cannot send.
 - Passwords are hashed with argon2id, and sign-in attempts are limited by address
   and by account.
@@ -238,6 +238,16 @@ Node. Each change adds a [changelog fragment](changelog.d/README.md).
 ## Licence
 
 [MIT](LICENSE)
+
+## Picture effects
+
+Open a still picture in the web viewer to preview four effects. Pocket uses four greens, newsprint uses two inks, CGA uses the bright cyan and magenta palette, and ST selects up to 16 colours from 512. Save the effect to show it on the shared album and picture pages. Save original to remove it. Direct file links, downloads and social previews keep the original colours. Videos and animations play as uploaded.
+
+## Album hearts
+
+Turn on *allow hearts* to let visitors send a heart from a shared album. The album shows the total. Private albums never accept hearts. Switching hearts off hides the public count and preserves it for the owner. The browser remembers a tap locally. The count measures reactions, not unique visitors.
+
+On iOS and desktop, open a public album to see its heart count and toggle *allow hearts*. The control appears when the server supports reactions. Visitors send hearts on the shared page.
 
 ## Live video
 

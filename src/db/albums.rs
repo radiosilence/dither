@@ -1,7 +1,7 @@
 //! Albums and their images: making, editing, ordering, moving and deleting
 //! them, and what an album holds.
 //!
-//! Every statement here that a person can cause takes the owner and checks it
+//! Each edit to album content or settings takes the owner and checks it
 //! in the same statement, so a request naming someone else's album or image changes
 //! nothing and reads as not found.
 
@@ -17,6 +17,8 @@ pub struct Album {
     pub description: String,
     pub cover: Option<String>,
     pub private: bool,
+    pub accepts_hearts: bool,
+    pub hearts: i64,
     pub created_at: i64,
     pub updated_at: i64,
 }
@@ -30,6 +32,8 @@ impl Album {
             description: r.get("description")?,
             cover: r.get("cover")?,
             private: r.get("private")?,
+            accepts_hearts: r.get("accepts_hearts")?,
+            hearts: r.get("hearts")?,
             created_at: r.get("created_at")?,
             updated_at: r.get("updated_at")?,
         })
@@ -42,6 +46,7 @@ pub struct Image {
     pub album: String,
     pub position: i64,
     pub caption: String,
+    pub effect: String,
     pub kind: Kind,
     pub width: u32,
     pub height: u32,
@@ -128,6 +133,7 @@ impl Image {
             album: r.get("album")?,
             position: r.get("position")?,
             caption: r.get("caption")?,
+            effect: r.get("effect")?,
             kind: Kind::parse(&kind).ok_or_else(|| {
                 rusqlite::Error::FromSqlConversionFailure(
                     0,
@@ -182,6 +188,7 @@ pub struct AlbumEdit {
     pub title: Option<String>,
     pub description: Option<String>,
     pub private: Option<bool>,
+    pub accepts_hearts: Option<bool>,
 }
 
 fn images_by_id(c: &Connection, ids: &[String]) -> Result<Vec<Image>> {
@@ -208,6 +215,8 @@ impl Db {
             description: String::new(),
             cover: None,
             private: false,
+            accepts_hearts: false,
+            hearts: 0,
             created_at: now(),
             updated_at: now(),
         };
@@ -305,7 +314,7 @@ impl Db {
             c.execute(
                 "UPDATE albums SET title = COALESCE(?1, title), \
                    description = COALESCE(?2, description), \
-                   private = COALESCE(?3, private), updated_at = ?4 \
+                   private = COALESCE(?3, private), updated_at = ?4, accepts_hearts = COALESCE(?7, accepts_hearts) \
                  WHERE id = ?5 AND owner = ?6",
                 params![
                     edit.title.as_deref().map(str::trim),
@@ -313,7 +322,8 @@ impl Db {
                     edit.private,
                     now(),
                     id,
-                    o
+                    o,
+                    edit.accepts_hearts
                 ],
             )
             .map(|n| n == 1)
@@ -358,6 +368,41 @@ impl Db {
                 "UPDATE albums SET cover = ?1, updated_at = ?2 WHERE id = ?3 AND owner = ?4 \
                  AND EXISTS (SELECT 1 FROM images WHERE id = ?1 AND album = ?3 AND state = 'ready')",
                 params![image, now(), album, o],
+            )
+            .map(|n| n == 1)
+        })
+        .await
+    }
+
+    /// Check publication and the owner's opt-in at the moment the counter changes.
+    pub async fn heart(&self, id: &str) -> Result<Option<i64>> {
+        let id = id.to_owned();
+        let pool = self.0.clone();
+        self.run(move |c| {
+            let result = c
+                .query_row(
+                    "UPDATE albums SET hearts = hearts + 1
+                 WHERE id = ?1 AND private = 0 AND accepts_hearts = 1 RETURNING hearts, owner",
+                    [id],
+                    |row| Ok((row.get(0)?, row.get::<_, String>(1)?)),
+                )
+                .optional()?;
+            Ok(result.map(|(count, owner)| {
+                pool.changed(owner.into());
+                count
+            }))
+        })
+        .await
+    }
+
+    pub async fn set_effect(&self, owner: &str, image: &str, effect: &str) -> Result<bool> {
+        let (o, image, effect) = (owner.to_owned(), image.to_owned(), effect.to_owned());
+        self.run_as(owner, move |c| {
+            c.execute(
+                "UPDATE images SET effect = ?1 WHERE id = ?2 AND animated = 0
+                 AND duration_ms IS NULL AND state = 'ready'
+                 AND album IN (SELECT id FROM albums WHERE owner = ?3)",
+                params![effect, image, o],
             )
             .map(|n| n == 1)
         })

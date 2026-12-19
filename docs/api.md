@@ -26,7 +26,7 @@ GET    /api/me                                              → {account, versio
 GET    /api/albums                                          → {albums: [{id, title, thumb, href, uploads, share, …}], usage}
 POST   /api/albums                 {title?}                 → {id, href, api, uploads}
 GET    /api/albums/{id}                                     → {album, images: [{id, status, progress?, share, …}], views}
-PATCH  /api/albums/{id}            {title?, description?, private?}
+PATCH  /api/albums/{id}            {title?, description?, private?, accepts_hearts?}
 DELETE /api/albums/{id}
 PUT    /api/albums/{id}/order      {ids}
 PUT    /api/albums/{id}/cover      {image}
@@ -64,3 +64,5 @@ After a network failure, a 408, a 429 or a 5xx other than 507, `GET` the upload 
 continue from its `received`. A 409 carries `received` itself. Other errors are
 final. `finish` runs to its end if the client disconnects, and asking again
 returns how it ended.
+
+Album responses include `hearts` and `accepts_hearts`. Only the latter can be edited.

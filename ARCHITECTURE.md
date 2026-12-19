@@ -132,6 +132,10 @@ account's role is read on every request. Sign-in allows an address ten tries a
 minute and an account sixty failures a minute, the latter not applied to networks
 the account signed in from in the last week.
 
+## Picture effects
+
+The owner stores one preset name per still image. The viewer and public pages fit the picture to a canvas without stretching it. Pocket uses the [Game Boy Camera](https://eldred.fr/pandocs/Gameboy_Camera.html) 128×112 image area and a 4×4 matrix with evenly spaced Bayer thresholds. The green tint is illustrative. Newsprint clusters dots in a 4×4 cell at up to 512 pixels. CGA and ST fit within 320×200, preserving the photo's aspect ratio on square pixels. Both use Floyd–Steinberg error diffusion. CGA uses high-intensity palette 1 on black. ST uses [median cut](https://www.cse.iitd.ac.in/~pkalra/col783-2017/p297-heckbert.pdf) on three-bit RGB values to choose up to 16 colours. These are software conversions within display limits. They omit camera sensor processing and CRT simulation. The browser keeps the rendered canvas for the life of that view. The web process never decodes an upload. Direct files and link previews retain their original colours.
+
 ## The wash
 
 Behind each page are the colours of its picture: the album's cover, the picture or
@@ -382,6 +386,10 @@ plural form.
 date, and `mise run i18n` rewrites it. Adding a language takes a catalogue beside
 it, its code in that test's list, and choosing it per request. The API's error text
 and the formatting of numbers, sizes and times are not translated.
+
+## Album hearts
+
+An album accepts anonymous hearts only when the owner opts in and the album is public. The database checks both conditions in the increment. This route works on the public domain without cookies and requires the marked request header and an origin check. It has a separate limit of 20 requests per network per minute. The database stores a count. Only pages accepting hearts allow same-origin connections in their public content policy.
 
 ## Live video
 

@@ -4,3 +4,4 @@
 # Typecheck the browser's script. Cargo strips its types as it builds (build.rs); this checks them.
 set -euo pipefail
 tsc -p browser
+node --test tests/effects.mjs

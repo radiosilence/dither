@@ -7,7 +7,7 @@
 //! ```text
 //! GET    /api/albums                    → {albums: [album], usage: {images, bytes}}
 //! GET    /api/albums/{id}               → {album, images: [image], views}
-//! PATCH  /api/albums/{id}               {title?, description?, private?} → 204
+//! PATCH  /api/albums/{id}               {title?, description?, private?, accepts_hearts?} → 204
 //! DELETE /api/albums/{id}                → 204
 //! PUT    /api/albums/{id}/order          {ids} → 204
 //! PUT    /api/albums/{id}/cover          {image: id | null} → 204
@@ -60,6 +60,8 @@ impl AlbumOut {
             title: a.title,
             description: a.description,
             private: a.private,
+            accepts_hearts: a.accepts_hearts,
+            hearts: a.hearts,
             cover: a.cover,
             count,
             bytes,

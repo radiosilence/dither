@@ -8,7 +8,7 @@
 //! writes opens with `BEGIN IMMEDIATE`, so it waits for the lock up front
 //! rather than failing when it upgrades a read.
 //!
-//! Every statement that changes something takes the owner and checks it, so
+//! Each edit to album content or settings takes the owner and checks it, so
 //! a handler cannot forget to: a request naming someone else's album changes
 //! nothing and reads as not found.
 //!
@@ -55,6 +55,8 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../../migrations/0007_tiff.sql"),
     include_str!("../../migrations/0008_converted_from_recorded.sql"),
     include_str!("../../migrations/0009_wash.sql"),
+    include_str!("../../migrations/0010_effect.sql"),
+    include_str!("../../migrations/0011_hearts.sql"),
 ];
 
 /// Idle connections kept: more than the service's usual concurrency, so the
@@ -80,6 +82,13 @@ pub fn now() -> i64 {
 
 #[derive(Clone)]
 pub struct Db(Arc<Pool>);
+
+impl Pool {
+    fn changed(&self, owner: Arc<str>) {
+        *self.counts.lock().entry(owner.clone()).or_default() += 1;
+        let _ = self.changes.send(owner);
+    }
+}
 
 struct Pool {
     path: PathBuf,
@@ -273,9 +282,7 @@ impl Db {
                     Announce::Writes => pool.writes.send_modify(|n| *n += 1),
                     Announce::Owner(owner) => {
                         pool.writes.send_modify(|n| *n += 1);
-                        *pool.counts.lock().entry(owner.clone()).or_default() += 1;
-                        // No page listening is not an error.
-                        let _ = pool.changes.send(owner);
+                        pool.changed(owner);
                     }
                 }
             }

@@ -104,6 +104,10 @@ msgstr ""
 msgid "Another broadcast is using this server."
 msgstr ""
 
+#: templates/album/viewer/body.html
+msgid "CGA"
+msgstr ""
+
 #: templates/account/page.html
 msgid "Changing it signs you out everywhere but here."
 msgstr ""
@@ -114,6 +118,14 @@ msgstr ""
 
 #: templates/album/viewer/body.html
 msgid "Converted: this video couldn't be kept as recorded."
+msgstr ""
+
+#: templates/album/viewer/body.html
+msgid "Could not save the effect. Try again."
+msgstr ""
+
+#: templates/public/album.html
+msgid "Could not send a heart. Try again later."
 msgstr ""
 
 #: templates/live.html
@@ -239,6 +251,10 @@ msgstr ""
 msgid "Nothing here yet."
 msgstr ""
 
+#: templates/album/viewer/body.html
+msgid "Only shared pages change. Downloads keep the original."
+msgstr ""
+
 #: templates/album/page.html templates/albums/page.html
 msgid ""
 "Otherwise a video is converted to H.264 at its own size, which plays "
@@ -257,6 +273,10 @@ msgstr ""
 msgid ""
 "Reset this account's password? It is signed out everywhere, and links "
 "already sent stop working."
+msgstr ""
+
+#: templates/album/viewer/body.html
+msgid "ST"
 msgstr ""
 
 #: templates/accounts/outcome.html
@@ -415,6 +435,10 @@ msgstr ""
 msgid "all time"
 msgstr ""
 
+#: templates/album/page.html
+msgid "allow hearts"
+msgstr ""
+
 #: templates/public/layout.html
 msgid "an image"
 msgstr ""
@@ -475,6 +499,10 @@ msgstr ""
 msgid "dïther: your albums"
 msgstr ""
 
+#: templates/album/viewer/body.html
+msgid "effect saved"
+msgstr ""
+
 #: templates/live.html
 msgid "end broadcast"
 msgstr ""
@@ -485,6 +513,10 @@ msgstr ""
 
 #: templates/album/grid.html
 msgid "has a caption"
+msgstr ""
+
+#: templates/public/album.html
+msgid "heart sent"
 msgstr ""
 
 #: templates/accounts/outcome.html
@@ -552,6 +584,10 @@ msgid "new password again"
 msgstr ""
 
 #: templates/album/viewer/body.html
+msgid "newsprint"
+msgstr ""
+
+#: templates/album/viewer/body.html
 msgid "next image"
 msgstr ""
 
@@ -591,7 +627,7 @@ msgstr ""
 msgid "or drop them anywhere, or paste. Each batch becomes an album."
 msgstr ""
 
-#: templates/public/image.html
+#: templates/album/viewer/body.html templates/public/image.html
 msgid "original"
 msgstr ""
 
@@ -613,12 +649,20 @@ msgstr ""
 msgid "pasted image"
 msgstr ""
 
+#: templates/album/viewer/body.html
+msgid "picture effect"
+msgstr ""
+
 #: templates/player.html
 msgid "picture in picture"
 msgstr ""
 
 #: templates/player.html
 msgid "playback speed"
+msgstr ""
+
+#: templates/album/viewer/body.html
+msgid "pocket"
 msgstr ""
 
 #: templates/player.html
@@ -653,6 +697,14 @@ msgstr ""
 
 #: templates/accounts/list.html templates/accounts/page.html
 msgid "role"
+msgstr ""
+
+#: templates/album/viewer/body.html
+msgid "save effect"
+msgstr ""
+
+#: templates/public/album.html
+msgid "send a heart"
 msgstr ""
 
 #: templates/live.html

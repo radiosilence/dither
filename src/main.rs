@@ -158,6 +158,7 @@ async fn serve() -> anyhow::Result<()> {
     };
     let state = web::AppState::new(web::Inner {
         verifier: koan_auth::password::Verifier::new(),
+        reactions: koan_auth::limit::RateLimiter::new(60, 20),
         sign_ins: koan_auth::limit::RateLimiter::default(),
         password_changes: koan_auth::limit::FailureLimiter::new(5),
         setup,

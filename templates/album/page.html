@@ -8,6 +8,7 @@
   {{ kit::Button::bordered(__p("Button: open the album's public page", "open")).icon(kit::icon::OPEN_EXTERNAL).href(share).attr("target", "_blank").attr("rel", "noopener") }}
   {#- A change bubbles from the box to its label, where the kit puts the attributes. #}
   {{ kit::Check::new("private", __("private")).checked(private).class("ml-2").data("url", self.meta_url()).datastar("on:change", "@post(el.dataset.url, {payload: {private: evt.target.checked}})") }}
+  {{ kit::Check::new("accepts-hearts", __("allow hearts")).checked(accepts_hearts).data("url", self.meta_url()).datastar("on:change", "@post(el.dataset.url, {payload: {accepts_hearts: evt.target.checked}})") }}
 </div>
 <div class="mt-4">{{ views }}</div>
 <div class="dropzone short" data-dropzone>

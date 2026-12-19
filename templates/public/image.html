@@ -7,7 +7,7 @@
     {% call player::clip(c) %}{% endcall %}
     {% else %}
     <a href="{{ pic.file }}">
-      <img src="{{ pic.src }}"{% if !pic.srcset.is_empty() %} srcset="{{ pic.srcset }}" sizes="100vw"{% endif %} width="{{ pic.width }}" height="{{ pic.height }}" alt="{{ pic.caption }}" fetchpriority="high" decoding="async">
+      <img data-effect="{{ pic.effect }}" src="{{ pic.src }}"{% if !pic.srcset.is_empty() %} srcset="{{ pic.srcset }}" sizes="100vw"{% endif %} width="{{ pic.width }}" height="{{ pic.height }}" alt="{{ pic.caption }}" fetchpriority="high" decoding="async">
     </a>
     {% endif %}
     {% if !pic.caption_html.is_empty() %}<figcaption class="prose">{{ pic.caption_html }}</figcaption>{% endif %}

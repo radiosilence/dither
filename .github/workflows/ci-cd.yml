@@ -663,8 +663,7 @@ jobs:
           retention-days: ${{ needs.changes.outputs.release == 'true' && 90 || 14 }}
 
   # The iOS app for the simulator, unsigned, on every push that changes the app:
-  # the Rust library for the simulator, the Xcode project, a build, and the
-  # app launched on its demo albums with screenshots kept as an artifact.
+  # the Rust library for the simulator, the Xcode project, a build.
   app-ios:
     name: App (iOS)
     runs-on: xcode-27
@@ -699,31 +698,6 @@ jobs:
             || { tail -n 120 target/ios-logs/simulator.log; exit 1; }
           tail -n 20 target/ios-logs/simulator.log
           test -d target/ios-derived/Build/Products/Debug-iphonesimulator/dither.app
-      # Best effort: a simulator that will not boot is the runner's trouble,
-      # not the app's.
-      - name: Screenshots
-        continue-on-error: true
-        working-directory: app
-        run: |
-          device=$(xcrun simctl list devices available -j \
-            | jq -r '[.devices | to_entries[] | select(.key | test("SimRuntime.iOS-")) | .value[] | select(.name | startswith("iPhone"))][0].udid')
-          xcrun simctl boot "$device"
-          xcrun simctl bootstatus "$device" -b
-          xcrun simctl install "$device" target/ios-derived/Build/Products/Debug-iphonesimulator/dither.app
-          mkdir -p target/ios-shots
-          for route in albums settings; do
-            xcrun simctl terminate "$device" cc.blit.dither 2>/dev/null || true
-            SIMCTL_CHILD_DITHER_APP_DEMO=1 SIMCTL_CHILD_DITHER_APP_ROUTE="$route" \
-              xcrun simctl launch "$device" cc.blit.dither
-            sleep 12
-            xcrun simctl io "$device" screenshot "target/ios-shots/$route.png"
-          done
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: always()
-        with:
-          name: dither-ios-shots
-          path: app/target/ios-shots
-          if-no-files-found: ignore
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: failure()
         with:

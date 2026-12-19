@@ -15,7 +15,7 @@
     {% else if let Some(why) = failure %}
     <div class="stage-wait bad">{{ kit::icon::WARNING.svg(22) }}<p>{% call m::failure(why) %}{% endcall %}</p></div>
     {% else %}
-    <img src="{{ src }}" width="{{ width }}" height="{{ height }}" alt="{{ alt }}" decoding="async" draggable="false">
+    <img data-effect="{{ effect }}" src="{{ src }}" width="{{ width }}" height="{{ height }}" alt="{{ alt }}" decoding="async" draggable="false">
     {% endif %}
     {% if let Some(p) = prev.as_ref() %}{{ kit::Button::over(__("previous image")).icon_only(kit::icon::CHEVRON_LEFT).get(self.view_url(p)).class("nav prev").data("key", "ArrowLeft") }}{% endif %}
     {% if let Some(n) = next.as_ref() %}{{ kit::Button::over(__("next image")).icon_only(kit::icon::CHEVRON_RIGHT).get(self.view_url(n)).class("nav next").data("key", "ArrowRight") }}{% endif %}
@@ -24,6 +24,21 @@
     {#- Its own id per image: morphed into the next image's, a textarea that
         has been typed in keeps what was typed, whatever the new one holds.
         Leaving it, as moving on does, saves at once. -#}
+    {% if !video && !animated %}
+    <div class="effects compact" data-effects="{{ crate::web::paths::effect(id) }}" data-saved="{{ effect }}" data-error="{{ __("Could not save the effect. Try again.") }}" data-done="{{ __("effect saved") }}">
+      <div class="flex flex-wrap gap-2" role="group" aria-label="{{ __("picture effect") }}">
+        {{ kit::Button::bordered(__("original")).data("preset", "original") }}
+        {{ kit::Button::bordered(__("pocket")).data("preset", "pocket") }}
+        {{ kit::Button::bordered(__("newsprint")).data("preset", "paper") }}
+        {{ kit::Button::bordered(__("CGA")).data("preset", "cga") }}
+        {{ kit::Button::bordered(__("ST")).data("preset", "st") }}
+      </div>
+      <div class="flex items-center gap-2">
+        {{ kit::Button::primary(__("save effect")).data("save-effect", "") }}
+        <span class="text-fine text-muted" role="status">{{ __("Only shared pages change. Downloads keep the original.") }}</span>
+      </div>
+    </div>
+    {% endif %}
     {{ kit::Textarea::new("caption").id(self.caption_id()).value(caption).rows(2).placeholder(__("Add a caption")).label(__("caption")).attr("maxlength", text_max()).inline().data("url", self.caption_url()).datastar("on:input__debounce.600ms", "@post(el.dataset.url, {payload: {caption: el.value}})").datastar("on:change", "@post(el.dataset.url, {payload: {caption: el.value}})") }}
     {% if progress.is_none() && failure.is_none() %}
     {%- let copied = __p("A copy button, after copying", "copied") %}

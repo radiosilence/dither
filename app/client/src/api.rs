@@ -134,6 +134,8 @@ pub struct Album {
     pub title: String,
     pub description: String,
     pub private: bool,
+    pub accepts_hearts: Option<bool>,
+    pub hearts: u64,
     pub cover: Option<String>,
     pub thumb: Option<String>,
     pub count: u64,
@@ -308,6 +310,8 @@ pub struct AlbumEdit {
     pub description: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub private: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub accepts_hearts: Option<bool>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]

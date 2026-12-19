@@ -1,0 +1,1 @@
+- **Picture effects and album hearts.** Owners can preview and save a reversible palette for each still picture and enable anonymous hearts on shared albums from the web, desktop or iOS app.

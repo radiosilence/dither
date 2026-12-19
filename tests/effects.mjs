@@ -1,0 +1,37 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { dither } from "../browser/effects.ts";
+
+function gradient(preset) {
+  const pixels = new Uint8ClampedArray(512 * 4);
+  for (let i = 0; i < 512; i++) {
+    pixels.set([i >> 6, (i >> 3) & 7, i & 7].map(v => Math.round(v * 255 / 7)), i * 4);
+    pixels[i * 4 + 3] = i % 255;
+  }
+  const before = pixels.slice();
+  dither(pixels, 32, preset);
+  const colours = new Set();
+  for (let i = 0; i < pixels.length; i += 4) {
+    assert.equal(pixels[i + 3], before[i + 3]);
+    if (pixels[i + 3]) colours.add((pixels[i] << 16) | (pixels[i + 1] << 8) | pixels[i + 2]);
+  }
+  return colours;
+}
+
+test("CGA uses bright palette 1 on black", () => {
+  assert.deepEqual(gradient("cga"), new Set([0, 0x55ffff, 0xff55ff, 0xffffff]));
+});
+
+test("ST low resolution uses 16 three-bit RGB entries", () => {
+  const levels = Array.from({ length: 8 }, (_, i) => Math.round(i * 255 / 7));
+  const colours = gradient("st");
+  assert.equal(colours.size, 16);
+  for (const colour of colours) {
+    for (const shift of [16, 8, 0]) assert.ok(levels.includes((colour >> shift) & 255));
+  }
+});
+
+test("ordered screens preserve the shade limits", () => {
+  assert.equal(gradient("pocket").size, 4);
+  assert.equal(gradient("paper").size, 2);
+});
