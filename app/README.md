@@ -91,7 +91,7 @@ mise run app:ios-project             # makes ios/Dither.xcodeproj
 mise run app:testflight <build>      # archive and upload
 ```
 
-CI builds for the simulator and keeps screenshots as `dither-ios-shots`. On main it
+CI builds for the simulator. On main it
 uploads to TestFlight once the three `APPLE_API_*` secrets and the `APPLE_TEAM_ID`
 variable are set. `IOS_CERTIFICATE_P12` and `IOS_CERTIFICATE_PASSWORD` are
 optional, and save making a certificate on each run.
