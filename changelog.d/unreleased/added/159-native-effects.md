@@ -1,0 +1,1 @@
+- **Picture effects on desktop and iOS.** Preview and save the same four presets as on the web or restore the original colours.

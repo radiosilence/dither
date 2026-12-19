@@ -171,6 +171,8 @@ pub struct ImageOut {
     /// The name it was uploaded under.
     pub name: String,
     pub caption: String,
+    pub effect: String,
+    pub set_effect: Option<String>,
     pub width: u32,
     pub height: u32,
     pub bytes: u64,
@@ -337,6 +339,8 @@ mod samples {
             ext: "mp4".into(),
             name: "clip.mov".into(),
             caption: "waves".into(),
+            effect: "original".into(),
+            set_effect: None,
             width: 1920,
             height: 1080,
             bytes: 2048,

@@ -10,6 +10,7 @@
     "created_at": 1700000050,
     "display": "/v/i1b2c3d4.mp4",
     "duration_ms": 4500,
+    "effect": "original",
     "ext": "mp4",
     "failure": "too-long",
     "file": "/i1b2c3d4.mp4",
@@ -20,6 +21,7 @@
     "name": "clip.mov",
     "poster": "/p/i1b2c3d4.webp",
     "progress": 250,
+    "set_effect": null,
     "share": {
       "bbcode": "[url]https://dither.test/i1b2c3d4[/url]",
       "file": "https://dither.test/i1b2c3d4.mp4",

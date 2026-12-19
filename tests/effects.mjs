@@ -35,3 +35,12 @@ test("ordered screens preserve the shade limits", () => {
   assert.equal(gradient("pocket").size, 4);
   assert.equal(gradient("paper").size, 2);
 });
+
+test("web and native use the same RGBA reference", async () => {
+  const { default: fixture } = await import("./palettes.json", { with: { type: "json" } });
+  for (const [name, reference] of Object.entries(fixture.output)) {
+    const pixels = new Uint8ClampedArray(fixture.input);
+    dither(pixels, fixture.width, name);
+    assert.deepEqual(Array.from(pixels), reference, name);
+  }
+});

@@ -130,6 +130,23 @@ async fn an_app_reads_its_albums_and_their_images() {
     let first = &one.images[0];
     assert_eq!(first.id, ids[0]);
     assert_eq!(first.kind, "picture");
+    assert_eq!(first.effect, "original");
+    let url = first.set_effect.as_ref().unwrap();
+    for preset in ["pocket", "paper", "st", "cga", "original"] {
+        let saved = app
+            .send(request(
+                "POST",
+                url,
+                Some(&token),
+                Some(json!({"effect":preset})),
+            ))
+            .await;
+        assert_eq!(saved.status, StatusCode::NO_CONTENT);
+        let read = app
+            .send(request("GET", &first.href, Some(&token), None))
+            .await;
+        assert_eq!(read.answer::<ImageAnswer>().image.effect, preset);
+    }
     assert_eq!(first.status, "ready");
     assert_eq!(first.width, 3000);
     assert_eq!(first.display, format!("/d/{}.webp", ids[0]));

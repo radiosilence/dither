@@ -3,6 +3,7 @@
 //! GPUI draws no video, so its picture opens the file's page there.
 
 use dither_client::api::{Image, Status, Views, failure};
+use dither_client::effects::Effect;
 use dither_client::upload::{clock, human};
 use koan_kit::app::*;
 use koan_kit::components::sheet::{self, Confirm};
@@ -32,6 +33,9 @@ pub struct ImagePage {
     id: String,
     library: Entity<Library>,
     caption: Option<Entity<FieldState>>,
+    preview: Option<Effect>,
+    saving: bool,
+    notice: Option<&'static str>,
     /// Where ← and → are heard, while the caption is not being typed in.
     focus: FocusHandle,
     /// Reading it again while the server makes it.
@@ -61,6 +65,9 @@ impl ImagePage {
             id,
             library,
             caption: None,
+            preview: None,
+            saving: false,
+            notice: None,
             focus: cx.focus_handle(),
             poll: None,
             leaving: None,
@@ -259,6 +266,103 @@ impl ImagePage {
         field
     }
 
+    fn effects(&self, image: &Image, look: &Look, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let url = image.set_effect.clone()?;
+        let selected = self.preview.unwrap_or(image.effect);
+        let mut controls = Vec::new();
+        for (label, preset) in [
+            ("original", Effect::Original),
+            ("pocket", Effect::Pocket),
+            ("newsprint", Effect::Paper),
+            ("CGA", Effect::Cga),
+            ("ST", Effect::St),
+        ] {
+            let kind = if selected == preset {
+                ButtonKind::Prominent
+            } else {
+                ButtonKind::Bordered
+            };
+            controls.push(
+                Button::new(label, kind)
+                    .label(label)
+                    .disabled(self.saving)
+                    .on_click(cx.listener(move |page, _, _, cx| {
+                        page.preview = Some(preset);
+                        page.notice = None;
+                        cx.notify();
+                    }))
+                    .into_any_element(),
+            );
+        }
+        controls.push(
+            Button::new("save-effect", ButtonKind::Bordered)
+                .label(if self.saving {
+                    "saving…"
+                } else {
+                    "save effect"
+                })
+                .disabled(self.saving || selected == image.effect)
+                .on_click(cx.listener(move |page, _, _, cx| {
+                    let id = page.id.clone();
+                    let album = page.album.clone();
+                    let url = url.clone();
+                    let this = cx.entity().downgrade();
+                    let failed = this.clone();
+                    page.saving = true;
+                    page.notice = None;
+                    page.library.update(cx, |lib, cx| {
+                        lib.call_or(
+                            cx,
+                            move |s| s.client.set_effect(&url, selected),
+                            move |lib, (), cx| {
+                                if let Some(detail) = lib.images.get_mut(&id) {
+                                    detail.image.effect = selected;
+                                }
+                                if let Some(image) = lib
+                                    .details
+                                    .get_mut(&album)
+                                    .and_then(|a| a.images.iter_mut().find(|i| i.id == id))
+                                {
+                                    image.effect = selected;
+                                }
+                                this.update(cx, |page, cx| {
+                                    page.saving = false;
+                                    page.preview = None;
+                                    page.notice = Some("effect saved");
+                                    cx.notify();
+                                })
+                                .ok();
+                            },
+                            move |cx| {
+                                failed
+                                    .update(cx, |page, cx| {
+                                        page.saving = false;
+                                        page.notice = Some("could not save the effect. try again.");
+                                        cx.notify();
+                                    })
+                                    .ok();
+                            },
+                        )
+                    });
+                    cx.notify();
+                }))
+                .into_any_element(),
+        );
+        Some(
+            Stack::column()
+                .space(Space::S)
+                .child(form_buttons(controls, look))
+                .child(
+                    Text::new(TypeRole::Meta).tone(Tone::Muted).child(
+                        self.notice.unwrap_or(
+                            "shared pages use this effect. downloads keep the original.",
+                        ),
+                    ),
+                )
+                .into_any_element(),
+        )
+    }
+
     fn picture(
         &self,
         image: &Image,
@@ -280,7 +384,11 @@ impl ImagePage {
         let path = image.still();
         // The thumbnail, kept from the album's page, stands in while the
         // large copy comes, so the picture is there at once and sharpens.
-        let mut cover = art(Some(path), side, false, window, cx).cover;
+        let effect = self.preview.unwrap_or(image.effect);
+        let pixels = (f32::from(side) * window.scale_factor()).ceil() as u32;
+        let mut cover = pictures(cx)
+            .update(cx, |p, cx| p.art(path, pixels, false, effect, cx))
+            .cover;
         if matches!(cover, CoverArt::Loading | CoverArt::Missing) && image.status == Status::Ready {
             let thumb = art(Some(&image.thumb), look.spaced(STAND_IN), false, window, cx).cover;
             if matches!(thumb, CoverArt::Image(_)) || matches!(cover, CoverArt::Loading) {
@@ -399,10 +507,16 @@ impl Render for ImagePage {
         });
         let share = self.share(&image, &look, cx);
         let pager = self.pager(cx);
+        let effects = if writes {
+            self.effects(&image, &look, cx)
+        } else {
+            None
+        };
         let head = Stack::column()
             .space(Space::S)
             .children(pager)
             .child(self.picture(&image, &look, window, cx))
+            .children(effects)
             .child(Text::new(TypeRole::Title).tone(Tone::Ink).child(title))
             .children(
                 status.map(|(text, tone)| Text::new(TypeRole::Control).tone(tone).child(text)),
