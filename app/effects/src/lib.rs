@@ -21,13 +21,15 @@ pub enum Effect {
 type Rgb = [u8; 3];
 
 impl Effect {
-    pub fn bounds(self) -> Option<(u32, u32)> {
+    pub fn bounds(self, dot_size: u8) -> Option<(u32, u32)> {
+        let size = u32::from(dot_size.clamp(2, 16));
         match self {
             Self::Pocket => Some((128, 112)),
             Self::Paper => Some((512, 512)),
             Self::Cga | Self::St => Some((320, 200)),
             Self::Original => None,
         }
+        .map(|(w, h)| (w * 8 / size, h * 8 / size))
     }
 
     pub fn apply(self, data: &mut [u8], width: usize) {
@@ -54,7 +56,7 @@ impl Effect {
                         &[[24, 23, 20], [255, 249, 236]],
                     )
                 };
-                for (n, px) in data.chunks_exact_mut(4).enumerate() {
+                for (n, px) in data.as_chunks_mut::<4>().0.iter_mut().enumerate() {
                     if px[3] == 0 {
                         continue;
                     }
@@ -76,7 +78,7 @@ impl Effect {
 fn st_palette(data: &[u8]) -> Vec<Rgb> {
     let mut counts = [0u32; 512];
     let mut colours = Vec::new();
-    for px in data.chunks_exact(4).filter(|p| p[3] != 0) {
+    for px in data.as_chunks::<4>().0.iter().filter(|p| p[3] != 0) {
         let rgb = [px[0], px[1], px[2]].map(|v| (usize::from(v) * 7 + 127) / 255);
         let index = rgb[0] * 64 + rgb[1] * 8 + rgb[2];
         if counts[index] == 0 {
@@ -136,7 +138,7 @@ fn st_palette(data: &[u8]) -> Vec<Rgb> {
 fn diffuse(data: &mut [u8], width: usize, palette: &[Rgb]) {
     // The web filter accumulates into Float32Array but computes in doubles.
     let mut errors = vec![[0f32; 3]; data.len() / 4];
-    for (n, px) in data.chunks_exact_mut(4).enumerate() {
+    for (n, px) in data.as_chunks_mut::<4>().0.iter_mut().enumerate() {
         if px[3] == 0 {
             continue;
         }
@@ -179,7 +181,7 @@ mod tests {
 
     #[test]
     fn matches_the_web_filters() {
-        #[derive(Deserialize)]
+        #[derive(serde::Deserialize)]
         struct Fixture {
             width: usize,
             input: Vec<u8>,

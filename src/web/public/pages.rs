@@ -75,6 +75,7 @@ pub struct Pic {
     /// The caption's words without its Markdown, for alt text.
     pub caption: String,
     pub effect: String,
+    pub dot_size: u8,
     /// The caption drawn from its Markdown.
     pub caption_html: askama_datastar::Html,
     /// Portrait: drawn narrower in an album, so it fits a screen.
@@ -105,6 +106,7 @@ impl Pic {
             width: i.width,
             height: i.height,
             effect: i.effect.clone(),
+            dot_size: i.dot_size,
             caption: crate::markdown::plain(&i.caption),
             caption_html: crate::markdown::html(&i.caption),
             tall: u64::from(i.height) * 20 > u64::from(i.width) * 23,

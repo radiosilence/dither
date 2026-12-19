@@ -13,15 +13,15 @@ export function filters(bytes: Uint8Array<ArrayBuffer>) {
   if (!(memory instanceof WebAssembly.Memory) || typeof bounds !== "function" ||
       typeof prepare !== "function" || typeof render !== "function") throw new Error("invalid filter module");
   return {
-    size(name: string) {
-      const packed = Number(bounds(presetId(name)));
+    size(name: string, dotSize = 4) {
+      const packed = Number(bounds(presetId(name), dotSize));
       return { w: packed >>> 16, h: packed & 65535 };
     },
-    dither(data: Uint8ClampedArray, width: number, name: string) {
+    dither(data: Uint8ClampedArray, width: number, name: string, dotSize = 4) {
       const id = presetId(name);
       const height = data.length / (width * 4);
       if (!Number.isInteger(height) || !Number.isInteger(width)) throw new RangeError("invalid frame");
-      const ptr = Number(prepare(id, width, height));
+      const ptr = Number(prepare(id, width, height, dotSize));
       if (!ptr) throw new RangeError("frame outside preset bounds");
       new Uint8Array(memory.buffer, ptr, data.length).set(data);
       render(id, width);
@@ -48,7 +48,8 @@ function draw(img: HTMLImageElement) {
   } catch {
     return;
   }
-  const { w: maxWidth, h: maxHeight } = core.size(preset);
+  const dotSize = Number(img.dataset["dotSize"] ?? 4);
+  const { w: maxWidth, h: maxHeight } = core.size(preset, dotSize);
   if (!maxWidth || !maxHeight) return;
   const scale = Math.min(1, maxWidth / img.naturalWidth, maxHeight / img.naturalHeight);
   canvas.width = Math.max(1, Math.round(img.naturalWidth * scale));
@@ -59,7 +60,7 @@ function draw(img: HTMLImageElement) {
     ctx.imageSmoothingQuality = "high";
     ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
     const pixels = ctx.getImageData(0, 0, canvas.width, canvas.height);
-    core.dither(pixels.data, canvas.width, preset);
+    core.dither(pixels.data, canvas.width, preset, dotSize);
     ctx.putImageData(pixels, 0, 0);
   } catch {
     return; // A browser that cannot read the canvas can still show the picture.
@@ -73,7 +74,10 @@ function buttons(panel: HTMLElement, effect: string) {
     b.setAttribute("aria-pressed", String(b.dataset["preset"] === effect));
   }
   const save = panel.querySelector<HTMLButtonElement>("[data-save-effect]");
-  if (save) save.disabled = effect === panel.dataset["saved"];
+  const slider = panel.querySelector<HTMLInputElement>("input[name=dot_size]");
+  if (slider) slider.disabled = effect === "original";
+  const unchanged = effect === "original" || slider?.value === panel.dataset["savedSize"];
+  if (save) save.disabled = effect === panel.dataset["saved"] && unchanged;
 }
 
 function init() {
@@ -94,11 +98,28 @@ function init() {
     panel.dataset["ready"] = key ?? "";
     const saved = panel.dataset["saved"] ?? "original";
     img.dataset["effect"] = saved;
+    const slider = panel.querySelector<HTMLInputElement>("input[name=dot_size]");
+    img.dataset["dotSize"] = panel.dataset["savedSize"] ?? "4";
+    if (slider) slider.value = img.dataset["dotSize"];
     buttons(panel, saved);
     draw(img);
   }
   syncViewer();
   new MutationObserver(syncViewer).observe(viewer, { childList: true, subtree: true, attributes: true, attributeFilter: ["data-effects"] });
+  let frame = 0;
+  viewer.addEventListener("input", (event) => {
+    const slider = event.target;
+    if (!(slider instanceof HTMLInputElement) || slider.name !== "dot_size") return;
+    const panel = slider.closest<HTMLElement>("[data-effects]");
+    const img = viewer.querySelector<HTMLImageElement>("img[data-effect]");
+    if (!panel || !img || slider.disabled) return;
+    img.dataset["dotSize"] = slider.value;
+    const status = panel.querySelector("[role=status]");
+    if (status) status.textContent = "";
+    buttons(panel, img.dataset["effect"] ?? "original");
+    cancelAnimationFrame(frame);
+    frame = requestAnimationFrame(() => { if (img.isConnected) draw(img); });
+  });
   viewer.addEventListener("click", async (event) => {
     const button = event.target instanceof Element ? event.target.closest("button") : null;
     const panel = button?.closest<HTMLElement>("[data-effects]");
@@ -117,12 +138,18 @@ function init() {
     if (!button.hasAttribute("data-save-effect")) return;
     const effect = img.dataset["effect"] ?? "original";
     for (const b of panel.querySelectorAll("button")) b.disabled = true;
+    const slider = panel.querySelector<HTMLInputElement>("input[name=dot_size]");
+    const size = slider?.value ?? "4";
+    if (slider) slider.disabled = true;
     const response = await fetch(url, {
       method: "POST", headers: { "content-type": "application/json", "x-dither": "1" },
-      body: JSON.stringify({ effect }),
+      body: JSON.stringify({ effect, dot_size: Number(size) }),
     }).catch(() => null);
     if (panel.dataset["effects"] !== url) return;
-    if (response?.ok) panel.dataset["saved"] = effect;
+    if (response?.ok) {
+      panel.dataset["saved"] = effect;
+      panel.dataset["savedSize"] = size;
+    }
     if (status) status.textContent = panel.dataset[response?.ok ? "done" : "error"] ?? "";
     for (const b of panel.querySelectorAll("button")) b.disabled = false;
     buttons(panel, effect);

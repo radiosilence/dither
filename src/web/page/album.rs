@@ -445,6 +445,7 @@ pub(in crate::web) async fn delete(
 #[derive(serde::Deserialize)]
 pub(in crate::web) struct Effect {
     effect: String,
+    dot_size: Option<u8>,
 }
 
 pub(in crate::web) async fn effect(
@@ -453,6 +454,11 @@ pub(in crate::web) async fn effect(
     Path(id): Path<String>,
     Json(body): Json<Effect>,
 ) -> AppResult<StatusCode> {
+    if body.dot_size.is_some_and(|size| !(2..=16).contains(&size)) {
+        return Err(AppError::BadRequest(
+            "dot size must be between 2 and 16".into(),
+        ));
+    }
     if !matches!(
         body.effect.as_str(),
         "original" | "pocket" | "paper" | "cga" | "st"
@@ -461,7 +467,7 @@ pub(in crate::web) async fn effect(
     }
     if state
         .db
-        .set_effect(&session.username, &id, &body.effect)
+        .set_effect(&session.username, &id, &body.effect, body.dot_size)
         .await?
     {
         Ok(StatusCode::NO_CONTENT)

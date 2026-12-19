@@ -131,6 +131,7 @@ async fn an_app_reads_its_albums_and_their_images() {
     assert_eq!(first.id, ids[0]);
     assert_eq!(first.kind, "picture");
     assert_eq!(first.effect, "original");
+    assert_eq!(first.dot_size, 4);
     let url = first.set_effect.as_ref().unwrap();
     for preset in ["pocket", "paper", "st", "cga", "original"] {
         let saved = app

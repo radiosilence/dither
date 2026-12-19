@@ -5,11 +5,14 @@ import { filters } from "../browser/effects.ts";
 
 const { dither, size } = filters(readFileSync(process.env.DITHER_WASM));
 test("the shared core limits the raster dimensions", () => {
-  assert.deepEqual(size("pocket"), {w:128,h:112});
-  assert.deepEqual(size("cga"), {w:320,h:200});
-  assert.deepEqual(size("st"), {w:320,h:200});
-  assert.deepEqual(size("paper"), {w:512,h:512});
-  assert.throws(() => dither(new Uint8ClampedArray(129*4), 129, "pocket"), RangeError);
+  assert.deepEqual(size("pocket"), {w:256,h:224});
+  assert.deepEqual(size("cga", 2), {w:1280,h:800});
+  assert.deepEqual(size("cga", 16), {w:160,h:100});
+  assert.deepEqual(size("pocket", 8), {w:128,h:112});
+  assert.deepEqual(size("cga", 8), {w:320,h:200});
+  assert.deepEqual(size("st", 8), {w:320,h:200});
+  assert.deepEqual(size("paper", 8), {w:512,h:512});
+  assert.throws(() => dither(new Uint8ClampedArray(129*4), 129, "pocket", 8), RangeError);
 });
 
 function gradient(preset) {

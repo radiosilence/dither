@@ -106,6 +106,7 @@ impl ImageOut {
             name: i.name,
             caption: i.caption,
             effect: i.effect,
+            dot_size: i.dot_size,
             width: i.width,
             height: i.height,
             bytes: i.bytes,

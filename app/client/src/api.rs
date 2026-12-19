@@ -196,6 +196,7 @@ pub struct Image {
     pub name: String,
     pub caption: String,
     pub effect: crate::effects::Effect,
+    pub dot_size: u8,
     pub set_effect: Option<String>,
     pub width: u32,
     pub height: u32,
@@ -677,11 +678,16 @@ impl Client {
         )
     }
 
-    pub fn set_effect(&self, url: &str, effect: crate::effects::Effect) -> Result<()> {
+    pub fn set_effect(
+        &self,
+        url: &str,
+        effect: crate::effects::Effect,
+        dot_size: u8,
+    ) -> Result<()> {
         self.act(
             reqwest::Method::POST,
             url,
-            Some(&serde_json::json!({"effect":effect})),
+            Some(&serde_json::json!({"effect":effect,"dot_size":dot_size})),
         )
     }
 

@@ -1,1 +1,1 @@
-- **Picture effects on desktop and iOS.** Preview and save the same four presets as on the web or restore the original colours.
+- **Picture effects on desktop and iOS.** Preview and save the web presets. All three viewers offer a dot size slider with a finer default. Existing shared pictures retain their grid.

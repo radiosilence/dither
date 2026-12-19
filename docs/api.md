@@ -68,3 +68,5 @@ returns how it ended.
 Album responses include `hearts` and `accepts_hearts`. Only the latter can be edited.
 
 Image responses include the saved `effect` and a `set_effect` link for ready stills. POST `{"effect":"pocket"}` to that link to change it. The other values are `paper`, `st`, `cga` and `original`. The last restores the unfiltered view. File URLs stay unchanged.
+
+The optional integer `dot_size` ranges from 2 (fine) to 16 (coarse). New pictures start at 4. Omitting it preserves the saved value. A value of 8 restores the original grid.

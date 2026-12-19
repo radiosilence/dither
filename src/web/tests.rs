@@ -1870,7 +1870,27 @@ async fn a_picture_effect_is_reversible_and_leaves_the_file_alone() {
         app.post(&url, json!({"effect":"unknown"})).await.status,
         StatusCode::BAD_REQUEST
     );
-    assert!(!app.state.db.set_effect("bob", &id, "paper").await.unwrap());
+    assert!(
+        !app.state
+            .db
+            .set_effect("bob", &id, "paper", Some(6))
+            .await
+            .unwrap()
+    );
+    for size in [1, 17] {
+        assert_eq!(
+            app.post(&url, json!({"effect":"st","dot_size":size}))
+                .await
+                .status,
+            StatusCode::BAD_REQUEST
+        );
+    }
+    assert_eq!(
+        app.post(&url, json!({"effect":"st","dot_size":12}))
+            .await
+            .status,
+        StatusCode::NO_CONTENT
+    );
     for preset in ["pocket", "st", "cga", "paper", "original"] {
         assert_eq!(
             app.post(&url, json!({"effect":preset})).await.status,
@@ -1884,6 +1904,7 @@ async fn a_picture_effect_is_reversible_and_leaves_the_file_alone() {
                     .contains("'wasm-unsafe-eval'"),
                 preset != "original"
             );
+            assert!(shown.text().contains("data-dot-size=\"12\""));
             assert!(shown.text().contains(&format!("data-effect=\"{preset}\"")));
             assert_eq!(
                 shown.text().contains("/assets/effects.js"),

@@ -18,14 +18,14 @@ fn preset(id: u32) -> Effect {
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn bounds(id: u32) -> u32 {
-    let (w, h) = preset(id).bounds().unwrap_or_default();
+pub extern "C" fn bounds(id: u32, size: u8) -> u32 {
+    let (w, h) = preset(id).bounds(size).unwrap_or_default();
     (w << 16) | h
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn prepare(id: u32, w: u32, h: u32) -> *mut u8 {
-    let (max_w, max_h) = preset(id).bounds().unwrap_or_default();
+pub extern "C" fn prepare(id: u32, w: u32, h: u32, size: u8) -> *mut u8 {
+    let (max_w, max_h) = preset(id).bounds(size).unwrap_or_default();
     if w == 0 || h == 0 || w > max_w || h > max_h {
         return std::ptr::null_mut();
     }
@@ -38,7 +38,7 @@ pub extern "C" fn prepare(id: u32, w: u32, h: u32) -> *mut u8 {
 #[unsafe(no_mangle)]
 pub extern "C" fn render(id: u32, width: usize) {
     FRAME.with_borrow_mut(|frame| {
-        if width > 0 && width <= 512 && frame.len().is_multiple_of(width * 4) {
+        if width > 0 && width <= 2048 && frame.len().is_multiple_of(width * 4) {
             preset(id).apply(frame, width);
         }
     });
