@@ -33,10 +33,23 @@ export function filters(bytes: Uint8Array<ArrayBuffer>) {
 
 let core: ReturnType<typeof filters> | undefined;
 
+// Nearest-neighbour reduction can drop whole rows of a repeating dot pattern.
+const sampling = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(entries => {
+  for (const { target, contentRect } of entries) {
+    if (!(target instanceof HTMLCanvasElement)) continue;
+    const reduce = contentRect.width * devicePixelRatio < target.width ||
+      contentRect.height * devicePixelRatio < target.height;
+    target.style.imageRendering = reduce ? "auto" : "pixelated";
+  }
+});
+
 function draw(img: HTMLImageElement) {
   const preset = img.dataset["effect"];
   const previous = img.nextElementSibling;
-  if (previous instanceof HTMLCanvasElement && previous.classList.contains("fx")) previous.remove();
+  if (previous instanceof HTMLCanvasElement && previous.classList.contains("fx")) {
+    sampling?.unobserve(previous);
+    previous.remove();
+  }
   img.hidden = false;
   if (!preset || preset === "original" || !img.complete || !img.naturalWidth) return;
   const canvas = document.createElement("canvas");
@@ -66,6 +79,7 @@ function draw(img: HTMLImageElement) {
     return; // A browser that cannot read the canvas can still show the picture.
   }
   img.after(canvas);
+  sampling?.observe(canvas);
   img.hidden = true;
 }
 

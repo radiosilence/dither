@@ -52,7 +52,7 @@ impl Relay {
     }
 }
 
-#[derive(Template)]
+#[derive(Template, serde::Serialize)]
 #[template(path = "live.html")]
 struct Studio {
     server: String,
@@ -60,6 +60,7 @@ struct Studio {
     busy: bool,
 }
 
+#[derive(serde::Serialize)]
 struct Links {
     id: String,
     key: String,
@@ -68,13 +69,7 @@ struct Links {
 
 crate::i18n::translated!(Studio);
 
-pub async fn studio(
-    State(state): State<AppState>,
-    Extension(user): Extension<Session>,
-) -> Response {
-    let Some(relay) = &state.config.live else {
-        return StatusCode::NOT_FOUND.into_response();
-    };
+fn snapshot(relay: &Relay, user: &Session) -> Studio {
     let slot = relay.active();
     let stream = slot
         .as_ref()
@@ -84,11 +79,35 @@ pub async fn studio(
             key: format!("{}?key={}", b.id, b.key),
             watch: format!("{}/live/{}/", relay.player, b.id),
         });
-    let page = Studio {
+    Studio {
         server: format!("{}/live", relay.ingest),
         busy: slot.is_some() && stream.is_none(),
         stream,
+    }
+}
+
+pub async fn details(
+    State(state): State<AppState>,
+    Extension(user): Extension<Session>,
+) -> Response {
+    let Some(relay) = &state.config.live else {
+        return StatusCode::NOT_FOUND.into_response();
     };
+    (
+        [(header::CACHE_CONTROL, "private, no-store")],
+        Json(snapshot(relay, &user)),
+    )
+        .into_response()
+}
+
+pub async fn studio(
+    State(state): State<AppState>,
+    Extension(user): Extension<Session>,
+) -> Response {
+    let Some(relay) = &state.config.live else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    let page = snapshot(relay, &user);
     match page.render() {
         Ok(html) => (
             [
@@ -294,6 +313,17 @@ mod tests {
             let b = current.as_ref().unwrap();
             (b.id.clone(), b.key.clone())
         };
+        assert_eq!(
+            app.get_as(paths::API_BROADCAST, &ann).await.status,
+            StatusCode::FORBIDDEN
+        );
+        let native = app.get(paths::API_BROADCAST).await;
+        assert!(native.header("cache-control").contains("no-store"));
+        assert_eq!(native.json()["stream"]["key"], format!("{id}?key={key}"));
+        assert_eq!(
+            native.json()["stream"]["watch"],
+            format!("https://watch.test/live/{id}/")
+        );
         let studio = app.get(paths::BROADCAST).await;
         assert!(studio.header("cache-control").contains("no-store"));
         assert!(studio.text().contains(&format!("{id}?key={key}")));

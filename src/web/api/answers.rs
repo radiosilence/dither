@@ -259,6 +259,7 @@ pub struct Me {
 /// and `/api/session`.
 #[derive(Debug, Serialize, Deserialize)]
 pub struct MeLinks {
+    pub broadcast: Option<String>,
     pub albums: String,
     #[serde(rename = "move")]
     pub move_images: String,
@@ -421,6 +422,7 @@ mod samples {
                     version: "9.8.7".into(),
                     public_url: "https://dither.test".into(),
                     links: MeLinks {
+                        broadcast: None,
                         albums: "/api/albums".into(),
                         move_images: "/api/images/move".into(),
                         delete: "/api/images/delete".into(),

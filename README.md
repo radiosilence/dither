@@ -256,3 +256,5 @@ On iOS and desktop, open a public album to see its heart count and toggle *allow
 [Broadcast from OBS](docs/live.md) through a separate MediaMTX relay. This is disabled until both `LIVE_INGEST_URL` and `LIVE_PLAYER_URL` are configured.
 
 Drag the dot size slider from fine to coarse before saving. New effects start with dots half the previous size. Existing shared pictures keep their saved appearance.
+
+Administrators can manage [live broadcasts](docs/live.md) from the albums page on web, desktop and iOS when a relay is configured. OBS sends the stream.

@@ -183,6 +183,17 @@ impl Render for AlbumsPage {
                     .on_click(|_, window, cx| new_album(window, cx)),
             );
         }
+        if library
+            .session
+            .as_ref()
+            .is_some_and(|s| s.me.links.broadcast.is_some())
+        {
+            header = header.action(
+                Button::new("broadcast", ButtonKind::Bordered)
+                    .label("live broadcast")
+                    .on_click(|_, _, cx| go(Route::Broadcast, cx)),
+            );
+        }
         let mut collection = Collection::new("albums", &self.width)
             .under_bar()
             .header(header);

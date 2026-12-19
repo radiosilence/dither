@@ -4,6 +4,7 @@
 //! Ids reach here checked by `id::valid` or made by dither, so none needs
 //! escaping.
 
+pub const API_BROADCAST: &str = "/api/broadcast";
 pub const BROADCAST: &str = "/broadcast";
 pub const RELAY_AUTH: &str = "/relay/authorize";
 

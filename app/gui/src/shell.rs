@@ -43,6 +43,7 @@ pub enum Route {
         image: String,
     },
     Settings,
+    Broadcast,
     /// A share from another app, to post (`crate::compose`).
     Compose(String),
 }
@@ -54,6 +55,7 @@ impl Route {
             Route::Album(_) => "album",
             Route::Image { .. } => "picture",
             Route::Settings => "settings",
+            Route::Broadcast => "live broadcast",
             Route::Compose(_) => "new post",
         }
     }
@@ -86,6 +88,7 @@ enum Showing {
     Image(Entity<ImagePage>),
     Compose(Entity<ComposePage>),
     Settings,
+    Broadcast(Entity<crate::broadcast::Page>),
 }
 
 pub struct Shell {
@@ -266,6 +269,7 @@ impl Shell {
                 Showing::Compose(cx.new(|cx| ComposePage::new(name, cx)))
             }
             Route::Settings => Showing::Settings,
+            Route::Broadcast => Showing::Broadcast(cx.new(crate::broadcast::Page::new)),
         }
     }
 
@@ -275,6 +279,7 @@ impl Shell {
     fn returned(&mut self, cx: &mut Context<Self>) {
         match self.history.last().map(|(_, page)| page.clone()) {
             Some(Showing::Album(page)) => page.update(cx, |page, cx| page.reload(cx)),
+            Some(Showing::Broadcast(page)) => page.update(cx, |page, cx| page.reload(cx)),
             Some(Showing::Image(page)) => page.update(cx, |page, cx| page.reload(cx)),
             _ => {}
         }
@@ -287,7 +292,7 @@ impl Shell {
         match self.route() {
             Route::Albums => self.library.update(cx, |lib, cx| lib.read_albums(cx)),
             Route::Settings => self.library.update(cx, |lib, cx| lib.look_for_tools(cx)),
-            Route::Album(_) | Route::Image { .. } | Route::Compose(_) => {}
+            Route::Album(_) | Route::Image { .. } | Route::Compose(_) | Route::Broadcast => {}
         }
         self.follow_picture(cx);
         cx.notify();
@@ -307,7 +312,9 @@ impl Shell {
                     .or_else(|| library.album(page.id())?.thumb.clone())
             }
             Showing::Image(page) => page.read(cx).thumb(cx),
-            Showing::Albums | Showing::Compose(_) | Showing::Settings => None,
+            Showing::Albums | Showing::Compose(_) | Showing::Settings | Showing::Broadcast(_) => {
+                None
+            }
         };
         path.filter(|path| !path.is_empty())
     }
@@ -436,6 +443,7 @@ fn view(showing: &Showing, shell: &Shell) -> AnyView {
         Showing::Image(page) => page.clone().into(),
         Showing::Compose(page) => page.clone().into(),
         Showing::Settings => shell.settings.clone().into(),
+        Showing::Broadcast(page) => page.clone().into(),
     }
 }
 
