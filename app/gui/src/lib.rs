@@ -8,6 +8,7 @@
 
 pub mod album;
 pub mod albums;
+mod broadcast;
 pub mod compose;
 pub mod demo;
 pub mod image_page;

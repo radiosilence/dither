@@ -459,6 +459,10 @@ msgstr ""
 msgid "choose images"
 msgstr ""
 
+#: templates/album/viewer/body.html
+msgid "coarse"
+msgstr ""
+
 #: templates/accounts/outcome.html templates/album/page.html
 msgid "copy link"
 msgstr ""
@@ -484,6 +488,10 @@ msgid "description"
 msgstr ""
 
 #: templates/album/viewer/body.html
+msgid "dot size"
+msgstr ""
+
+#: templates/album/viewer/body.html
 msgid "download"
 msgstr ""
 
@@ -505,6 +513,10 @@ msgstr ""
 
 #: templates/live.html
 msgid "end broadcast"
+msgstr ""
+
+#: templates/album/viewer/body.html
+msgid "fine"
 msgstr ""
 
 #: templates/player.html

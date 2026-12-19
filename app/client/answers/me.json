@@ -12,6 +12,7 @@
   },
   "links": {
     "albums": "/api/albums",
+    "broadcast": null,
     "changes": "/api/changes",
     "delete": "/api/images/delete",
     "move": "/api/images/move",

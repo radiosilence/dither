@@ -110,6 +110,7 @@ pub fn router(state: AppState) -> Router {
         .route(paths::API_CHANGES, get(api::changes::changes));
     // Accounts: the admins' page and its actions.
     let admin = Router::new()
+        .route(paths::API_BROADCAST, get(live::details).post(live::change))
         .route(paths::BROADCAST, get(live::studio).post(live::change))
         .route(
             paths::ACCOUNTS,

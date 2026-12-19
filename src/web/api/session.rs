@@ -170,6 +170,8 @@ pub async fn me(State(state): State<AppState>, Extension(session): Extension<Ses
         version: env!("CARGO_PKG_VERSION").to_string(),
         public_url: state.config.public_url.clone(),
         links: MeLinks {
+            broadcast: (session.admin() && state.config.live.is_some())
+                .then(|| paths::API_BROADCAST.to_string()),
             albums: paths::API_ALBUMS.to_string(),
             move_images: paths::API_IMAGES_MOVE.to_string(),
             delete: paths::API_IMAGES_DELETE.to_string(),

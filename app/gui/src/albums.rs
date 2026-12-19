@@ -82,7 +82,9 @@ pub fn art(path: Option<&str>, side: Pixels, square: bool, window: &Window, cx: 
         };
     };
     let pixels = (f32::from(side) * window.scale_factor()).ceil() as u32;
-    pictures(cx).update(cx, |p, cx| p.art(path, pixels, square, cx))
+    pictures(cx).update(cx, |p, cx| {
+        p.art(path, pixels, square, Default::default(), cx)
+    })
 }
 
 /// A tile: its art over a line in `Control` and one in `Meta`.
@@ -179,6 +181,17 @@ impl Render for AlbumsPage {
                 Button::new("new-album", ButtonKind::Bordered)
                     .label("new album")
                     .on_click(|_, window, cx| new_album(window, cx)),
+            );
+        }
+        if library
+            .session
+            .as_ref()
+            .is_some_and(|s| s.me.links.broadcast.is_some())
+        {
+            header = header.action(
+                Button::new("broadcast", ButtonKind::Bordered)
+                    .label("live broadcast")
+                    .on_click(|_, _, cx| go(Route::Broadcast, cx)),
             );
         }
         let mut collection = Collection::new("albums", &self.width)

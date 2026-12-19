@@ -171,6 +171,9 @@ pub struct ImageOut {
     /// The name it was uploaded under.
     pub name: String,
     pub caption: String,
+    pub effect: String,
+    pub dot_size: u8,
+    pub set_effect: Option<String>,
     pub width: u32,
     pub height: u32,
     pub bytes: u64,
@@ -256,6 +259,7 @@ pub struct Me {
 /// and `/api/session`.
 #[derive(Debug, Serialize, Deserialize)]
 pub struct MeLinks {
+    pub broadcast: Option<String>,
     pub albums: String,
     #[serde(rename = "move")]
     pub move_images: String,
@@ -337,6 +341,9 @@ mod samples {
             ext: "mp4".into(),
             name: "clip.mov".into(),
             caption: "waves".into(),
+            effect: "original".into(),
+            dot_size: 4,
+            set_effect: None,
             width: 1920,
             height: 1080,
             bytes: 2048,
@@ -415,6 +422,7 @@ mod samples {
                     version: "9.8.7".into(),
                     public_url: "https://dither.test".into(),
                     links: MeLinks {
+                        broadcast: None,
                         albums: "/api/albums".into(),
                         move_images: "/api/images/move".into(),
                         delete: "/api/images/delete".into(),

@@ -6,7 +6,7 @@ An administrator can create one unlisted broadcast per server. The relay repacka
 
 1. Run a single dïther web process on 127.0.0.1:8080 with the usual storage settings, `LIVE_INGEST_URL=rtmp://127.0.0.1:1935` and `LIVE_PLAYER_URL=http://127.0.0.1:8888`.
 2. Run `mediamtx deploy/live/mediamtx.yml` with MediaMTX 1.22.1. Both media listeners and the control API bind to loopback. Reserve port 9997 for the relay on the same host. Keep the control API private.
-3. Sign in as an administrator. Open **live broadcast** on the albums page and create a broadcast. In OBS, select Custom in Settings → Stream. Copy the server and stream key into their respective fields, including the query string in the key. Use H.264, AAC and a two-second keyframe interval.
+3. Sign in as an administrator. Open **live broadcast** on the web, desktop or iOS albums page and create a broadcast. In OBS, select Custom in Settings → Stream. Copy the server and stream key into their respective fields, including the query string in the key. Use H.264, AAC and a two-second keyframe interval.
 4. Start streaming and open the player. Allow several seconds for the first segments. Share only the viewer link. Stop in OBS and end the broadcast in dïther.
 
 ## Remote viewers

@@ -106,6 +106,7 @@ pub struct Limits {
 #[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq, Serialize)]
 #[serde(default)]
 pub struct Links {
+    pub broadcast: Option<String>,
     pub albums: String,
     #[serde(rename = "move")]
     pub move_images: String,
@@ -195,6 +196,9 @@ pub struct Image {
     pub ext: String,
     pub name: String,
     pub caption: String,
+    pub effect: crate::effects::Effect,
+    pub dot_size: u8,
+    pub set_effect: Option<String>,
     pub width: u32,
     pub height: u32,
     pub bytes: u64,
@@ -299,6 +303,27 @@ pub struct NewAlbum {
     #[serde(rename = "api")]
     pub href: String,
     pub uploads: String,
+}
+
+/// Ephemeral broadcast details are never written to the library cache.
+#[derive(Deserialize)]
+pub struct Studio {
+    pub server: String,
+    pub busy: bool,
+    pub stream: Option<Broadcast>,
+}
+
+#[derive(Deserialize)]
+pub struct Broadcast {
+    pub id: String,
+    pub key: String,
+    pub watch: String,
+}
+
+pub enum StudioAction {
+    Read,
+    Create,
+    End(String),
 }
 
 /// The fields of an album to change, each only when given.
@@ -629,6 +654,19 @@ impl Client {
         Ok(Some(signed))
     }
 
+    pub fn studio(&self, me: &Me, action: StudioAction) -> Result<Studio> {
+        let path = me.links.broadcast.as_deref().ok_or(Error::NotFound)?;
+        let change = match action {
+            StudioAction::Read => None,
+            StudioAction::Create => Some(serde_json::json!({})),
+            StudioAction::End(id) => Some(serde_json::json!({"end":id})),
+        };
+        if let Some(body) = change {
+            self.act(reqwest::Method::POST, path, Some(&body))?;
+        }
+        self.get(path)
+    }
+
     pub fn albums(&self, me: &Me) -> Result<Albums> {
         self.get(&me.links.albums)
     }
@@ -672,6 +710,19 @@ impl Client {
             reqwest::Method::PUT,
             &album.set_cover,
             Some(&serde_json::json!({ "image": image })),
+        )
+    }
+
+    pub fn set_effect(
+        &self,
+        url: &str,
+        effect: crate::effects::Effect,
+        dot_size: u8,
+    ) -> Result<()> {
+        self.act(
+            reqwest::Method::POST,
+            url,
+            Some(&serde_json::json!({"effect":effect,"dot_size":dot_size})),
         )
     }
 

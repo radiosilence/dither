@@ -1,110 +1,69 @@
-// Each position in the camera's 4×4 matrix has three programmable cutoffs.
-// Use an evenly spaced Bayer ramp, with a green LCD tint for display.
-const bayer = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5];
-const pocket = [0x12251b, 0x396346, 0x90ae54, 0xdce98a];
-const clustered = [12, 5, 6, 13, 4, 0, 1, 7, 11, 3, 2, 8, 15, 10, 9, 14];
-const paper = [0x181714, 0xfff9ec];
-const cga = [0, 0x55ffff, 0xff55ff, 0xffffff];
-
-type RGB = [number, number, number];
-
-// Median cut on the ST's 512 possible colours, weighted by pixel frequency.
-function stPalette(data: Uint8ClampedArray) {
-  const colours = new Map<number, { rgb: RGB; count: number }>();
-  const level = (i: number) => Math.round((data[i] ?? 0) * 7 / 255);
-  for (let i = 0; i < data.length; i += 4) {
-    if (!data[i + 3]) continue;
-    const rgb: RGB = [level(i), level(i + 1), level(i + 2)];
-    const key = (rgb[0] << 6) | (rgb[1] << 3) | rgb[2];
-    const hit = colours.get(key);
-    if (hit) hit.count++;
-    else colours.set(key, { rgb, count: 1 });
-  }
-  if (!colours.size) return [];
-  const boxes = [[...colours.values()]];
-  while (boxes.length < 16) {
-    let widest = 0, axis = 0;
-    let chosen;
-    for (const box of boxes) {
-      for (const channel of [0, 1, 2]) {
-        const values = box.map(c => c.rgb[channel] ?? 0);
-        const range = Math.max(...values) - Math.min(...values);
-        if (range > widest) {
-          widest = range;
-          axis = channel;
-          chosen = box;
-        }
-      }
-    }
-    if (!chosen) break;
-    chosen.sort((a, b) => (a.rgb[axis] ?? 0) - (b.rgb[axis] ?? 0));
-    let half = chosen.reduce((n, c) => n + c.count, 0) / 2;
-    let split = 0;
-    while (half > 0 && split < chosen.length - 1) half -= chosen[split++]?.count ?? 0;
-    boxes.push(chosen.splice(split));
-  }
-  return boxes.map(box => {
-    const count = box.reduce((n, c) => n + c.count, 0);
-    const mean = (k: number) => box.reduce((n, c) => n + (c.rgb[k] ?? 0) * c.count, 0) / count;
-    const channel = (k: number) => Math.round(Math.round(mean(k)) * 255 / 7);
-    return (channel(0) << 16) | (channel(1) << 8) | channel(2);
-  });
-}
-
-export function dither(data: Uint8ClampedArray, width: number, preset: string) {
-  const palette = preset === "st" ? stPalette(data) : cga;
-  const colour = preset === "cga" || preset === "st";
-  const errors = colour ? new Float32Array(data.length) : null;
-  const stride = width * 4;
-  for (let i = 0; i < data.length; i += 4) {
-    if (!data[i + 3]) continue;
-    const x = (i / 4) % width;
-    const r = data[i] ?? 0, g = data[i + 1] ?? 0, b = data[i + 2] ?? 0;
-    let rgb = 0;
-    if (errors) {
-      const red = r + (errors[i] ?? 0), green = g + (errors[i + 1] ?? 0), blue = b + (errors[i + 2] ?? 0);
-      let best = Infinity;
-      for (const entry of palette) {
-        const distance = (red - (entry >> 16)) ** 2 + (green - ((entry >> 8) & 255)) ** 2 + (blue - (entry & 255)) ** 2;
-        if (distance < best) {
-          best = distance;
-          rgb = entry;
-        }
-      }
-      // Floyd–Steinberg, left to right. Transparent pixels absorb errors.
-      for (let k = 0; k < 3; k++) {
-        const p = i + k;
-        const error = ((data[p] ?? 0) + (errors[p] ?? 0) - ((rgb >> (16 - 8 * k)) & 255)) / 16;
-        if (x + 1 < width) errors[p + 4] = (errors[p + 4] ?? 0) + 7 * error;
-        if (i + stride >= data.length) continue;
-        if (x) errors[p + stride - 4] = (errors[p + stride - 4] ?? 0) + 3 * error;
-        errors[p + stride] = (errors[p + stride] ?? 0) + 5 * error;
-        if (x + 1 < width) errors[p + stride + 4] = (errors[p + stride + 4] ?? 0) + error;
-      }
-    } else {
-      const light = (54 * r + 183 * g + 19 * b) / (256 * 255);
-      const matrix = preset === "paper" ? clustered : bayer;
-      const threshold = ((matrix[(Math.floor(i / stride) % 4) * 4 + x % 4] ?? 0) + 0.5) / 16;
-      const ramp = preset === "pocket" ? pocket : paper;
-      rgb = ramp[Math.floor(light * (ramp.length - 1) + threshold)] ?? 0;
-    }
-    data[i] = rgb >> 16;
-    data[i + 1] = (rgb >> 8) & 255;
-    data[i + 2] = rgb & 255;
+function presetId(name: string) {
+  switch (name) {
+    case "pocket": return 1;
+    case "paper": return 2;
+    case "cga": return 3;
+    case "st": return 4;
+    default: return 0;
   }
 }
+
+export function filters(bytes: Uint8Array<ArrayBuffer>) {
+  const { memory, bounds, prepare, render } = new WebAssembly.Instance(new WebAssembly.Module(bytes)).exports;
+  if (!(memory instanceof WebAssembly.Memory) || typeof bounds !== "function" ||
+      typeof prepare !== "function" || typeof render !== "function") throw new Error("invalid filter module");
+  return {
+    size(name: string, dotSize = 4) {
+      const packed = Number(bounds(presetId(name), dotSize));
+      return { w: packed >>> 16, h: packed & 65535 };
+    },
+    dither(data: Uint8ClampedArray, width: number, name: string, dotSize = 4) {
+      const id = presetId(name);
+      const height = data.length / (width * 4);
+      if (!Number.isInteger(height) || !Number.isInteger(width)) throw new RangeError("invalid frame");
+      const ptr = Number(prepare(id, width, height, dotSize));
+      if (!ptr) throw new RangeError("frame outside preset bounds");
+      new Uint8Array(memory.buffer, ptr, data.length).set(data);
+      render(id, width);
+      // A Rust allocation may grow memory and detach the previous buffer.
+      data.set(new Uint8Array(memory.buffer, ptr, data.length));
+    },
+  };
+}
+
+let core: ReturnType<typeof filters> | undefined;
+
+// Nearest-neighbour reduction can drop whole rows of a repeating dot pattern.
+const sampling = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(entries => {
+  for (const { target, contentRect } of entries) {
+    if (!(target instanceof HTMLCanvasElement)) continue;
+    const reduce = contentRect.width * devicePixelRatio < target.width ||
+      contentRect.height * devicePixelRatio < target.height;
+    target.style.imageRendering = reduce ? "auto" : "pixelated";
+  }
+});
 
 function draw(img: HTMLImageElement) {
   const preset = img.dataset["effect"];
   const previous = img.nextElementSibling;
-  if (previous instanceof HTMLCanvasElement && previous.classList.contains("fx")) previous.remove();
+  if (previous instanceof HTMLCanvasElement && previous.classList.contains("fx")) {
+    sampling?.unobserve(previous);
+    previous.remove();
+  }
   img.hidden = false;
   if (!preset || preset === "original" || !img.complete || !img.naturalWidth) return;
   const canvas = document.createElement("canvas");
   canvas.className = img.classList.contains("tall") ? "fx tall" : "fx";
   canvas.setAttribute("role", "img");
   canvas.setAttribute("aria-label", img.alt || preset);
-  const [maxWidth, maxHeight]: [number, number] = preset === "paper" ? [512, 512] : preset === "pocket" ? [128, 112] : [320, 200];
+  try {
+    core ??= filters(Uint8Array.from(atob("__DITHER_WASM__"), c => c.charCodeAt(0)));
+  } catch {
+    return;
+  }
+  const dotSize = Number(img.dataset["dotSize"] ?? 4);
+  const { w: maxWidth, h: maxHeight } = core.size(preset, dotSize);
+  if (!maxWidth || !maxHeight) return;
   const scale = Math.min(1, maxWidth / img.naturalWidth, maxHeight / img.naturalHeight);
   canvas.width = Math.max(1, Math.round(img.naturalWidth * scale));
   canvas.height = Math.max(1, Math.round(img.naturalHeight * scale));
@@ -114,12 +73,13 @@ function draw(img: HTMLImageElement) {
     ctx.imageSmoothingQuality = "high";
     ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
     const pixels = ctx.getImageData(0, 0, canvas.width, canvas.height);
-    dither(pixels.data, canvas.width, preset);
+    core.dither(pixels.data, canvas.width, preset, dotSize);
     ctx.putImageData(pixels, 0, 0);
   } catch {
     return; // A browser that cannot read the canvas can still show the picture.
   }
   img.after(canvas);
+  sampling?.observe(canvas);
   img.hidden = true;
 }
 
@@ -128,7 +88,10 @@ function buttons(panel: HTMLElement, effect: string) {
     b.setAttribute("aria-pressed", String(b.dataset["preset"] === effect));
   }
   const save = panel.querySelector<HTMLButtonElement>("[data-save-effect]");
-  if (save) save.disabled = effect === panel.dataset["saved"];
+  const slider = panel.querySelector<HTMLInputElement>("input[name=dot_size]");
+  if (slider) slider.disabled = effect === "original";
+  const unchanged = effect === "original" || slider?.value === panel.dataset["savedSize"];
+  if (save) save.disabled = effect === panel.dataset["saved"] && unchanged;
 }
 
 function init() {
@@ -149,11 +112,28 @@ function init() {
     panel.dataset["ready"] = key ?? "";
     const saved = panel.dataset["saved"] ?? "original";
     img.dataset["effect"] = saved;
+    const slider = panel.querySelector<HTMLInputElement>("input[name=dot_size]");
+    img.dataset["dotSize"] = panel.dataset["savedSize"] ?? "4";
+    if (slider) slider.value = img.dataset["dotSize"];
     buttons(panel, saved);
     draw(img);
   }
   syncViewer();
   new MutationObserver(syncViewer).observe(viewer, { childList: true, subtree: true, attributes: true, attributeFilter: ["data-effects"] });
+  let frame = 0;
+  viewer.addEventListener("input", (event) => {
+    const slider = event.target;
+    if (!(slider instanceof HTMLInputElement) || slider.name !== "dot_size") return;
+    const panel = slider.closest<HTMLElement>("[data-effects]");
+    const img = viewer.querySelector<HTMLImageElement>("img[data-effect]");
+    if (!panel || !img || slider.disabled) return;
+    img.dataset["dotSize"] = slider.value;
+    const status = panel.querySelector("[role=status]");
+    if (status) status.textContent = "";
+    buttons(panel, img.dataset["effect"] ?? "original");
+    cancelAnimationFrame(frame);
+    frame = requestAnimationFrame(() => { if (img.isConnected) draw(img); });
+  });
   viewer.addEventListener("click", async (event) => {
     const button = event.target instanceof Element ? event.target.closest("button") : null;
     const panel = button?.closest<HTMLElement>("[data-effects]");
@@ -172,12 +152,18 @@ function init() {
     if (!button.hasAttribute("data-save-effect")) return;
     const effect = img.dataset["effect"] ?? "original";
     for (const b of panel.querySelectorAll("button")) b.disabled = true;
+    const slider = panel.querySelector<HTMLInputElement>("input[name=dot_size]");
+    const size = slider?.value ?? "4";
+    if (slider) slider.disabled = true;
     const response = await fetch(url, {
       method: "POST", headers: { "content-type": "application/json", "x-dither": "1" },
-      body: JSON.stringify({ effect }),
+      body: JSON.stringify({ effect, dot_size: Number(size) }),
     }).catch(() => null);
     if (panel.dataset["effects"] !== url) return;
-    if (response?.ok) panel.dataset["saved"] = effect;
+    if (response?.ok) {
+      panel.dataset["saved"] = effect;
+      panel.dataset["savedSize"] = size;
+    }
     if (status) status.textContent = panel.dataset[response?.ok ? "done" : "error"] ?? "";
     for (const b of panel.querySelectorAll("button")) b.disabled = false;
     buttons(panel, effect);

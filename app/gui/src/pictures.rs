@@ -12,6 +12,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use dither_client::cache::{Cache, PICTURES_BUDGET};
+use dither_client::effects::Effect;
 use koan_kit::app::image::RenderImage;
 use koan_kit::app::*;
 use koan_kit::components::{Arrival, CoverArt, TileSleeve};
@@ -43,13 +44,19 @@ const KEPT: usize = 600;
 /// How many pictures are kept on disk between trims of the kept pictures.
 const TRIM_EVERY: u32 = 200;
 
+#[derive(Clone, Copy, Default, PartialEq, Eq, Hash)]
+pub struct Filter {
+    pub effect: Effect,
+    pub dot_size: u8,
+}
+
 #[derive(Default)]
 pub struct Pictures {
     session: Option<Session>,
     /// The account's kept pictures.
     cache: Option<Cache>,
     demo: bool,
-    pictures: HashMap<(String, u32, bool), (Picture, u64)>,
+    pictures: HashMap<(String, u32, bool, Filter), (Picture, u64)>,
     used: u64,
     /// Pictures kept on disk since the last trim.
     kept: Arc<std::sync::atomic::AtomicU32>,
@@ -119,8 +126,15 @@ impl Pictures {
     /// The picture at `path`, decoded to fit a square of `side` pixels (or
     /// cut to fill it, as a tile's is, with `square`), once it has arrived;
     /// asked for now if it has not been.
-    pub fn art(&mut self, path: &str, side: u32, square: bool, cx: &mut Context<Self>) -> Art {
-        let (cover, arrival) = match self.picture(path, side, square, cx) {
+    pub fn art(
+        &mut self,
+        path: &str,
+        side: u32,
+        square: bool,
+        effect: Filter,
+        cx: &mut Context<Self>,
+    ) -> Art {
+        let (cover, arrival) = match self.picture(path, side, square, effect, cx) {
             Picture::Loading => (CoverArt::Loading, None),
             Picture::Ready(image, arrival) => (CoverArt::Image(image), arrival),
             Picture::Missing(_) => (CoverArt::Missing, None),
@@ -131,7 +145,8 @@ impl Pictures {
     /// The picture at `path` for the window's wash, once it has arrived;
     /// asked for now if it has not been.
     pub fn sleeve(&mut self, path: &str, cx: &mut Context<Self>) -> Option<Sleeve> {
-        let Picture::Ready(image, _) = self.picture(path, SIDE, false, cx) else {
+        let Picture::Ready(image, _) = self.picture(path, SIDE, false, Filter::default(), cx)
+        else {
             return None;
         };
         let size = image.size(0);
@@ -150,16 +165,26 @@ impl Pictures {
     /// stage, asking for nothing.
     pub fn held(&self, path: &str, side: u32, square: bool) -> Option<Arc<RenderImage>> {
         let side = side.next_power_of_two().clamp(64, 4096);
-        match self.pictures.get(&(path.to_string(), side, square)) {
+        match self
+            .pictures
+            .get(&(path.to_string(), side, square, Filter::default()))
+        {
             Some((Picture::Ready(image, _), _)) => Some(image.clone()),
             _ => None,
         }
     }
 
-    fn picture(&mut self, path: &str, side: u32, square: bool, cx: &mut Context<Self>) -> Picture {
+    fn picture(
+        &mut self,
+        path: &str,
+        side: u32,
+        square: bool,
+        effect: Filter,
+        cx: &mut Context<Self>,
+    ) -> Picture {
         // Sizes in steps, so a window being resized asks for few.
         let side = side.next_power_of_two().clamp(64, 4096);
-        let key = (path.to_string(), side, square);
+        let key = (path.to_string(), side, square, effect);
         self.used += 1;
         if let Some((picture, used)) = self.pictures.get_mut(&key) {
             *used = self.used;
@@ -173,6 +198,12 @@ impl Pictures {
                 Picture::Missing(Some(at)) if at.elapsed() >= RETRY => {}
                 _ => return picture.clone(),
             }
+        }
+        // Keep only the most recent grid while dragging the size slider.
+        if effect.effect != Effect::Original {
+            self.pictures.retain(|(source, _, _, other), _| {
+                source != path || other.effect == Effect::Original || *other == effect
+            });
         }
         if self.pictures.len() >= KEPT {
             let mut by_age: Vec<_> = self
@@ -198,7 +229,7 @@ impl Pictures {
             let decoded = blocking(move || {
                 if demo {
                     return crate::demo::picture(&path)
-                        .and_then(|b| decode(&b, side, square))
+                        .and_then(|b| decode(&b, side, square, effect))
                         .map(Arc::new)
                         .ok_or(None);
                 }
@@ -207,14 +238,14 @@ impl Pictures {
                 if let Some(image) = cache
                     .as_ref()
                     .and_then(|c| c.picture(&path))
-                    .and_then(|b| decode(&b, side, square))
+                    .and_then(|b| decode(&b, side, square, effect))
                 {
                     return Ok(Arc::new(image));
                 }
                 let bytes = session
                     .and_then(|s| s.client.fetch(&path).ok())
                     .ok_or(Some(Instant::now()))?;
-                let image = decode(&bytes, side, square).ok_or(None)?;
+                let image = decode(&bytes, side, square, effect).ok_or(None)?;
                 if let Some(cache) = &cache {
                     cache.keep_picture(&path, &bytes);
                     use std::sync::atomic::Ordering;
@@ -293,7 +324,7 @@ impl Pictures {
 /// `bytes` as the renderer takes a picture: its first frame, no larger than
 /// `side` on its longer side (or cut to its middle square, with `square`), in
 /// BGRA.
-pub fn decode(bytes: &[u8], side: u32, square: bool) -> Option<RenderImage> {
+fn decode(bytes: &[u8], side: u32, square: bool, effect: Filter) -> Option<RenderImage> {
     let mut picture = ::image::load_from_memory(bytes).ok()?;
     if square {
         let short = picture.width().min(picture.height());
@@ -303,6 +334,24 @@ pub fn decode(bytes: &[u8], side: u32, square: bool) -> Option<RenderImage> {
             short,
             short,
         );
+    }
+    if let Some((w, h)) = effect.effect.bounds(effect.dot_size) {
+        if picture.width() > w || picture.height() > h {
+            picture = picture.resize(w, h, ::image::imageops::FilterType::Triangle);
+        }
+        let mut rgba = picture.into_rgba8();
+        let width = rgba.width() as usize;
+        effect.effect.apply(rgba.as_mut(), width);
+        picture = ::image::DynamicImage::ImageRgba8(rgba);
+        let long = picture.width().max(picture.height());
+        let scale = (side.min(2048) / long).max(1);
+        if scale > 1 {
+            picture = picture.resize_exact(
+                picture.width() * scale,
+                picture.height() * scale,
+                ::image::imageops::FilterType::Nearest,
+            );
+        }
     }
     let picture = if picture.width().max(picture.height()) > side {
         picture.thumbnail(side, side)

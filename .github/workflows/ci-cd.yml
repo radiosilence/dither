@@ -150,14 +150,14 @@ jobs:
             printf '%s\n' "$files" | sed 's/^/  /'
             # Anything cargo compiles or that decides how. The server embeds
             # its templates and assets, so they are Rust too.
-            touches '^(src|templates|assets|browser|migrations|locales)/|^build\.rs$|^Cargo\.(toml|lock)$|^\.cargo/|^rust-toolchain'"$github" || rust=false
+            touches '^(src|templates|assets|browser|app/effects|migrations|locales)/|^build\.rs$|^Cargo\.(toml|lock)$|^\.cargo/|^rust-toolchain'"$github" || rust=false
             # The compiled stylesheet: its sources, everything Tailwind reads
             # class names from, the output itself, the recipe and tool pins
             # that build it, and Cargo.lock, which names the koan-kit-web
             # release whose stylesheet it imports. The mise-tasks/ and mise.toml
             # reach no other job: the Rust and Node jobs install their
             # toolchains themselves.
-            touches '^(styles|templates|src|assets|browser)/|^mise-tasks/|^mise\.toml$|^Cargo\.lock$'"$github" || web=false
+            touches '^(styles|templates|src|assets|browser|app/effects|tests)/|^mise-tasks/|^mise\.toml$|^Cargo\.lock$'"$github" || web=false
             touches '^deploy/pulumi/'"$github" || package=false
             # The app: a Cargo workspace of its own, sharing nothing with the
             # server's build but the API it speaks.
@@ -255,6 +255,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # stable
         with:
           toolchain: stable
+          targets: wasm32-unknown-unknown
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
@@ -286,6 +287,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # stable
         with:
           toolchain: stable
+          targets: wasm32-unknown-unknown
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
@@ -411,6 +413,7 @@ jobs:
       - uses: jdx/mise-action@6be3c7ed4c21d4f76b208d351d95aac273ebb76d # v5.2.4
         with:
           install_args: github:microsoft/typescript-go
+      - run: rustup target add wasm32-unknown-unknown
       - run: mise run js
 
   # The crate, the app, the Pulumi package and the image it deploys share one
@@ -463,7 +466,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # stable
         with:
           toolchain: stable
-          targets: ${{ matrix.target }}
+          targets: ${{ matrix.target }},wasm32-unknown-unknown
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}

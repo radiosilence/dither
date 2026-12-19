@@ -12,8 +12,6 @@
 //! enough is its own preview, so it plays where previews do. A video's page
 //! names the file that plays as `og:video` and a frame as its picture.
 
-use std::sync::LazyLock;
-
 use askama::Template;
 use askama_datastar::Csp;
 use axum::extract::{Path, State};
@@ -29,48 +27,34 @@ use crate::metrics::{self, Served};
 use crate::web::layout::{Helpers as _, human, wash, wash_url};
 use crate::web::{AppState, paths};
 
-/// Only albums accepting hearts can post a reaction to this origin.
-fn public_policy(needs: Needs) -> HeaderValue {
-    let policy = Csp::new().deny("default-src").deny("form-action");
-    let policy = match needs {
-        Needs::Hearts | Needs::HeartsVideo => policy.allow("connect-src", "'self'"),
-        _ => policy.deny("connect-src"),
-    };
-    match needs {
-        Needs::Nothing => policy.deny("script-src"),
-        Needs::Wash | Needs::Hearts => policy,
-        Needs::Player | Needs::HeartsVideo => policy.allow("media-src", "'self'"),
-    }
-    .header_value()
-}
-static CSP_HEARTS: LazyLock<HeaderValue> = LazyLock::new(|| public_policy(Needs::Hearts));
-static CSP_HEARTS_VIDEO: LazyLock<HeaderValue> =
-    LazyLock::new(|| public_policy(Needs::HeartsVideo));
-static CSP_PUBLIC: LazyLock<HeaderValue> = LazyLock::new(|| public_policy(Needs::Nothing));
-static CSP_PUBLIC_WASH: LazyLock<HeaderValue> = LazyLock::new(|| public_policy(Needs::Wash));
-static CSP_PUBLIC_VIDEO: LazyLock<HeaderValue> = LazyLock::new(|| public_policy(Needs::Player));
-
-/// What a public page runs.
-#[derive(Clone, Copy)]
-pub(super) enum Needs {
-    Nothing,
-    Hearts,
-    HeartsVideo,
-    /// The wash or effect script.
-    Wash,
-    /// The player's script, and the wash's where it has that too.
-    Player,
+#[derive(Default)]
+pub(super) struct Needs {
+    wash: bool,
+    video: bool,
+    hearts: bool,
+    effects: bool,
 }
 
 impl Needs {
-    fn of(video: bool, follows: bool) -> Self {
-        match (video, follows) {
-            (true, _) => Self::Player,
-            (false, true) => Self::Wash,
-            (false, false) => Self::Nothing,
+    fn policy(&self) -> HeaderValue {
+        let mut policy = Csp::new().deny("default-src").deny("form-action");
+        policy = if self.hearts {
+            policy.allow("connect-src", "'self'")
+        } else {
+            policy.deny("connect-src")
+        };
+        if self.video {
+            policy = policy.allow("media-src", "'self'");
         }
+        if self.effects {
+            policy = policy.allow("script-src", "'wasm-unsafe-eval'");
+        } else if !self.wash && !self.video && !self.hearts {
+            policy = policy.deny("script-src");
+        }
+        policy.header_value()
     }
 }
+
 /// An animated picture up to this size is its own `og:image`, so it plays in
 /// the previews that play one (X's limit is 5 MB).
 const OG_ANIMATED_MAX: u64 = 5_000_000;
@@ -91,6 +75,7 @@ pub struct Pic {
     /// The caption's words without its Markdown, for alt text.
     pub caption: String,
     pub effect: String,
+    pub dot_size: u8,
     /// The caption drawn from its Markdown.
     pub caption_html: askama_datastar::Html,
     /// Portrait: drawn narrower in an album, so it fits a screen.
@@ -121,6 +106,7 @@ impl Pic {
             width: i.width,
             height: i.height,
             effect: i.effect.clone(),
+            dot_size: i.dot_size,
             caption: crate::markdown::plain(&i.caption),
             caption_html: crate::markdown::html(&i.caption),
             tall: u64::from(i.height) * 20 > u64::from(i.width) * 23,
@@ -254,20 +240,13 @@ struct Landing;
 crate::i18n::translated!(AlbumPage, ImagePage, Missing, Landing);
 
 pub(super) fn page(html: String, private: bool, needs: Needs) -> Response {
-    let cache = if private || matches!(needs, Needs::Hearts | Needs::HeartsVideo) {
+    let cache = if private || needs.hearts {
         "private, no-store"
     } else {
         "public, max-age=60"
     };
-    let policy = match needs {
-        Needs::Hearts => &CSP_HEARTS,
-        Needs::HeartsVideo => &CSP_HEARTS_VIDEO,
-        Needs::Nothing => &CSP_PUBLIC,
-        Needs::Wash => &CSP_PUBLIC_WASH,
-        Needs::Player => &CSP_PUBLIC_VIDEO,
-    };
     (
-        [(header::CONTENT_SECURITY_POLICY, HeaderValue::clone(policy))],
+        [(header::CONTENT_SECURITY_POLICY, needs.policy())],
         [
             (header::CACHE_CONTROL, cache),
             (header::HeaderName::from_static("x-robots-tag"), "noindex"),
@@ -284,7 +263,11 @@ pub(super) fn page(html: String, private: bool, needs: Needs) -> Response {
 /// The public domain's front page, which says nothing: a name there would
 /// be a thread from the domain back to whoever runs it.
 pub async fn landing() -> Response {
-    page(Landing.render().unwrap_or_default(), false, Needs::Nothing)
+    page(
+        Landing.render().unwrap_or_default(),
+        false,
+        Needs::default(),
+    )
 }
 
 /// Anonymous feedback carries no text, credentials or stored visitor identity.
@@ -358,11 +341,11 @@ pub async fn album(
     let video = images.iter().any(Image::is_video);
     let follows = images.iter().filter(|i| i.wash.is_some()).count() > 1;
     let reacts = album.accepts_hearts && !album.private;
-    let effects = reacts || images.iter().any(|i| i.effect != "original");
+    let effects = images.iter().any(|i| i.effect != "original");
     let html = AlbumPage {
         heart: reacts.then(|| paths::heart(&id)),
         hearts: album.hearts,
-        effects,
+        effects: reacts || effects,
         og,
         wash: wash(cover),
         cover_wash: cover.and_then(wash_url),
@@ -380,10 +363,11 @@ pub async fn album(
             page(
                 html,
                 album.private,
-                match (reacts, video) {
-                    (true, true) => Needs::HeartsVideo,
-                    (true, false) => Needs::Hearts,
-                    _ => Needs::of(video, follows || effects),
+                Needs {
+                    video,
+                    wash: follows,
+                    hearts: reacts,
+                    effects,
                 },
             ),
             &album,
@@ -473,7 +457,15 @@ async fn image_page(state: &AppState, headers: &HeaderMap, id: &str) -> Response
         Ok(html) => {
             let video = image.is_video();
             counted(
-                page(html, album.private, Needs::of(video, effects)),
+                page(
+                    html,
+                    album.private,
+                    Needs {
+                        video,
+                        effects,
+                        ..Needs::default()
+                    },
+                ),
                 &album,
                 Some(id),
                 Served::Page,

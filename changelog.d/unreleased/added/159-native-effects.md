@@ -1,0 +1,1 @@
+- **Picture effects on desktop and iOS.** Preview and save the web presets. All three viewers offer a dot size slider with a finer default. Existing shared pictures retain their grid. Administrators can manage OBS broadcasts in the app on servers with a relay.

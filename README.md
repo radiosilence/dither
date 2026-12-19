@@ -241,7 +241,9 @@ Node. Each change adds a [changelog fragment](changelog.d/README.md).
 
 ## Picture effects
 
-Open a still picture in the web viewer to preview four effects. Pocket uses four greens, newsprint uses two inks, CGA uses the bright cyan and magenta palette, and ST selects up to 16 colours from 512. Save the effect to show it on the shared album and picture pages. Save original to remove it. Direct file links, downloads and social previews keep the original colours. Videos and animations play as uploaded.
+Source builds require `rustup target add wasm32-unknown-unknown` for the shared Rust filters.
+
+Open a still picture on the web, desktop or iOS to preview four effects. Pocket uses four greens, newsprint uses two inks, CGA uses the bright cyan and magenta palette, and ST selects up to 16 colours from 512. Save the effect to show it on the shared album and picture pages. Save original to remove it. Direct file links, downloads and social previews keep the original colours. Videos and animations play as uploaded.
 
 ## Album hearts
 
@@ -252,3 +254,7 @@ On iOS and desktop, open a public album to see its heart count and toggle *allow
 ## Live video
 
 [Broadcast from OBS](docs/live.md) through a separate MediaMTX relay. This is disabled until both `LIVE_INGEST_URL` and `LIVE_PLAYER_URL` are configured.
+
+Drag the dot size slider from fine to coarse before saving. New effects start with dots half the previous size. Existing shared pictures keep their saved appearance.
+
+Administrators can manage [live broadcasts](docs/live.md) from the albums page on web, desktop and iOS when a relay is configured. OBS sends the stream.

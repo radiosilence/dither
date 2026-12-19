@@ -7,6 +7,7 @@ license.workspace = true
 publish = false
 
 [dependencies]
+dither-effects = { path = "../effects" }
 dirs = "6"
 figment = { version = "0.10", features = ["toml", "env"] }
 fastrand = "2"

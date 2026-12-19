@@ -15,7 +15,7 @@
     {% else if let Some(why) = failure %}
     <div class="stage-wait bad">{{ kit::icon::WARNING.svg(22) }}<p>{% call m::failure(why) %}{% endcall %}</p></div>
     {% else %}
-    <img data-effect="{{ effect }}" src="{{ src }}" width="{{ width }}" height="{{ height }}" alt="{{ alt }}" decoding="async" draggable="false">
+    <img data-dot-size="{{ dot_size }}" data-effect="{{ effect }}" src="{{ src }}" width="{{ width }}" height="{{ height }}" alt="{{ alt }}" decoding="async" draggable="false">
     {% endif %}
     {% if let Some(p) = prev.as_ref() %}{{ kit::Button::over(__("previous image")).icon_only(kit::icon::CHEVRON_LEFT).get(self.view_url(p)).class("nav prev").data("key", "ArrowLeft") }}{% endif %}
     {% if let Some(n) = next.as_ref() %}{{ kit::Button::over(__("next image")).icon_only(kit::icon::CHEVRON_RIGHT).get(self.view_url(n)).class("nav next").data("key", "ArrowRight") }}{% endif %}
@@ -25,13 +25,18 @@
         has been typed in keeps what was typed, whatever the new one holds.
         Leaving it, as moving on does, saves at once. -#}
     {% if !video && !animated %}
-    <div class="effects compact" data-effects="{{ crate::web::paths::effect(id) }}" data-saved="{{ effect }}" data-error="{{ __("Could not save the effect. Try again.") }}" data-done="{{ __("effect saved") }}">
+    <div class="effects compact" data-effects="{{ crate::web::paths::effect(id) }}" data-saved="{{ effect }}" data-saved-size="{{ dot_size }}" data-error="{{ __("Could not save the effect. Try again.") }}" data-done="{{ __("effect saved") }}">
       <div class="flex flex-wrap gap-2" role="group" aria-label="{{ __("picture effect") }}">
         {{ kit::Button::bordered(__("original")).data("preset", "original") }}
         {{ kit::Button::bordered(__("pocket")).data("preset", "pocket") }}
         {{ kit::Button::bordered(__("newsprint")).data("preset", "paper") }}
         {{ kit::Button::bordered(__("CGA")).data("preset", "cga") }}
         {{ kit::Button::bordered(__("ST")).data("preset", "st") }}
+      </div>
+      <div class="flex items-center gap-2 text-fine" data-dot-control>
+        <span>{{ __("fine") }}</span>
+        {{ kit::Slider::new(__("dot size")).name("dot_size").min(2).max(16).step(1).value(dot_size as i32) }}
+        <span>{{ __("coarse") }}</span>
       </div>
       <div class="flex items-center gap-2">
         {{ kit::Button::primary(__("save effect")).data("save-effect", "") }}

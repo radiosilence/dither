@@ -64,7 +64,7 @@ pub(super) fn counted(
 /// link is handed out before it is ready), and a shared cache keys neither.
 pub async fn not_found() -> Response {
     let html = Missing.render().unwrap_or_default();
-    let mut response = page(html, false, Needs::Nothing);
+    let mut response = page(html, false, Needs::default());
     *response.status_mut() = StatusCode::NOT_FOUND;
     response
         .headers_mut()
