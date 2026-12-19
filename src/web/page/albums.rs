@@ -21,6 +21,7 @@ pub(in crate::web) struct Albums;
 #[derive(Template)]
 #[template(path = "albums/page.html")]
 struct AlbumsPage {
+    broadcasts: bool,
     shell: Shell,
     list: Html,
     usage: Html,
@@ -103,6 +104,7 @@ impl Page for Albums {
     async fn body(s: &AppState, session: &Session, (): ()) -> AppResult<Body> {
         let (list, usage) = regions(s, &session.username).await?;
         Ok(Body::of(&AlbumsPage {
+            broadcasts: session.admin() && s.config.live.is_some(),
             shell: Shell::of(s),
             list: list.draw(),
             usage: usage.draw(),

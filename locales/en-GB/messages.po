@@ -100,6 +100,10 @@ msgstr ""
 msgid "Add a description"
 msgstr ""
 
+#: templates/live.html
+msgid "Another broadcast is using this server."
+msgstr ""
+
 #: templates/album/viewer/body.html
 msgid "CGA"
 msgstr ""
@@ -124,6 +128,10 @@ msgstr ""
 msgid "Could not send a heart. Try again later."
 msgstr ""
 
+#: templates/live.html
+msgid "Could not update this broadcast. Reload and try again."
+msgstr ""
+
 #: templates/album/failed.html
 msgid "Couldn't delete it."
 msgid_plural "Couldn't delete them."
@@ -140,6 +148,11 @@ msgstr ""
 
 #: templates/layout.html
 msgid "Couldn't save the new order; reload to see the album as it is."
+msgstr ""
+
+#: templates/live.html
+msgid ""
+"Create an unlisted stream for up to two hours. The server keeps no recording."
 msgstr ""
 
 #: templates/accounts/list.html
@@ -181,6 +194,12 @@ msgstr ""
 
 #: templates/layout.html
 msgid "HEIC isn't supported yet: export it as JPEG"
+msgstr ""
+
+#: templates/live.html
+msgid ""
+"In OBS, select Custom and use H.264 video with AAC audio. Keep the key "
+"private."
 msgstr ""
 
 #: templates/macros.html
@@ -278,6 +297,18 @@ msgstr ""
 
 #: templates/account/page.html
 msgid "Signed in as %{name}."
+msgstr ""
+
+#: templates/live.html
+msgid ""
+"Start streaming in OBS, then open the player to check the picture. Anyone "
+"with this link can watch."
+msgstr ""
+
+#: templates/live.html
+msgid ""
+"Stop streaming in OBS before ending the broadcast. Ending it invalidates "
+"both links."
 msgstr ""
 
 #: templates/accounts/problems.html
@@ -436,6 +467,10 @@ msgstr ""
 msgid "couldn't process"
 msgstr ""
 
+#: templates/live.html
+msgid "create broadcast"
+msgstr ""
+
 #: templates/account/page.html
 msgid "current password"
 msgstr ""
@@ -466,6 +501,10 @@ msgstr ""
 
 #: templates/album/viewer/body.html
 msgid "effect saved"
+msgstr ""
+
+#: templates/live.html
+msgid "end broadcast"
 msgstr ""
 
 #: templates/player.html
@@ -510,6 +549,10 @@ msgstr ""
 
 #: templates/album/views.html
 msgid "linked from"
+msgstr ""
+
+#: templates/albums/page.html templates/live.html
+msgid "live broadcast"
 msgstr ""
 
 #: templates/accounts/page.html
@@ -562,6 +605,10 @@ msgstr ""
 
 #: templates/layout.html
 msgid "of %{total}"
+msgstr ""
+
+#: templates/live.html
+msgid "open player"
 msgstr ""
 
 #: templates/album/moved.html
@@ -660,6 +707,10 @@ msgstr ""
 msgid "send a heart"
 msgstr ""
 
+#: templates/live.html
+msgid "server"
+msgstr ""
+
 #: templates/sign/setup.html
 msgid "set up"
 msgstr ""
@@ -686,6 +737,10 @@ msgstr ""
 
 #: templates/layout.html
 msgid "skip to content"
+msgstr ""
+
+#: templates/live.html
+msgid "stream key"
 msgstr ""
 
 #: templates/layout.html
@@ -738,6 +793,10 @@ msgstr ""
 
 #: templates/album/grid.html
 msgid "video"
+msgstr ""
+
+#: templates/live.html
+msgid "viewer link"
 msgstr ""
 
 #: templates/player.html

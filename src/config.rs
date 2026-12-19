@@ -56,6 +56,7 @@ pub struct Workers {
 }
 
 pub struct Config {
+    pub live: Option<crate::web::live::Relay>,
     pub bind_addr: String,
     /// `/metrics`, on a port of its own so the scraper is let in without
     /// reaching the app. Unset, there is none.
@@ -213,6 +214,34 @@ impl Config {
         Ok(Self {
             bind_addr,
             metrics_addr: var("METRICS_ADDR"),
+            live: match (var("LIVE_INGEST_URL"), var("LIVE_PLAYER_URL")) {
+                (None, None) => None,
+                (Some(ingest), Some(player)) => {
+                    for (value, scheme) in [(&ingest, "rtmp"), (&player, "http")] {
+                        let url = url::Url::parse(value)?;
+                        let local =
+                            matches!(url.host_str(), Some("127.0.0.1" | "localhost" | "[::1]"));
+                        if !(url.scheme() == format!("{scheme}s")
+                            || (local && url.scheme() == scheme))
+                            || url.host_str().is_none()
+                            || !url.username().is_empty()
+                            || url.password().is_some()
+                            || !matches!(url.path(), "" | "/")
+                            || url.query().is_some()
+                            || url.fragment().is_some()
+                        {
+                            bail!(
+                                "live relay requires RTMPS and HTTPS origins (plain transport only on loopback)"
+                            );
+                        }
+                    }
+                    Some(crate::web::live::Relay::new(
+                        ingest.trim_end_matches('/').to_owned(),
+                        player.trim_end_matches('/').to_owned(),
+                    ))
+                }
+                _ => bail!("set both LIVE_INGEST_URL and LIVE_PLAYER_URL"),
+            },
             app_url,
             public_url,
             state_dir,
@@ -284,6 +313,7 @@ impl Config {
         Self {
             bind_addr: "127.0.0.1:0".into(),
             metrics_addr: None,
+            live: None,
             app_url: "http://app.test".into(),
             public_url: "http://app.test".into(),
             state_dir,

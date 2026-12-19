@@ -248,3 +248,7 @@ Open a still picture in the web viewer to preview four effects. Pocket uses four
 Turn on *allow hearts* to let visitors send a heart from a shared album. The album shows the total. Private albums never accept hearts. Switching hearts off hides the public count and preserves it for the owner. The browser remembers a tap locally. The count measures reactions, not unique visitors.
 
 On iOS and desktop, open a public album to see its heart count and toggle *allow hearts*. The control appears when the server supports reactions. Visitors send hearts on the shared page.
+
+## Live video
+
+[Broadcast from OBS](docs/live.md) through a separate MediaMTX relay. This is disabled until both `LIVE_INGEST_URL` and `LIVE_PLAYER_URL` are configured.

@@ -390,3 +390,9 @@ and the formatting of numbers, sizes and times are not translated.
 ## Album hearts
 
 An album accepts anonymous hearts only when the owner opts in and the album is public. The database checks both conditions in the increment. This route works on the public domain without cookies and requires the marked request header and an origin check. It has a separate limit of 20 requests per network per minute. The database stores a count. Only pages accepting hearts allow same-origin connections in their public content policy.
+
+## Live video
+
+A single in-memory broadcast slot belongs to the creating admin. MediaMTX asks the app about each publishing or viewing request. The stream path identifies the unlisted audience, and publishing also requires a separate random key. The relay holds the rolling HLS window in memory. Neither the worker queue nor object storage handles live media.
+
+HLS readers retain their authorisation across requests. The server disconnects publishers whose paths have expired through the local relay control API. A per-process credential authorises those API calls through the same callback.

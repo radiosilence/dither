@@ -4,6 +4,9 @@
 //! Ids reach here checked by `id::valid` or made by dither, so none needs
 //! escaping.
 
+pub const BROADCAST: &str = "/broadcast";
+pub const RELAY_AUTH: &str = "/relay/authorize";
+
 // Public pages and files.
 
 pub const HEART: &str = "/a/{id}/heart";

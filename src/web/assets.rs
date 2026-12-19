@@ -37,6 +37,15 @@ static JOIN_JS: Asset = Asset::new(
     include_bytes!(concat!(env!("OUT_DIR"), "/join.js")),
     "text/javascript; charset=utf-8",
 );
+static LIVE_JS: Asset = Asset::new(
+    include_bytes!(concat!(env!("OUT_DIR"), "/live.js")),
+    "text/javascript; charset=utf-8",
+);
+
+pub fn live_js_url() -> String {
+    LIVE_JS.url("/assets/live.js")
+}
+
 static ICON_SVG: Asset = Asset::new(include_bytes!("../../assets/icon.svg"), "image/svg+xml");
 static ICON_PNG: Asset = Asset::new(include_bytes!("../../assets/icon-180.png"), "image/png");
 
@@ -70,6 +79,7 @@ pub async fn serve(Path(name): Path<String>, RawQuery(query): RawQuery) -> Respo
         "app.js" => &APP_JS,
         "effects.js" => &EFFECTS_JS,
         "player.js" => &PLAYER_JS,
+        "live.js" => &LIVE_JS,
         "join.js" => &JOIN_JS,
         "icon.svg" => &ICON_SVG,
         "icon-180.png" => &ICON_PNG,
