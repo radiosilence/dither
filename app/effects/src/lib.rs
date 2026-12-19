@@ -1,15 +1,20 @@
-//! The still-picture filters in browser/effects.ts, operating on straight RGBA.
-use serde::{Deserialize, Serialize};
+//! Still-image filters for the native viewer and WebAssembly, on straight RGBA.
+#[cfg(target_arch = "wasm32")]
+mod wasm;
 
-#[derive(Debug, Clone, Copy, Default, Hash, PartialEq, Eq, Deserialize, Serialize)]
-#[serde(rename_all = "lowercase")]
+#[derive(Debug, Clone, Copy, Default, Hash, PartialEq, Eq)]
+#[cfg_attr(
+    not(target_arch = "wasm32"),
+    derive(serde::Deserialize, serde::Serialize),
+    serde(rename_all = "lowercase")
+)]
 pub enum Effect {
     Pocket,
     Paper,
     Cga,
     St,
     #[default]
-    #[serde(other)]
+    #[cfg_attr(not(target_arch = "wasm32"), serde(other))]
     Original,
 }
 

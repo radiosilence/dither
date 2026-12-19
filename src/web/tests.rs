@@ -1878,6 +1878,12 @@ async fn a_picture_effect_is_reversible_and_leaves_the_file_alone() {
         );
         for page in [paths::public_album(&album), paths::image_page(&id)] {
             let shown = app.get_anonymous(&page).await;
+            assert_eq!(
+                shown
+                    .header("content-security-policy")
+                    .contains("'wasm-unsafe-eval'"),
+                preset != "original"
+            );
             assert!(shown.text().contains(&format!("data-effect=\"{preset}\"")));
             assert_eq!(
                 shown.text().contains("/assets/effects.js"),

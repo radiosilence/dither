@@ -2,7 +2,7 @@
 # of the server's lockfile, its audit and its container build.
 [workspace]
 resolver = "3"
-members = ["client", "gui"]
+members = ["client", "gui", "effects"]
 
 [workspace.package]
 # The server's: the two are released together (`mise run versions`).

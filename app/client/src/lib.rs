@@ -19,7 +19,7 @@ pub mod api;
 pub mod cache;
 pub mod changes;
 pub mod config;
-pub mod effects;
+pub use dither_effects as effects;
 pub mod encode;
 #[cfg(target_os = "ios")]
 mod imageio;

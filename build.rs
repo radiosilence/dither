@@ -16,6 +16,26 @@ use oxc::transformer::{TransformOptions, Transformer};
 fn main() {
     let src = Path::new("browser");
     let out = std::env::var("OUT_DIR").expect("cargo sets OUT_DIR");
+    println!("cargo:rerun-if-changed=app/effects/src");
+    let wasm = Path::new(&out).join("effects.wasm");
+    let compiled = std::process::Command::new(std::env::var_os("RUSTC").unwrap())
+        .args([
+            "--edition=2024",
+            "--crate-type=cdylib",
+            "--target=wasm32-unknown-unknown",
+            "-Copt-level=s",
+            "-Cpanic=abort",
+            "-Cstrip=symbols",
+            "app/effects/src/lib.rs",
+            "-o",
+        ])
+        .arg(&wasm)
+        .status()
+        .expect("run rustc for the browser filters");
+    assert!(
+        compiled.success(),
+        "install the browser target with rustup target add wasm32-unknown-unknown"
+    );
     println!("cargo:rerun-if-changed=browser");
     let mut names: Vec<_> = std::fs::read_dir(src)
         .expect("browser/ is readable")
@@ -33,6 +53,14 @@ fn main() {
         println!("cargo:rerun-if-changed={}", path.display());
         let ts = std::fs::read_to_string(&path).expect("a script is readable");
         let js = strip(&path, &ts).unwrap_or_else(|e| panic!("{e}"));
+        let js = if name == "effects.ts" {
+            use base64::Engine as _;
+            let encoded =
+                base64::engine::general_purpose::STANDARD.encode(std::fs::read(&wasm).unwrap());
+            js.replace("__DITHER_WASM__", &encoded)
+        } else {
+            js
+        };
         std::fs::write(Path::new(&out).join(name.replace(".ts", ".js")), js)
             .expect("OUT_DIR is writable");
     }
