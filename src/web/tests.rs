@@ -1856,3 +1856,82 @@ async fn the_selection_sends_the_images_ticked() {
     assert_eq!(deleted.status, StatusCode::OK, "{}", deleted.text());
     assert!(app.state.db.images(&album).await.unwrap().is_empty());
 }
+
+#[tokio::test]
+async fn a_picture_effect_is_reversible_and_leaves_the_file_alone() {
+    let app = app().await;
+    let (album, done) = app.upload(&[&jpeg(60, 40)]).await;
+    let id = image_id(&done[0]);
+    let url = paths::effect(&id);
+    let file = paths::original(&id, "jpg");
+    let original = app.get_anonymous(&file).await;
+    assert_eq!(original.status, StatusCode::OK);
+    assert_eq!(
+        app.post(&url, json!({"effect":"unknown"})).await.status,
+        StatusCode::BAD_REQUEST
+    );
+    assert!(!app.state.db.set_effect("bob", &id, "paper").await.unwrap());
+    for preset in ["pocket", "st", "cga", "paper", "original"] {
+        assert_eq!(
+            app.post(&url, json!({"effect":preset})).await.status,
+            StatusCode::NO_CONTENT
+        );
+        for page in [paths::public_album(&album), paths::image_page(&id)] {
+            let shown = app.get_anonymous(&page).await;
+            assert!(shown.text().contains(&format!("data-effect=\"{preset}\"")));
+            assert_eq!(
+                shown.text().contains("/assets/effects.js"),
+                preset != "original"
+            );
+        }
+        assert_eq!(app.get_anonymous(&file).await.body, original.body);
+    }
+}
+
+#[tokio::test]
+async fn hearts_require_an_opted_in_public_album_and_a_marked_same_origin_post() {
+    let app = app_with(|c| c.public_url = "https://pics.test".into()).await;
+    let (album, _) = app.upload(&[&jpeg(40, 30)]).await;
+    let uri = paths::heart(&album);
+    let meta = paths::album_meta(&album);
+    let request = |origin: &str| {
+        Request::post(&uri)
+            .header(header::HOST, "pics.test")
+            .header(header::ORIGIN, origin)
+            .header("x-dither", "1")
+            .body(Body::empty())
+            .unwrap()
+    };
+    let send = || app.send(request("https://pics.test"));
+    assert_eq!(send().await.status, StatusCode::NOT_FOUND);
+    assert_eq!(
+        app.post(&meta, json!({"accepts_hearts":true})).await.status,
+        StatusCode::NO_CONTENT
+    );
+    let mut unmarked = request("https://pics.test");
+    unmarked.headers_mut().remove("x-dither");
+    assert_eq!(app.send(unmarked).await.status, StatusCode::FORBIDDEN);
+    assert_eq!(
+        app.send(request("https://elsewhere.test")).await.status,
+        StatusCode::NOT_FOUND
+    );
+    let before = app.state.db.seen("dev");
+    assert_eq!(send().await.json(), json!(1));
+    assert_ne!(app.state.db.seen("dev"), before);
+    let detail = app.get(&paths::api_album(&album)).await.json();
+    assert_eq!(detail["album"]["hearts"], 1);
+    assert_eq!(detail["album"]["accepts_hearts"], true);
+    let page = app.get_anonymous(&paths::public_album(&album)).await;
+    assert!(page.text().contains("data-heart="));
+    assert!(page.header("cache-control").contains("no-store"));
+    assert!(
+        page.header("content-security-policy")
+            .contains("connect-src 'self'")
+    );
+    app.post(&meta, json!({"private":true})).await;
+    assert_eq!(send().await.status, StatusCode::NOT_FOUND);
+    app.post(&meta, json!({"private":false,"accepts_hearts":false}))
+        .await;
+    assert_eq!(send().await.status, StatusCode::NOT_FOUND);
+    assert_eq!(app.state.db.album(&album).await.unwrap().unwrap().hearts, 1);
+}

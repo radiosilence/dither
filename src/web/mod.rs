@@ -75,6 +75,7 @@ pub fn router(state: AppState) -> Router {
         .route(paths::ALBUM_MOVER, get(album::mover::mover))
         .route(paths::VIEWER, get(album::viewer::view))
         .route(paths::TIFF, get(album::viewer::tiff))
+        .route(paths::EFFECT, post(album::effect))
         .route(paths::CAPTION, post(album::caption))
         .route(paths::MOVE, post(album::mover::move_images))
         .route(paths::DELETE_IMAGES, post(album::delete_images))
@@ -154,6 +155,10 @@ pub fn router(state: AppState) -> Router {
     Router::new()
         .route(paths::ALBUMS, get(albums::home))
         .merge(app_only)
+        .route(
+            paths::HEART,
+            post(public::pages::heart).layer(middleware::from_fn(layers::marked_writes)),
+        )
         .route(paths::PUBLIC_ALBUM, get(public::pages::album))
         .route(paths::THUMB, get(public::files::thumb))
         .route(paths::DISPLAY, get(public::files::display))

@@ -6,6 +6,12 @@
     {% if !title.is_empty() %}<h1 class="normal-case">{{ title }}</h1>{% endif %}
     {% if !description.is_empty() %}<div class="prose">{{ description }}</div>{% endif %}
     <p class="text-meta text-muted">{{ __n("%{count} image", "%{count} images", *count) }}</p>
+    {% if let Some(url) = heart.as_ref() %}
+    <div class="compact flex items-center gap-2">
+      {{ kit::Button::bordered(__("send a heart")).data("heart", url).data("sent", __("heart sent")).data("error", __("Could not send a heart. Try again later.")) }}
+      <span aria-live="polite">♥ {{ hearts }}</span>
+    </div>
+    {% endif %}
   </header>
   {% for p in pics %}
   <figure id="{{ p.id }}" class="pic{% if p.tall %} tall{% endif %}"{% if let Some(wash) = p.wash.as_ref() %} data-wash-item="{{ wash }}"{% endif %}>
@@ -13,7 +19,7 @@
     {% call player::clip(c) %}{% endcall %}
     {% else %}
     <a href="{{ p.page }}">
-      <img{% if p.tall %} class="tall"{% endif %} src="{{ p.src }}"{% if !p.srcset.is_empty() %} srcset="{{ p.srcset }}" sizes="(max-width: 1000px) 100vw, 1000px"{% endif %} width="{{ p.width }}" height="{{ p.height }}" alt="{{ p.caption }}"{% if loop.first %} fetchpriority="high"{% else %} loading="lazy"{% endif %} decoding="async">
+      <img{% if p.tall %} class="tall"{% endif %} data-effect="{{ p.effect }}" src="{{ p.src }}"{% if !p.srcset.is_empty() %} srcset="{{ p.srcset }}" sizes="(max-width: 1000px) 100vw, 1000px"{% endif %} width="{{ p.width }}" height="{{ p.height }}" alt="{{ p.caption }}"{% if loop.first %} fetchpriority="high"{% else %} loading="lazy"{% endif %} decoding="async">
     </a>
     {% endif %}
     {% if !p.caption_html.is_empty() %}<figcaption class="prose">{{ p.caption_html }}</figcaption>{% endif %}

@@ -138,6 +138,8 @@ pub struct AlbumOut {
     pub title: String,
     pub description: String,
     pub private: bool,
+    pub accepts_hearts: bool,
+    pub hearts: i64,
     /// The image chosen as its cover, if one was: otherwise its first is.
     pub cover: Option<String>,
     /// The cover's thumbnail, if it has one to show.
@@ -311,6 +313,8 @@ mod samples {
             title: "a trip".into(),
             description: "by the sea".into(),
             private: true,
+            accepts_hearts: false,
+            hearts: 3,
             cover: Some("i1b2c3d4".into()),
             thumb: Some("/t/i1b2c3d4.webp".into()),
             count: 2,

@@ -1,10 +1,12 @@
 {
   "album": {
+    "accepts_hearts": false,
     "bytes": 4096,
     "count": 2,
     "cover": "i1b2c3d4",
     "created_at": 1700000000,
     "description": "by the sea",
+    "hearts": 3,
     "href": "/api/albums/a1b2c3d4",
     "id": "a1b2c3d4",
     "private": true,

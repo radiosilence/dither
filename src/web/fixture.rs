@@ -87,6 +87,7 @@ pub(super) async fn app_with(edit: impl Fn(&mut Config)) -> App {
     std::mem::forget(stop);
     let state = AppState::new(Inner {
         verifier: koan_auth::password::Verifier::new(),
+        reactions: koan_auth::limit::RateLimiter::new(60, 20),
         sign_ins: koan_auth::limit::RateLimiter::default(),
         password_changes: koan_auth::limit::FailureLimiter::new(5),
         setup: Some(koan_auth::setup::SetupCode::new().unwrap()),

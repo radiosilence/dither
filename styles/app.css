@@ -242,9 +242,15 @@
     @apply relative min-h-0 overflow-hidden;
   }
 
-  .stage img {
+  .stage img, .stage canvas.fx {
     @apply absolute inset-2 m-auto h-auto max-h-[calc(100%-16px)] w-auto max-w-[calc(100%-16px)] select-none;
   }
+
+  .stage canvas.fx, .single canvas.fx { width: 100%; object-fit: contain; }
+  .fx { image-rendering: pixelated; }
+  img[data-effect][hidden] { display: none; }
+  .effects { @apply grid gap-2; }
+  .effects [aria-pressed="true"] { @apply bg-ink text-surface; }
 
   .nav {
     @apply absolute top-1/2 -translate-y-1/2;
@@ -283,11 +289,11 @@
 
   /* Full width, its height from the width and height attributes, so nothing moves as pictures load. A portrait
    * one is held narrower so it fits most of a screen rather than several. */
-  .pic img {
+  .pic img, .pic canvas.fx {
     @apply mx-auto block h-auto w-full bg-surface;
   }
 
-  .pic img.tall {
+  .pic img.tall, .pic canvas.fx.tall {
     @apply max-w-[min(100%,620px)];
   }
 
@@ -299,7 +305,7 @@
     @apply mb-4;
   }
 
-  .single img {
+  .single img, .single canvas.fx {
     @apply mx-auto block h-auto max-h-[88dvh] w-auto max-w-full bg-surface object-contain;
   }
 

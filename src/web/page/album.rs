@@ -35,6 +35,7 @@ struct AlbumPage {
     title: String,
     description: String,
     private: bool,
+    accepts_hearts: bool,
     /// The address its link shares.
     share: String,
     grid: Html,
@@ -131,6 +132,7 @@ impl Tile {
 #[derive(Template)]
 #[template(path = "album/summary.html")]
 pub(in crate::web) struct Summary {
+    hearts: i64,
     count: u64,
     size: Option<String>,
 }
@@ -227,6 +229,7 @@ pub(in crate::web) async fn regions(
             .collect(),
     };
     let summary = Summary {
+        hearts: album.hearts,
         count,
         size: (bytes > 0).then(|| human(bytes)),
     };
@@ -273,6 +276,7 @@ impl Page for Album {
             title: album.title.clone(),
             description: album.description,
             private: album.private,
+            accepts_hearts: album.accepts_hearts,
             grid: grid.draw(),
             summary: summary.draw(),
             foot: foot.draw(),
@@ -436,6 +440,34 @@ pub(in crate::web) async fn delete(
         paths::ALBUMS,
     )
     .into()]))
+}
+
+#[derive(serde::Deserialize)]
+pub(in crate::web) struct Effect {
+    effect: String,
+}
+
+pub(in crate::web) async fn effect(
+    State(state): State<AppState>,
+    Extension(session): Extension<Session>,
+    Path(id): Path<String>,
+    Json(body): Json<Effect>,
+) -> AppResult<StatusCode> {
+    if !matches!(
+        body.effect.as_str(),
+        "original" | "pocket" | "paper" | "cga" | "st"
+    ) {
+        return Err(AppError::BadRequest("unknown effect".into()));
+    }
+    if state
+        .db
+        .set_effect(&session.username, &id, &body.effect)
+        .await?
+    {
+        Ok(StatusCode::NO_CONTENT)
+    } else {
+        Err(AppError::NotFound)
+    }
 }
 
 #[derive(serde::Deserialize)]

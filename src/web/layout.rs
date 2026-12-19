@@ -154,6 +154,10 @@ pub trait Helpers {
         assets::app_js_url()
     }
 
+    fn effects_js_url(&self) -> String {
+        assets::effects_js_url()
+    }
+
     fn player_js_url(&self) -> String {
         assets::player_js_url()
     }

@@ -1006,6 +1006,9 @@ impl Library {
             if let Some(private) = edit.private {
                 detail.album.private = private;
             }
+            if let Some(accepts) = edit.accepts_hearts {
+                detail.album.accepts_hearts = Some(accepts);
+            }
         }
         self.write(
             cx,

@@ -6,6 +6,11 @@
 
 // Public pages and files.
 
+pub const HEART: &str = "/a/{id}/heart";
+pub fn heart(album: &str) -> String {
+    format!("/a/{album}/heart")
+}
+
 pub const PUBLIC_ALBUM: &str = "/a/{id}";
 /// An image's page (`/<id>`) or the image itself (`/<id>.<ext>`).
 pub const IMAGE: &str = "/{slug}";
@@ -127,6 +132,11 @@ pub const ALBUM_DELETE: &str = "/albums/{id}/delete";
 pub const ALBUM_MOVER: &str = "/albums/{id}/mover";
 pub const VIEWER: &str = "/images/{id}/view";
 pub const TIFF: &str = "/images/{id}/tiff";
+pub const EFFECT: &str = "/images/{id}/effect";
+pub fn effect(image: &str) -> String {
+    format!("/images/{image}/effect")
+}
+
 pub const CAPTION: &str = "/images/{id}/caption";
 pub const MOVE: &str = "/images/move";
 pub const DELETE_IMAGES: &str = "/images/delete";
@@ -314,7 +324,9 @@ mod tests {
         assert_eq!(album_mover_base("x"), filled(ALBUM_MOVER, "x"));
         assert_eq!(viewer("x"), filled(VIEWER, "x"));
         assert_eq!(tiff("x"), filled(TIFF, "x"));
+        assert_eq!(effect("x"), filled(EFFECT, "x"));
         assert_eq!(caption("x"), filled(CAPTION, "x"));
+        assert_eq!(heart("x"), filled(HEART, "x"));
         assert_eq!(public_album("x"), filled(PUBLIC_ALBUM, "x"));
         assert_eq!(api_uploads("x"), filled(API_UPLOADS, "x"));
         assert_eq!(api_upload("x"), filled(API_UPLOAD, "x"));
