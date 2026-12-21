@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.26.0
+
+### Added
+
+- **Nineteen more picture effects.** Virtual Boy, NES, Mega Drive, SNES, PlayStation, Apple II, Spectrum, C64, CPC, EGA, Hercules, Macintosh, Workbench, Amiga, Amiga HAM, teletext, web 216, comic and risograph, each held to the colours its hardware or process had, and each previewed on the picture itself. Dither pattern, strength, brightness, contrast, colour and a TV or LCD screen can be adjusted and are saved with the effect.
+
+### Fixed
+
+- **Picture effects no longer band or shimmer.** Each is drawn for the exact pixels it covers, on the web and in the app. Newsprint is redrawn as round, smooth-edged dots at 45°, so pictures already shared with it look different.
+- **Effect previews line up in the app.** Each is as wide as its button, however long the effect's name.
+
+### Internal
+
+- **Dependencies are updated.** Every crate moves to its newest compatible release that is at least three days old.
+- **Pull requests skip the security audit.** Pull requests run formatting, lint and tests; the security audit runs on `main`.
+
 ## 0.25.0
 
 ### Added
