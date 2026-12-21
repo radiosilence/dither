@@ -695,6 +695,7 @@ dependencies = [
  "base64",
  "bytes",
  "comrak",
+ "dither-effects",
  "fast_image_resize",
  "flate2",
  "futures-util",
@@ -730,6 +731,13 @@ dependencies = [
  "tracing-subscriber",
  "url",
  "webp",
+]
+
+[[package]]
+name = "dither-effects"
+version = "0.1.0"
+dependencies = [
+ "serde",
 ]
 
 [[package]]

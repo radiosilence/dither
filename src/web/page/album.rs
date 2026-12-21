@@ -11,6 +11,7 @@ pub(in crate::web) mod viewer;
 
 use askama::Template;
 use askama_datastar::Html;
+use axum::extract::rejection::JsonRejection;
 use axum::extract::{OriginalUri, Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Redirect, Response};
@@ -444,30 +445,42 @@ pub(in crate::web) async fn delete(
 
 #[derive(serde::Deserialize)]
 pub(in crate::web) struct Effect {
-    effect: String,
+    effect: dither_effects::Effect,
     dot_size: Option<u8>,
+    tweaks: Option<dither_effects::Tweaks>,
 }
 
 pub(in crate::web) async fn effect(
     State(state): State<AppState>,
     Extension(session): Extension<Session>,
     Path(id): Path<String>,
-    Json(body): Json<Effect>,
+    body: Result<Json<Effect>, JsonRejection>,
 ) -> AppResult<StatusCode> {
-    if body.dot_size.is_some_and(|size| !(2..=16).contains(&size)) {
+    // An unknown name is the caller's mistake to read about.
+    let Json(body) = body.map_err(|e| AppError::BadRequest(e.body_text()))?;
+    if body
+        .dot_size
+        .is_some_and(|size| !dither_effects::DOT_SIZES.contains(&size))
+    {
         return Err(AppError::BadRequest(
             "dot size must be between 2 and 16".into(),
         ));
     }
-    if !matches!(
-        body.effect.as_str(),
-        "original" | "pocket" | "paper" | "cga" | "st"
-    ) {
-        return Err(AppError::BadRequest("unknown effect".into()));
+    if body.tweaks.is_some_and(|t| !t.valid()) {
+        return Err(AppError::BadRequest(
+            "strength runs from 0 to 100, and brightness, contrast and colour from -100 to 100"
+                .into(),
+        ));
     }
     if state
         .db
-        .set_effect(&session.username, &id, &body.effect, body.dot_size)
+        .set_effect(
+            &session.username,
+            &id,
+            body.effect,
+            body.dot_size,
+            body.tweaks,
+        )
         .await?
     {
         Ok(StatusCode::NO_CONTENT)

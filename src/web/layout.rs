@@ -194,6 +194,11 @@ pub trait Helpers {
     fn text_max(&self) -> String {
         crate::db::TEXT_MAX.to_string()
     }
+
+    /// How a picture is drawn, for `browser/effects.ts`.
+    fn look_data(&self, look: &dither_effects::Look) -> String {
+        serde_json::to_string(look).expect("a look is plain values")
+    }
 }
 
 impl<T: Template> Helpers for T {}

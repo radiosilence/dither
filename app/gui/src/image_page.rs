@@ -3,14 +3,14 @@
 //! GPUI draws no video, so its picture opens the file's page there.
 
 use dither_client::api::{Image, Status, Views, failure};
-use dither_client::effects::Effect;
+use dither_client::effects::{Effect, Look as Drawn, Pattern, Screen, Tweaks};
 use dither_client::upload::{clock, human};
 use koan_kit::app::*;
 use koan_kit::components::sheet::{self, Confirm};
 use koan_kit::components::{
     Button, ButtonKind, CopyText, Cover, CoverArt, EmptyState, FieldState, Form, FormRow,
-    FormSection, InputEvent, ProgressBar, ProgressRow, Slider, Spinner, Stack, Text, TextArea,
-    form_buttons,
+    FormSection, InputEvent, Picker, ProgressBar, ProgressRow, Slider, Spinner, Stack, Text,
+    TextArea, form_buttons,
 };
 use koan_kit::theme::{Icon, Look, Space, Tone, TypeRole};
 
@@ -28,13 +28,61 @@ const POLL: std::time::Duration = std::time::Duration::from_secs(5);
 /// its large copy comes.
 const STAND_IN: f32 = 256.0;
 
+/// The side, in points, of an effect's preview over its button.
+const PREVIEW: f32 = 88.0;
+
+/// The effects as the page offers them.
+const GROUPS: &[(&str, &[(&str, Effect)])] = &[
+    ("picture", &[("original", Effect::Original)]),
+    (
+        "consoles",
+        &[
+            ("pocket", Effect::Pocket),
+            ("virtual boy", Effect::VirtualBoy),
+            ("NES", Effect::Nes),
+            ("mega drive", Effect::MegaDrive),
+            ("SNES", Effect::Snes),
+            ("playstation", Effect::PlayStation),
+        ],
+    ),
+    (
+        "computers",
+        &[
+            ("apple II", Effect::AppleII),
+            ("spectrum", Effect::Spectrum),
+            ("C64", Effect::C64),
+            ("CPC", Effect::Cpc),
+            ("CGA", Effect::Cga),
+            ("EGA", Effect::Ega),
+            ("hercules", Effect::Hercules),
+            ("macintosh", Effect::Mac),
+            ("ST", Effect::St),
+            ("workbench", Effect::Workbench),
+            ("amiga", Effect::Amiga),
+            ("amiga HAM", Effect::Ham),
+        ],
+    ),
+    (
+        "on air",
+        &[("teletext", Effect::Teletext), ("web 216", Effect::Web)],
+    ),
+    (
+        "print",
+        &[
+            ("newsprint", Effect::Paper),
+            ("comic", Effect::Comic),
+            ("risograph", Effect::Riso),
+        ],
+    ),
+];
+
 pub struct ImagePage {
     album: String,
     id: String,
     library: Entity<Library>,
     caption: Option<Entity<FieldState>>,
-    preview: Option<Effect>,
-    dot_size: Option<u8>,
+    /// How it is drawn here, while that is not what is saved.
+    preview: Option<Drawn>,
     saving: bool,
     notice: Option<&'static str>,
     /// Where ← and → are heard, while the caption is not being typed in.
@@ -67,7 +115,6 @@ impl ImagePage {
             library,
             caption: None,
             preview: None,
-            dot_size: None,
             saving: false,
             notice: None,
             focus: cx.focus_handle(),
@@ -268,46 +315,202 @@ impl ImagePage {
         field
     }
 
-    fn effects(&self, image: &Image, look: &Look, cx: &mut Context<Self>) -> Option<AnyElement> {
+    /// Draws it with `look` until that is saved or it is left.
+    fn try_look(&mut self, look: Drawn, cx: &mut Context<Self>) {
+        self.preview = Some(look);
+        self.notice = None;
+        cx.notify();
+    }
+
+    fn effects(
+        &self,
+        image: &Image,
+        look: &Look,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         let url = image.set_effect.clone()?;
-        let selected = self.preview.unwrap_or(image.effect);
-        let size = self.dot_size.unwrap_or(image.dot_size.clamp(2, 16));
-        let slider = Slider::new("dot-size", f32::from(size - 2) / 14.0)
-            .named("dot size")
-            .ends("fine", "coarse")
-            .ends_width(6)
-            .step(1.0 / 14.0)
-            .disabled(self.saving || selected == Effect::Original)
-            .on_change(cx.listener(|page, f: &f32, _, cx| {
-                page.dot_size = Some(2 + (*f * 14.0).round() as u8);
-                page.notice = None;
-                cx.notify();
-            }));
-        let mut controls = Vec::new();
-        for (label, preset) in [
-            ("original", Effect::Original),
-            ("pocket", Effect::Pocket),
-            ("newsprint", Effect::Paper),
-            ("CGA", Effect::Cga),
-            ("ST", Effect::St),
-        ] {
-            let kind = if selected == preset {
-                ButtonKind::Prominent
-            } else {
-                ButtonKind::Bordered
-            };
-            controls.push(
-                Button::new(label, kind)
-                    .label(label)
-                    .disabled(self.saving)
-                    .on_click(cx.listener(move |page, _, _, cx| {
-                        page.preview = Some(preset);
-                        page.notice = None;
-                        cx.notify();
-                    }))
-                    .into_any_element(),
+        let saved = image.look();
+        let drawn = self.preview.unwrap_or(saved);
+        let effect = drawn.effect;
+        // Laid out over the whole pixels it is drawn for.
+        let pixels = (f32::from(look.spaced(PREVIEW)) * window.scale_factor()).round();
+        let side = Pixels::from(pixels / window.scale_factor());
+        let pixels = pixels as u32;
+        let mut section = FormSection::new();
+        for (name, presets) in GROUPS {
+            let mut buttons = Vec::new();
+            for &(label, preset) in *presets {
+                let kind = if effect == preset {
+                    ButtonKind::Prominent
+                } else {
+                    ButtonKind::Bordered
+                };
+                // The picture as the effect draws it, coarse enough to show how
+                // at this size.
+                let sample = Drawn {
+                    effect: preset,
+                    dot_size: 12,
+                    ..Drawn::default()
+                };
+                let sample = if preset == Effect::Original {
+                    Drawn::default()
+                } else {
+                    sample
+                };
+                let cover = pictures(cx)
+                    .update(cx, |p, cx| p.art(&image.thumb, pixels, true, sample, cx))
+                    .cover;
+                let choose = cx.listener(move |page: &mut Self, _: &ClickEvent, _, cx| {
+                    let look = Drawn {
+                        effect: preset,
+                        ..drawn
+                    };
+                    page.try_look(look, cx);
+                });
+                let choose = std::rc::Rc::new(choose);
+                let press = choose.clone();
+                buttons.push(
+                    Stack::column()
+                        .space(Space::Xs)
+                        .child(
+                            div()
+                                .id(("preview", preset as usize))
+                                .cursor_pointer()
+                                .when(!self.saving, |d| {
+                                    d.on_click(move |e, window, cx| choose(e, window, cx))
+                                })
+                                .child(Cover::sized(
+                                    cover,
+                                    Size {
+                                        width: side,
+                                        height: side,
+                                    },
+                                )),
+                        )
+                        .child(
+                            Button::new(label, kind)
+                                .label(label)
+                                .disabled(self.saving)
+                                .on_click(move |e, window, cx| press(e, window, cx)),
+                        )
+                        .into_any_element(),
+                );
+            }
+            section = section.row(
+                FormRow::new(name)
+                    .stacked()
+                    .control(form_buttons(buttons, look)),
             );
         }
+        let off = self.saving || effect == Effect::Original;
+        let dithers = !off && !effect.halftone();
+        // Each adjustment's name, range, step and value, whether the effect
+        // has it, and how it is set.
+        type Set = fn(&mut Drawn, f32);
+        let sliders: [(&str, f32, f32, f32, f32, bool, Set); 5] = [
+            (
+                "dot size",
+                2.,
+                16.,
+                1.,
+                drawn.dot_size.into(),
+                !off,
+                |l, v| {
+                    l.dot_size = v as u8;
+                },
+            ),
+            (
+                "strength",
+                0.,
+                100.,
+                5.,
+                drawn.tweaks.strength.into(),
+                dithers,
+                |l, v| {
+                    l.tweaks.strength = v as u8;
+                },
+            ),
+            (
+                "brightness",
+                -100.,
+                100.,
+                5.,
+                drawn.tweaks.brightness.into(),
+                !off,
+                |l, v| {
+                    l.tweaks.brightness = v as i8;
+                },
+            ),
+            (
+                "contrast",
+                -100.,
+                100.,
+                5.,
+                drawn.tweaks.contrast.into(),
+                !off,
+                |l, v| {
+                    l.tweaks.contrast = v as i8;
+                },
+            ),
+            (
+                "colour",
+                -100.,
+                100.,
+                5.,
+                drawn.tweaks.colour.into(),
+                !off,
+                |l, v| {
+                    l.tweaks.colour = v as i8;
+                },
+            ),
+        ];
+        for (name, low, high, step, value, on, set) in sliders {
+            let slider = Slider::new(name, (value - low) / (high - low))
+                .named(name)
+                .step(step / (high - low))
+                .disabled(!on)
+                .on_change(cx.listener(move |page, f: &f32, _, cx| {
+                    let mut look = drawn;
+                    set(&mut look, ((low + f * (high - low)) / step).round() * step);
+                    page.try_look(look, cx);
+                }));
+            section = section.row(FormRow::new(name).control(div().w_full().child(slider)));
+        }
+        let patterns = Picker::new(
+            "pattern",
+            Pattern::ALL.iter().map(|p| match p {
+                Pattern::Own => "its own",
+                p => p.name(),
+            }),
+            Pattern::ALL.iter().position(|p| *p == drawn.tweaks.pattern),
+        )
+        .named("pattern")
+        .disabled(!dithers)
+        .on_change(cx.listener(move |page, i: &usize, _, cx| {
+            let mut look = drawn;
+            look.tweaks.pattern = Pattern::ALL[*i];
+            page.try_look(look, cx);
+        }));
+        let screens = Picker::new(
+            "screen",
+            Screen::ALL.iter().map(|s| match s {
+                Screen::Plain => "none",
+                s => s.name(),
+            }),
+            Screen::ALL.iter().position(|s| *s == drawn.tweaks.screen),
+        )
+        .named("screen")
+        .disabled(off || effect.printed())
+        .on_change(cx.listener(move |page, i: &usize, _, cx| {
+            let mut look = drawn;
+            look.tweaks.screen = Screen::ALL[*i];
+            page.try_look(look, cx);
+        }));
+        section = section
+            .row(FormRow::new("pattern").control(patterns))
+            .row(FormRow::new("screen").control(screens));
+        let mut controls = Vec::new();
         controls.push(
             Button::new("save-effect", ButtonKind::Bordered)
                 .label(if self.saving {
@@ -317,8 +520,8 @@ impl ImagePage {
                 })
                 .disabled(
                     self.saving
-                        || (selected == image.effect
-                            && (selected == Effect::Original || size == image.dot_size)),
+                        || drawn == saved
+                        || (effect == Effect::Original && saved.effect == Effect::Original),
                 )
                 .on_click(cx.listener(move |page, _, _, cx| {
                     let id = page.id.clone();
@@ -331,24 +534,21 @@ impl ImagePage {
                     page.library.update(cx, |lib, cx| {
                         lib.call_or(
                             cx,
-                            move |s| s.client.set_effect(&url, selected, size),
+                            move |s| s.client.set_effect(&url, drawn),
                             move |lib, (), cx| {
                                 if let Some(detail) = lib.images.get_mut(&id) {
-                                    detail.image.effect = selected;
-                                    detail.image.dot_size = size;
+                                    detail.image.set_look(drawn);
                                 }
                                 if let Some(image) = lib
                                     .details
                                     .get_mut(&album)
                                     .and_then(|a| a.images.iter_mut().find(|i| i.id == id))
                                 {
-                                    image.effect = selected;
-                                    image.dot_size = size;
+                                    image.set_look(drawn);
                                 }
                                 this.update(cx, |page, cx| {
                                     page.saving = false;
                                     page.preview = None;
-                                    page.dot_size = None;
                                     page.notice = Some("effect saved");
                                     cx.notify();
                                 })
@@ -369,11 +569,24 @@ impl ImagePage {
                 }))
                 .into_any_element(),
         );
+        controls.push(
+            Button::new("reset-adjustments", ButtonKind::Bordered)
+                .label("reset adjustments")
+                .disabled(off || drawn.tweaks == Tweaks::default())
+                .on_click(cx.listener(move |page, _, _, cx| {
+                    let look = Drawn {
+                        tweaks: Tweaks::default(),
+                        ..drawn
+                    };
+                    page.try_look(look, cx);
+                }))
+                .into_any_element(),
+        );
         Some(
             Stack::column()
                 .space(Space::S)
+                .child(section)
                 .child(form_buttons(controls, look))
-                .child(div().w_full().child(slider))
                 .child(
                     Text::new(TypeRole::Meta).tone(Tone::Muted).child(
                         self.notice.unwrap_or(
@@ -398,31 +611,41 @@ impl ImagePage {
         let most_h = (f32::from(room.height) * 0.62).max(160.0);
         let (w, h) = (image.width.max(1) as f32, image.height.max(1) as f32);
         let scale = (most_w / w).min(most_h / h).min(1.0);
-        let shown = Size {
-            width: Pixels::from(w * scale),
-            height: Pixels::from(h * scale),
+        // Whole pixels, which an effect is drawn for one for one.
+        let factor = window.scale_factor();
+        let whole = |points: f32| Pixels::from((points * factor).round() / factor);
+        let mut shown = Size {
+            width: whole(w * scale),
+            height: whole(h * scale),
         };
-        let side = shown.width.max(shown.height);
         let path = image.still();
         // The thumbnail, kept from the album's page, stands in while the
         // large copy comes, so the picture is there at once and sharpens.
-        let effect = self.preview.unwrap_or(image.effect);
-        let effect = if effect == Effect::Original {
-            Default::default()
-        } else {
-            crate::pictures::Filter {
-                effect,
-                dot_size: self.dot_size.unwrap_or(image.dot_size.clamp(2, 16)),
-            }
-        };
-        let pixels = (f32::from(side) * window.scale_factor()).ceil() as u32;
+        let mut drawn = self.preview.unwrap_or_else(|| image.look());
+        if drawn.effect == Effect::Original {
+            drawn = Drawn::default();
+        }
+        let pixels = (f32::from(shown.width.max(shown.height)) * factor).round() as u32;
         let mut cover = pictures(cx)
-            .update(cx, |p, cx| p.art(path, pixels, false, effect, cx))
+            .update(cx, |p, cx| p.art(path, pixels, false, drawn, cx))
             .cover;
         if matches!(cover, CoverArt::Loading | CoverArt::Missing) && image.status == Status::Ready {
             let thumb = art(Some(&image.thumb), look.spaced(STAND_IN), false, window, cx).cover;
             if matches!(thumb, CoverArt::Image(_)) || matches!(cover, CoverArt::Loading) {
                 cover = thumb;
+            }
+        }
+        // The large copy's shape can round to a pixel other than the picture's.
+        if let CoverArt::Image(image) = &cover
+            && drawn.effect != Effect::Original
+        {
+            let size = image.size(0);
+            let (across, down) = (size.width.0.unsigned_abs(), size.height.0.unsigned_abs());
+            if across.max(down) == pixels {
+                shown = Size {
+                    width: Pixels::from(across as f32 / factor),
+                    height: Pixels::from(down as f32 / factor),
+                };
             }
         }
         let picture = Cover::sized(cover, shown).id("picture");
@@ -538,7 +761,7 @@ impl Render for ImagePage {
         let share = self.share(&image, &look, cx);
         let pager = self.pager(cx);
         let effects = if writes {
-            self.effects(&image, &look, cx)
+            self.effects(&image, &look, window, cx)
         } else {
             None
         };

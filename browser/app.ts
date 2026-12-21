@@ -187,7 +187,7 @@ document.addEventListener(
 
 document.addEventListener("keydown", (ev) => {
   const viewer = $<HTMLDialogElement>("#viewer");
-  if (!viewer?.open || (ev.target as Element).matches("textarea, input")) return;
+  if (!viewer?.open || (ev.target as Element).matches("textarea, input, select")) return;
   const btn = viewer.querySelector<HTMLElement>(`[data-key="${ev.key}"]`);
   if (btn) {
     ev.preventDefault();

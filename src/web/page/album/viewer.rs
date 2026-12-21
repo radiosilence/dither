@@ -35,8 +35,7 @@ pub(in crate::web) struct Viewer {
     width: u32,
     height: u32,
     caption: String,
-    effect: String,
-    pub dot_size: u8,
+    look: dither_effects::Look,
     /// The caption's words without its Markdown.
     alt: String,
     /// Where it falls in the album, from 1.
@@ -241,8 +240,7 @@ pub(in crate::web) async fn region(
         width,
         height,
         caption: image.caption.clone(),
-        effect: image.effect.clone(),
-        dot_size: image.dot_size,
+        look: image.look,
         alt: crate::markdown::plain(&image.caption),
         position: at + 1,
         total: images.len(),

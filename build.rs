@@ -23,7 +23,7 @@ fn main() {
             "--edition=2024",
             "--crate-type=cdylib",
             "--target=wasm32-unknown-unknown",
-            "-Copt-level=s",
+            "-Copt-level=2",
             "-Cpanic=abort",
             "-Cstrip=symbols",
             "app/effects/src/lib.rs",

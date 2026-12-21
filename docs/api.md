@@ -67,9 +67,24 @@ returns how it ended.
 
 Album responses include `hearts` and `accepts_hearts`. Only the latter can be edited.
 
-Image responses include the saved `effect` and a `set_effect` link for ready stills. POST `{"effect":"pocket"}` to that link to change it. The other values are `paper`, `st`, `cga` and `original`. The last restores the unfiltered view. File URLs stay unchanged.
+Image responses include the saved `effect`, `dot_size` and `tweaks`, and a `set_effect` link for ready stills. POST `{"effect":"pocket"}` to that link to change it. File URLs stay unchanged. An effect is one of:
 
-The optional integer `dot_size` ranges from 2 (fine) to 16 (coarse). New pictures start at 4. Omitting it preserves the saved value. A value of 8 restores the original grid.
+- `original`, which restores the unfiltered view
+- `pocket`, `virtualboy`, `nes`, `megadrive`, `snes`, `playstation`
+- `appleii`, `spectrum`, `c64`, `cpc`, `cga`, `ega`, `hercules`, `mac`, `st`, `workbench`, `amiga`, `ham`
+- `teletext`, `web`
+- `paper`, `comic`, `riso`
+
+The optional integer `dot_size` ranges from 2 (fine) to 16 (coarse). New pictures start at 4. The optional `tweaks` object holds the other adjustments, and a field it leaves out returns to its default:
+
+| Field | Values | Default |
+| --- | --- | --- |
+| `pattern` | `own`, `ordered`, `diffusion`, `atkinson`, `lines`, `noise` | `own`, the effect's choice |
+| `strength` | 0 to 100 | 100 |
+| `brightness`, `contrast`, `colour` | -100 to 100 | 0 |
+| `screen` | `plain`, `tv`, `lcd` | `plain` |
+
+Omitting `dot_size` or `tweaks` preserves the saved value. A client should draw an effect it does not know as `original`, since a newer server may add one.
 
 ## Live broadcasts
 

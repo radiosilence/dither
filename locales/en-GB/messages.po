@@ -105,7 +105,15 @@ msgid "Another broadcast is using this server."
 msgstr ""
 
 #: templates/album/viewer/body.html
+msgid "C64"
+msgstr ""
+
+#: templates/album/viewer/body.html
 msgid "CGA"
+msgstr ""
+
+#: templates/album/viewer/body.html
+msgid "CPC"
 msgstr ""
 
 #: templates/account/page.html
@@ -186,6 +194,10 @@ msgstr[1] ""
 msgid "Download it"
 msgstr ""
 
+#: templates/album/viewer/body.html
+msgid "EGA"
+msgstr ""
+
 #: templates/accounts/page.html
 msgid ""
 "Each account has albums of its own and sees nobody else's. Admins manage the "
@@ -233,11 +245,19 @@ msgid ""
 "which only you can download."
 msgstr ""
 
+#: templates/album/viewer/body.html
+msgid "LCD"
+msgstr ""
+
 #: templates/album/moved.html
 msgid "Moved %{n} image."
 msgid_plural "Moved %{n} images."
 msgstr[0] ""
 msgstr[1] ""
+
+#: templates/album/viewer/body.html
+msgid "NES"
+msgstr ""
 
 #: templates/albums/list.html
 msgid "No albums yet. Drop some images in to start one."
@@ -276,6 +296,10 @@ msgid ""
 msgstr ""
 
 #: templates/album/viewer/body.html
+msgid "SNES"
+msgstr ""
+
+#: templates/album/viewer/body.html
 msgid "ST"
 msgstr ""
 
@@ -309,6 +333,10 @@ msgstr ""
 msgid ""
 "Stop streaming in OBS before ending the broadcast. Ending it invalidates "
 "both links."
+msgstr ""
+
+#: templates/album/viewer/body.html
+msgid "TV"
 msgstr ""
 
 #: templates/accounts/problems.html
@@ -439,12 +467,32 @@ msgstr ""
 msgid "allow hearts"
 msgstr ""
 
+#: templates/album/viewer/body.html
+msgid "amiga"
+msgstr ""
+
+#: templates/album/viewer/body.html
+msgid "amiga HAM"
+msgstr ""
+
 #: templates/public/layout.html
 msgid "an image"
 msgstr ""
 
 #: templates/album/viewer/body.html
 msgid "animated"
+msgstr ""
+
+#: templates/album/viewer/body.html
+msgid "apple II"
+msgstr ""
+
+#: templates/album/viewer/body.html
+msgid "atkinson"
+msgstr ""
+
+#: templates/album/viewer/body.html
+msgid "brightness"
 msgstr ""
 
 #: templates/album/viewer/body.html
@@ -460,7 +508,15 @@ msgid "choose images"
 msgstr ""
 
 #: templates/album/viewer/body.html
-msgid "coarse"
+msgid "colour"
+msgstr ""
+
+#: templates/album/viewer/body.html
+msgid "comic"
+msgstr ""
+
+#: templates/album/viewer/body.html
+msgid "contrast"
 msgstr ""
 
 #: templates/accounts/outcome.html templates/album/page.html
@@ -485,6 +541,10 @@ msgstr ""
 
 #: templates/album/page.html
 msgid "description"
+msgstr ""
+
+#: templates/album/viewer/body.html
+msgid "diffusion"
 msgstr ""
 
 #: templates/album/viewer/body.html
@@ -515,10 +575,6 @@ msgstr ""
 msgid "end broadcast"
 msgstr ""
 
-#: templates/album/viewer/body.html
-msgid "fine"
-msgstr ""
-
 #: templates/player.html
 msgid "full screen"
 msgstr ""
@@ -531,8 +587,16 @@ msgstr ""
 msgid "heart sent"
 msgstr ""
 
+#: templates/album/viewer/body.html
+msgid "hercules"
+msgstr ""
+
 #: templates/accounts/outcome.html
 msgid "invite link"
+msgstr ""
+
+#: templates/album/viewer/body.html
+msgid "its own"
 msgstr ""
 
 #: templates/sign/join.html
@@ -545,6 +609,10 @@ msgstr ""
 
 #: templates/album/views.html
 msgid "last 30 days"
+msgstr ""
+
+#: templates/album/viewer/body.html
+msgid "lines"
 msgstr ""
 
 #: templates/album/viewer/body.html
@@ -567,6 +635,10 @@ msgstr ""
 msgid "live broadcast"
 msgstr ""
 
+#: templates/album/viewer/body.html
+msgid "macintosh"
+msgstr ""
+
 #: templates/accounts/page.html
 msgid "make an account"
 msgstr ""
@@ -577,6 +649,10 @@ msgstr ""
 
 #: templates/sign/setup.html
 msgid "make the account"
+msgstr ""
+
+#: templates/album/viewer/body.html
+msgid "mega drive"
 msgstr ""
 
 #: templates/album/page.html
@@ -601,6 +677,10 @@ msgstr ""
 
 #: templates/album/viewer/body.html
 msgid "next image"
+msgstr ""
+
+#: templates/album/viewer/body.html
+msgid "noise"
 msgstr ""
 
 #: templates/layout.html
@@ -639,6 +719,10 @@ msgstr ""
 msgid "or drop them anywhere, or paste. Each batch becomes an album."
 msgstr ""
 
+#: templates/album/viewer/body.html
+msgid "ordered"
+msgstr ""
+
 #: templates/album/viewer/body.html templates/public/image.html
 msgid "original"
 msgstr ""
@@ -662,6 +746,10 @@ msgid "pasted image"
 msgstr ""
 
 #: templates/album/viewer/body.html
+msgid "pattern"
+msgstr ""
+
+#: templates/album/viewer/body.html
 msgid "picture effect"
 msgstr ""
 
@@ -671,6 +759,10 @@ msgstr ""
 
 #: templates/player.html
 msgid "playback speed"
+msgstr ""
+
+#: templates/album/viewer/body.html
+msgid "playstation"
 msgstr ""
 
 #: templates/album/viewer/body.html
@@ -703,8 +795,16 @@ msgstr ""
 msgid "refused (%{status})"
 msgstr ""
 
+#: templates/album/viewer/body.html
+msgid "reset adjustments"
+msgstr ""
+
 #: templates/accounts/list.html
 msgid "reset password"
+msgstr ""
+
+#: templates/album/viewer/body.html
+msgid "risograph"
 msgstr ""
 
 #: templates/accounts/list.html templates/accounts/page.html
@@ -713,6 +813,10 @@ msgstr ""
 
 #: templates/album/viewer/body.html
 msgid "save effect"
+msgstr ""
+
+#: templates/album/viewer/body.html
+msgid "screen"
 msgstr ""
 
 #: templates/public/album.html
@@ -751,8 +855,20 @@ msgstr ""
 msgid "skip to content"
 msgstr ""
 
+#: templates/album/viewer/body.html
+msgid "spectrum"
+msgstr ""
+
 #: templates/live.html
 msgid "stream key"
+msgstr ""
+
+#: templates/album/viewer/body.html
+msgid "strength"
+msgstr ""
+
+#: templates/album/viewer/body.html
+msgid "teletext"
 msgstr ""
 
 #: templates/layout.html
@@ -811,8 +927,20 @@ msgstr ""
 msgid "viewer link"
 msgstr ""
 
+#: templates/album/viewer/body.html
+msgid "virtual boy"
+msgstr ""
+
 #: templates/player.html
 msgid "volume"
+msgstr ""
+
+#: templates/album/viewer/body.html
+msgid "web 216"
+msgstr ""
+
+#: templates/album/viewer/body.html
+msgid "workbench"
 msgstr ""
 
 #: templates/layout/header.html
@@ -924,6 +1052,26 @@ msgctxt "Dialog name"
 msgid "image"
 msgstr ""
 
+#: templates/album/viewer/body.html
+msgctxt "Group of picture effects: games consoles"
+msgid "consoles"
+msgstr ""
+
+#: templates/album/viewer/body.html
+msgctxt "Group of picture effects: home computers"
+msgid "computers"
+msgstr ""
+
+#: templates/album/viewer/body.html
+msgctxt "Group of picture effects: printing"
+msgid "print"
+msgstr ""
+
+#: templates/album/viewer/body.html
+msgctxt "Group of picture effects: television and the web"
+msgid "on air"
+msgstr ""
+
 #: templates/album/grid.html
 msgctxt "Mark on an animated image"
 msgid "gif"
@@ -932,6 +1080,11 @@ msgstr ""
 #: templates/album/grid.html
 msgctxt "Mark on the album's cover image"
 msgid "cover"
+msgstr ""
+
+#: templates/album/viewer/body.html
+msgctxt "No screen is imitated"
+msgid "none"
 msgstr ""
 
 #: templates/accounts/list.html templates/accounts/page.html

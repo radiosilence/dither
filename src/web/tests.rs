@@ -2,6 +2,7 @@
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode, header};
+use dither_effects::Effect;
 use http_body_util::BodyExt;
 use serde_json::json;
 use tower::ServiceExt;
@@ -1873,7 +1874,7 @@ async fn a_picture_effect_is_reversible_and_leaves_the_file_alone() {
     assert!(
         !app.state
             .db
-            .set_effect("bob", &id, "paper", Some(6))
+            .set_effect("bob", &id, Effect::Paper, Some(6), None)
             .await
             .unwrap()
     );
@@ -1891,25 +1892,54 @@ async fn a_picture_effect_is_reversible_and_leaves_the_file_alone() {
             .status,
         StatusCode::NO_CONTENT
     );
-    for preset in ["pocket", "st", "cga", "paper", "original"] {
+    for tweaks in [
+        json!({"strength":101}),
+        json!({"colour":-101}),
+        json!({"pattern":"plaid"}),
+    ] {
+        assert_eq!(
+            app.post(&url, json!({"effect":"st","tweaks":tweaks}))
+                .await
+                .status,
+            StatusCode::BAD_REQUEST
+        );
+    }
+    assert_eq!(
+        app.post(&url, json!({"effect":"st","tweaks":{"screen":"tv"}}))
+            .await
+            .status,
+        StatusCode::NO_CONTENT
+    );
+    let viewer = app.get(&paths::viewer(&id)).await.text();
+    for &preset in Effect::ALL.iter().rev() {
         assert_eq!(
             app.post(&url, json!({"effect":preset})).await.status,
             StatusCode::NO_CONTENT
         );
+        // Every effect has a button to choose it.
+        assert!(
+            viewer.contains(&format!("data-preset=\"{preset}\"")),
+            "{preset}"
+        );
+        let filtered = preset != Effect::Original;
         for page in [paths::public_album(&album), paths::image_page(&id)] {
             let shown = app.get_anonymous(&page).await;
             assert_eq!(
                 shown
                     .header("content-security-policy")
                     .contains("'wasm-unsafe-eval'"),
-                preset != "original"
+                filtered
             );
-            assert!(shown.text().contains("data-dot-size=\"12\""));
-            assert!(shown.text().contains(&format!("data-effect=\"{preset}\"")));
-            assert_eq!(
-                shown.text().contains("/assets/effects.js"),
-                preset != "original"
+            // What a save leaves out stays as it was.
+            let look = format!(
+                r#"{{"effect":"{preset}","dot_size":12,"tweaks":{{"pattern":"own","strength":100,"brightness":0,"contrast":0,"colour":0,"screen":"tv"}}}}"#
             );
+            assert!(
+                shown.text().contains(&look.replace('"', "&#34;")),
+                "{}",
+                shown.text()
+            );
+            assert_eq!(shown.text().contains("/assets/effects.js"), filtered);
         }
         assert_eq!(app.get_anonymous(&file).await.body, original.body);
     }

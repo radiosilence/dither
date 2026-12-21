@@ -1,0 +1,1 @@
+- **Picture effects no longer band or shimmer.** Each is drawn for the exact pixels it covers, on the web and in the app. Newsprint is redrawn as round, smooth-edged dots at 45°, so pictures already shared with it look different.

@@ -247,9 +247,18 @@
   }
 
   .stage canvas.fx, .single canvas.fx { width: 100%; object-fit: contain; }
-  .fx { image-rendering: pixelated; }
-  img[data-effect][hidden] { display: none; }
-  .effects { @apply grid gap-2; }
+  img[data-look][hidden] { display: none; }
+  .effects { @apply grid gap-3; }
+  .effects fieldset { @apply m-0 grid min-w-0 grid-cols-3 gap-x-2 gap-y-3 border-0 p-0; }
+  .effects legend { @apply mb-1 p-0 text-fine text-muted; }
+  .preset { @apply grid min-w-0 content-start; }
+  .preset canvas { @apply block aspect-[3/2] w-full cursor-pointer bg-surface; }
+  .preset:has([aria-pressed="true"]) canvas { @apply outline-2 outline-ink; }
+  .tweaks { @apply grid gap-2 text-fine; }
+  .tweaks label { @apply grid grid-cols-[6.5rem_minmax(0,1fr)] items-center gap-2; }
+  .tweaks label:has(:disabled) { @apply opacity-40; }
+  /* In reach however far down the effects it is chosen. */
+  .saves { @apply sticky -bottom-4 -mx-1 flex flex-wrap items-center gap-2 bg-bg px-1 pt-2 pb-4; }
   .effects [aria-pressed="true"] { @apply bg-ink text-surface; }
 
   .nav {

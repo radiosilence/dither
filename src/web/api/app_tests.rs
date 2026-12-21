@@ -3,6 +3,7 @@
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode, header};
+use dither_effects::Effect;
 use http_body_util::BodyExt;
 use serde_json::{Value, json};
 use tower::ServiceExt;
@@ -130,10 +131,10 @@ async fn an_app_reads_its_albums_and_their_images() {
     let first = &one.images[0];
     assert_eq!(first.id, ids[0]);
     assert_eq!(first.kind, "picture");
-    assert_eq!(first.effect, "original");
+    assert_eq!(first.effect, Effect::Original);
     assert_eq!(first.dot_size, 4);
     let url = first.set_effect.as_ref().unwrap();
-    for preset in ["pocket", "paper", "st", "cga", "original"] {
+    for preset in [Effect::Ham, Effect::Original] {
         let saved = app
             .send(request(
                 "POST",

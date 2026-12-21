@@ -1,59 +1,73 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { readFileSync } from "node:fs";
-import { filters } from "../browser/effects.ts";
+import { covering, filters } from "../browser/effects.ts";
 
-const { dither, size } = filters(readFileSync(process.env.DITHER_WASM));
-test("the shared core limits the raster dimensions", () => {
-  assert.deepEqual(size("pocket"), {w:256,h:224});
-  assert.deepEqual(size("cga", 2), {w:1280,h:800});
-  assert.deepEqual(size("cga", 16), {w:160,h:100});
-  assert.deepEqual(size("pocket", 8), {w:128,h:112});
-  assert.deepEqual(size("cga", 8), {w:320,h:200});
-  assert.deepEqual(size("st", 8), {w:320,h:200});
-  assert.deepEqual(size("paper", 8), {w:512,h:512});
-  assert.throws(() => dither(new Uint8ClampedArray(129*4), 129, "pocket", 8), RangeError);
+const core = filters(readFileSync(process.env.DITHER_WASM));
+const [effects, patterns, screens] = core.names;
+const look = (effect, dot_size = 4, tweaks = {}) => ({
+  effect,
+  dot_size,
+  tweaks: { pattern: "own", strength: 100, brightness: 0, contrast: 0, colour: 0, screen: "plain", ...tweaks },
 });
 
-function gradient(preset) {
-  const pixels = new Uint8ClampedArray(512 * 4);
-  for (let i = 0; i < 512; i++) {
-    pixels.set([i >> 6, (i >> 3) & 7, i & 7].map(v => Math.round(v * 255 / 7)), i * 4);
-    pixels[i * 4 + 3] = i % 255;
+function draw(look, width, height, long) {
+  const raster = core.plan(look, width, height, long);
+  const data = new Uint8ClampedArray(raster.w * raster.h * 4);
+  for (let i = 0; i < data.length / 4; i++) {
+    data.set([(i % raster.w) * 255 / raster.w, Math.floor(i / raster.w) * 255 / raster.h, i % 251, 255], i * 4);
   }
-  const before = pixels.slice();
-  dither(pixels, 32, preset);
-  const colours = new Set();
-  for (let i = 0; i < pixels.length; i += 4) {
-    assert.equal(pixels[i + 3], before[i + 3]);
-    if (pixels[i + 3]) colours.add((pixels[i] << 16) | (pixels[i + 1] << 8) | pixels[i + 2]);
-  }
-  return colours;
+  return core.render(data);
 }
 
-test("CGA uses bright palette 1 on black", () => {
-  assert.deepEqual(gradient("cga"), new Set([0, 0x55ffff, 0xff55ff, 0xffffff]));
+test("the core names what it draws", () => {
+  assert.deepEqual(effects.slice(0, 2), ["original", "pocket"]);
+  assert.deepEqual(patterns, ["own", "ordered", "diffusion", "atkinson", "lines", "noise"]);
+  assert.deepEqual(screens, ["plain", "tv", "lcd"]);
 });
 
-test("ST low resolution uses 16 three-bit RGB entries", () => {
-  const levels = Array.from({ length: 8 }, (_, i) => Math.round(i * 255 / 7));
-  const colours = gradient("st");
-  assert.equal(colours.size, 16);
-  for (const colour of colours) {
-    for (const shift of [16, 8, 0]) assert.ok(levels.includes((colour >> shift) & 255));
+test("the original is left alone", () => {
+  assert.equal(core.plan(look("original"), 300, 200, 600), null);
+  assert.equal(core.plan(look("one this build has never heard of"), 300, 200, 600), null);
+});
+
+test("a raster is the machine's own, drawn in whole pixels", () => {
+  assert.deepEqual(core.plan(look("cga", 8), 3200, 2000, 1600), { w: 320, h: 200 });
+  assert.deepEqual(core.plan(look("c64"), 3200, 2000, 1600), { w: 160, h: 200 });
+});
+
+test("every effect covers the size asked for, opaque", () => {
+  for (const effect of effects.slice(1)) {
+    for (const long of [90, 333]) {
+      const { w, h, data } = draw(look(effect), 300, 200, long);
+      assert.deepEqual([w, h], [long, Math.round(long * 2 / 3)], effect);
+      assert.equal(data.length, w * h * 4);
+      assert.ok(data.every((v, i) => i % 4 !== 3 || v === 255), effect);
+    }
   }
 });
 
-test("ordered screens preserve the shade limits", () => {
-  assert.equal(gradient("pocket").size, 4);
-  assert.equal(gradient("paper").size, 2);
+test("every adjustment reaches the core", () => {
+  const plain = draw(look("nes"), 300, 200, 600).data;
+  for (const tweak of [
+    { strength: 0 }, { brightness: -40 }, { contrast: 40 }, { colour: -100 },
+    ...patterns.slice(2).map((pattern) => ({ pattern })), ...screens.slice(1).map((screen) => ({ screen })),
+  ]) {
+    assert.notDeepEqual(draw(look("nes", 4, tweak), 300, 200, 600).data, plain, JSON.stringify(tweak));
+  }
 });
 
-test("web and native use the same RGBA reference", async () => {
-  const { default: fixture } = await import("./palettes.json", { with: { type: "json" } });
-  for (const [name, reference] of Object.entries(fixture.output)) {
-    const pixels = new Uint8ClampedArray(fixture.input);
-    dither(pixels, fixture.width, name);
-    assert.deepEqual(Array.from(pixels), reference, name);
+test("a drawing covers a box snapped to whole pixels, which is never scaled", () => {
+  for (const [width, height] of [[3000, 2000], [2000, 3000], [4032, 3024], [769, 511]]) {
+    for (let across = 300; across <= 1000; across++) {
+      for (const snap of [Math.floor, Math.ceil]) {
+        const box = { width: across, height: snap(across * height / width) };
+        const { long, filled } = covering(width, height, box);
+        const to = long / Math.max(width, height);
+        assert.ok(filled && Math.round(width * to) >= box.width && Math.round(height * to) >= box.height,
+          `${width}x${height} over ${box.width}x${box.height}`);
+      }
+    }
   }
+  assert.deepEqual(covering(300, 200, { width: 600, height: 600 }), { filled: false, long: 600 });
 });

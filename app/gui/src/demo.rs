@@ -71,6 +71,8 @@ pub fn fill(lib: &mut Library) {
                     },
                     progress: (n == 2 && i == 3).then_some(420),
                     href: format!("/api/images/{image}"),
+                    dot_size: 4,
+                    set_effect: (!video).then(|| format!("/images/{image}/effect")),
                     thumb: format!("/demo/{image}"),
                     display: format!("/demo/{image}"),
                     poster: video.then(|| format!("/demo/{image}")),

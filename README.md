@@ -243,7 +243,32 @@ Node. Each change adds a [changelog fragment](changelog.d/README.md).
 
 Source builds require `rustup target add wasm32-unknown-unknown` for the shared Rust filters.
 
-Open a still picture on the web, desktop or iOS to preview four effects. Pocket uses four greens, newsprint uses two inks, CGA uses the bright cyan and magenta palette, and ST selects up to 16 colours from 512. Save the effect to show it on the shared album and picture pages. Save original to remove it. Direct file links, downloads and social previews keep the original colours. Videos and animations play as uploaded.
+Open a still picture on the web, desktop or iOS and choose an effect to preview it. Each keeps to what its machine or process could show:
+
+| Effect | Drawn with |
+| --- | --- |
+| pocket | four greens |
+| virtual boy | four reds |
+| NES | four palettes of three colours and black, one palette to each 16×16 block |
+| mega drive, SNES | four or eight palettes of fifteen colours, one to each 8×8 tile, from 512 or 32,768 |
+| playstation | 32 levels a channel, dithered |
+| apple II | black, white and two of four artefact colours in every seven dots |
+| spectrum | two colours to each 8×8 character |
+| C64 | sixteen colours, four to each character, in double-width pixels |
+| CPC | sixteen colours of 27, in double-width pixels |
+| CGA, EGA | the bright cyan and magenta palette, or all sixteen colours |
+| hercules, macintosh | amber on black, or black and white |
+| ST, amiga | sixteen colours of 512, or 32 of 4,096 |
+| workbench | the four colours of Kickstart 1.3 |
+| amiga HAM | sixteen colours, each pixel free to change one channel of the last, which fringes hard edges |
+| teletext | eight colours in blocks, two colours to each character |
+| web 216 | the 216 colours that were safe in a browser |
+| newsprint, comic | round dots in one ink, or in four at the angles a press uses |
+| risograph | fluorescent pink and blue, slightly out of register |
+
+The adjustments below the effects change it further. *Dot size* sets the resolution; at the default, 4, every effect but pocket, CGA and ST has its machine's own, and those three have theirs at 8. *Pattern* and *strength* choose how shades between colours are dithered. *Brightness*, *contrast* and *colour* are applied to the picture before the effect, which helps a pale photo meet a small palette. *Screen* shows the pixels on a television's scanlines or a handheld's LCD. The printed effects have no screen, and newsprint and comic no pattern.
+
+Save the effect to show it on the shared album and picture pages. Save original to remove it. Direct file links, downloads and social previews keep the original colours. Videos and animations play as uploaded.
 
 ## Album hearts
 
@@ -254,7 +279,5 @@ On iOS and desktop, open a public album to see its heart count and toggle *allow
 ## Live video
 
 [Broadcast from OBS](docs/live.md) through a separate MediaMTX relay. This is disabled until both `LIVE_INGEST_URL` and `LIVE_PLAYER_URL` are configured.
-
-Drag the dot size slider from fine to coarse before saving. New effects start with dots half the previous size. Existing shared pictures keep their saved appearance.
 
 Administrators can manage [live broadcasts](docs/live.md) from the albums page on web, desktop and iOS when a relay is configured. OBS sends the stream.
