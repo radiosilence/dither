@@ -28,8 +28,9 @@ const POLL: std::time::Duration = std::time::Duration::from_secs(5);
 /// its large copy comes.
 const STAND_IN: f32 = 256.0;
 
-/// The side, in points, of an effect's preview over its button.
-const PREVIEW: f32 = 88.0;
+/// The side, in points, of an effect's preview over its button: as wide as the
+/// longest name's button, so the columns line up.
+const PREVIEW: f32 = 108.0;
 
 /// The effects as the page offers them.
 const GROUPS: &[(&str, &[(&str, Effect)])] = &[
