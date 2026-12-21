@@ -1,0 +1,1 @@
+- **Effect previews line up in the app.** Each is as wide as its button, however long the effect's name.
