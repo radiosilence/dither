@@ -17,6 +17,7 @@ use askama_datastar::Csp;
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{Html, IntoResponse, Response};
+use dither_effects::Effect;
 use koan_kit_web as kit;
 
 use super::clip::{Clip, clip};
@@ -74,8 +75,7 @@ pub struct Pic {
     pub height: u32,
     /// The caption's words without its Markdown, for alt text.
     pub caption: String,
-    pub effect: String,
-    pub dot_size: u8,
+    pub look: dither_effects::Look,
     /// The caption drawn from its Markdown.
     pub caption_html: askama_datastar::Html,
     /// Portrait: drawn narrower in an album, so it fits a screen.
@@ -105,8 +105,7 @@ impl Pic {
             file,
             width: i.width,
             height: i.height,
-            effect: i.effect.clone(),
-            dot_size: i.dot_size,
+            look: i.look,
             caption: crate::markdown::plain(&i.caption),
             caption_html: crate::markdown::html(&i.caption),
             tall: u64::from(i.height) * 20 > u64::from(i.width) * 23,
@@ -341,7 +340,7 @@ pub async fn album(
     let video = images.iter().any(Image::is_video);
     let follows = images.iter().filter(|i| i.wash.is_some()).count() > 1;
     let reacts = album.accepts_hearts && !album.private;
-    let effects = images.iter().any(|i| i.effect != "original");
+    let effects = images.iter().any(|i| i.look.effect != Effect::Original);
     let html = AlbumPage {
         heart: reacts.then(|| paths::heart(&id)),
         hearts: album.hearts,
@@ -440,7 +439,7 @@ async fn image_page(state: &AppState, headers: &HeaderMap, id: &str) -> Response
         title: album.title.clone(),
         count: siblings,
     });
-    let effects = image.effect != "original";
+    let effects = image.look.effect != Effect::Original;
     let html = ImagePage {
         effects,
         og,

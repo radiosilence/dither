@@ -9,3 +9,7 @@ members = ["client", "gui", "effects"]
 version = "0.25.0"
 edition = "2024"
 license = "MIT"
+
+# The filters run over every pixel, which unoptimised takes seconds.
+[profile.dev.package.dither-effects]
+opt-level = 2

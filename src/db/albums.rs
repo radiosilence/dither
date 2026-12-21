@@ -5,6 +5,7 @@
 //! in the same statement, so a request naming someone else's album or image changes
 //! nothing and reads as not found.
 
+use dither_effects::{Effect, Look, Tweaks};
 use koan_kit_web::wash::Field;
 
 use super::*;
@@ -46,8 +47,8 @@ pub struct Image {
     pub album: String,
     pub position: i64,
     pub caption: String,
-    pub effect: String,
-    pub dot_size: u8,
+    /// How its shared pages draw it.
+    pub look: Look,
     pub kind: Kind,
     pub width: u32,
     pub height: u32,
@@ -134,8 +135,13 @@ impl Image {
             album: r.get("album")?,
             position: r.get("position")?,
             caption: r.get("caption")?,
-            effect: r.get("effect")?,
-            dot_size: r.get("dot_size")?,
+            // What a newer version saved and this one does not know draws as
+            // it was uploaded.
+            look: Look {
+                effect: Effect::named(&r.get::<_, String>("effect")?).unwrap_or_default(),
+                dot_size: r.get("dot_size")?,
+                tweaks: serde_json::from_str(&r.get::<_, String>("tweaks")?).unwrap_or_default(),
+            },
             kind: Kind::parse(&kind).ok_or_else(|| {
                 rusqlite::Error::FromSqlConversionFailure(
                     0,
@@ -401,16 +407,19 @@ impl Db {
         &self,
         owner: &str,
         image: &str,
-        effect: &str,
+        effect: Effect,
         dot_size: Option<u8>,
+        tweaks: Option<Tweaks>,
     ) -> Result<bool> {
-        let (o, image, effect) = (owner.to_owned(), image.to_owned(), effect.to_owned());
+        let (o, image) = (owner.to_owned(), image.to_owned());
+        let tweaks = tweaks.map(|t| serde_json::to_string(&t).expect("tweaks are plain values"));
         self.run_as(owner, move |c| {
             c.execute(
-                "UPDATE images SET effect = ?1, dot_size = COALESCE(?4, dot_size) WHERE id = ?2 AND animated = 0
+                "UPDATE images SET effect = ?1, dot_size = COALESCE(?4, dot_size),
+                 tweaks = COALESCE(?5, tweaks) WHERE id = ?2 AND animated = 0
                  AND duration_ms IS NULL AND state = 'ready'
                  AND album IN (SELECT id FROM albums WHERE owner = ?3)",
-                params![effect, image, o, dot_size],
+                params![effect.name(), image, o, dot_size, tweaks],
             )
             .map(|n| n == 1)
         })

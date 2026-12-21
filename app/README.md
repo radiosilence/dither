@@ -131,8 +131,6 @@ optional, and save making a certificate on each run.
 
 On iOS and desktop, open a public album to see its heart count and toggle *allow hearts*. The control appears when the server supports reactions. Visitors send hearts on the shared page.
 
-Open a still picture and choose original, pocket, newsprint, CGA or ST to preview it. **Save effect** updates the shared pages. Choose original and save to remove a preset. File sharing always uses the original. Older servers without an effect editing link omit the controls.
-
-Drag the dot size slider from fine to coarse before saving. New effects start with dots half the previous size. Existing shared pictures keep their saved appearance.
+Open a still picture and choose an effect to preview it, with the same [effects and adjustments](../README.md#picture-effects) as the web. **Save effect** updates the shared pages. Choose original and save to remove a preset. File sharing always uses the original. Older servers without an effect editing link omit the controls.
 
 Administrators can manage [live broadcasts](../docs/live.md) from the albums page on web, desktop and iOS when a relay is configured. OBS sends the stream.

@@ -1,202 +1,301 @@
 //! Still-image filters for the native viewer and WebAssembly, on straight RGBA.
+//!
+//! A [`Look`] plans a [`Plan`] for the device pixels a picture is drawn over.
+//! The caller scales the picture to the plan's raster, and [`Look::render`]
+//! gives back the drawn pixels. Every dot covers whole device pixels, so
+//! nothing resamples a dither pattern afterwards, which is what makes one
+//! shimmer and band.
+
+mod halftone;
+mod machine;
+mod palette;
+mod quantise;
+mod screen;
 #[cfg(target_arch = "wasm32")]
 mod wasm;
 
-#[derive(Debug, Clone, Copy, Default, Hash, PartialEq, Eq)]
+type Rgb = [u8; 3];
+
+/// An enum whose variants have the names the API, the database and the
+/// scripts use. The first variant is the default.
+macro_rules! named {
+    ($(#[$doc:meta])* $name:ident { $first:ident = $first_text:literal, $($variant:ident = $text:literal,)* }) => {
+        $(#[$doc])*
+        #[derive(Debug, Clone, Copy, Default, Hash, PartialEq, Eq)]
+        pub enum $name { #[default] $first, $($variant,)* }
+
+        impl $name {
+            pub const ALL: &[Self] = &[Self::$first, $(Self::$variant,)*];
+
+            pub fn name(self) -> &'static str {
+                match self { Self::$first => $first_text, $(Self::$variant => $text,)* }
+            }
+
+            pub fn named(name: &str) -> Option<Self> {
+                Self::ALL.iter().copied().find(|v| v.name() == name)
+            }
+        }
+
+        impl std::fmt::Display for $name {
+            fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str(self.name())
+            }
+        }
+
+        #[cfg(not(target_arch = "wasm32"))]
+        impl serde::Serialize for $name {
+            fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+                s.serialize_str(self.name())
+            }
+        }
+
+        #[cfg(not(target_arch = "wasm32"))]
+        impl<'de> serde::Deserialize<'de> for $name {
+            fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+                let name = String::deserialize(d)?;
+                Self::named(&name).ok_or_else(|| {
+                    serde::de::Error::custom(format_args!("unknown {} {name:?}", stringify!($name)))
+                })
+            }
+        }
+    };
+}
+
+named!(Effect {
+    Original = "original",
+    Pocket = "pocket",
+    VirtualBoy = "virtualboy",
+    Nes = "nes",
+    MegaDrive = "megadrive",
+    Snes = "snes",
+    PlayStation = "playstation",
+    AppleII = "appleii",
+    Spectrum = "spectrum",
+    C64 = "c64",
+    Cpc = "cpc",
+    Cga = "cga",
+    Ega = "ega",
+    Hercules = "hercules",
+    Mac = "mac",
+    St = "st",
+    Workbench = "workbench",
+    Amiga = "amiga",
+    Ham = "ham",
+    Teletext = "teletext",
+    Web = "web",
+    Paper = "paper",
+    Comic = "comic",
+    Riso = "riso",
+});
+
+named!(
+    /// How the shades between a palette's colours are made. `Own` is the effect's choice.
+    Pattern {
+        Own = "own",
+        Ordered = "ordered",
+        Diffusion = "diffusion",
+        Atkinson = "atkinson",
+        Lines = "lines",
+        Noise = "noise",
+    }
+);
+
+named!(
+    /// What the pixels are shown on.
+    Screen {
+        Plain = "plain",
+        Tv = "tv",
+        Lcd = "lcd",
+    }
+);
+
+/// The adjustments beside the dot size. All but `pattern` and `screen` are
+/// percentages.
+#[derive(Debug, Clone, Copy, Hash, PartialEq, Eq)]
 #[cfg_attr(
     not(target_arch = "wasm32"),
     derive(serde::Deserialize, serde::Serialize),
-    serde(rename_all = "lowercase")
+    serde(default)
 )]
-pub enum Effect {
-    Pocket,
-    Paper,
-    Cga,
-    St,
-    #[default]
-    #[cfg_attr(not(target_arch = "wasm32"), serde(other))]
-    Original,
+pub struct Tweaks {
+    pub pattern: Pattern,
+    /// How much of the dither pattern is applied: 0 leaves flat bands.
+    pub strength: u8,
+    pub brightness: i8,
+    pub contrast: i8,
+    pub colour: i8,
+    pub screen: Screen,
 }
 
-type Rgb = [u8; 3];
+impl Default for Tweaks {
+    fn default() -> Self {
+        Self {
+            pattern: Pattern::Own,
+            strength: 100,
+            brightness: 0,
+            contrast: 0,
+            colour: 0,
+            screen: Screen::Plain,
+        }
+    }
+}
+
+impl Tweaks {
+    pub fn valid(&self) -> bool {
+        self.strength <= 100
+            && [self.brightness, self.contrast, self.colour]
+                .iter()
+                .all(|v| (-100..=100).contains(v))
+    }
+}
+
+pub const DOT_SIZES: std::ops::RangeInclusive<u8> = 2..=16;
+
+#[derive(Debug, Clone, Copy, Hash, PartialEq, Eq)]
+#[cfg_attr(not(target_arch = "wasm32"), derive(serde::Serialize))]
+pub struct Look {
+    pub effect: Effect,
+    pub dot_size: u8,
+    pub tweaks: Tweaks,
+}
+
+impl Default for Look {
+    fn default() -> Self {
+        Self {
+            effect: Effect::Original,
+            dot_size: 4,
+            tweaks: Tweaks::default(),
+        }
+    }
+}
+
+/// The longest side drawn, whatever the display.
+const LONGEST: u32 = 4096;
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Plan {
+    /// What the picture is scaled to before [`Look::render`].
+    pub raster: (u32, u32),
+    /// The size of what is drawn.
+    pub out: (u32, u32),
+    /// The device pixels one raster pixel covers.
+    step: (u32, u32),
+    /// The device pixels between a halftone's dots.
+    pitch: f64,
+}
 
 impl Effect {
-    pub fn bounds(self, dot_size: u8) -> Option<(u32, u32)> {
-        let size = u32::from(dot_size.clamp(2, 16));
-        match self {
-            Self::Pocket => Some((128, 112)),
-            Self::Paper => Some((512, 512)),
-            Self::Cga | Self::St => Some((320, 200)),
-            Self::Original => None,
-        }
-        .map(|(w, h)| (w * 8 / size, h * 8 / size))
+    /// Drawn as a printer's screen of round dots, which has neither a dither
+    /// pattern nor a display.
+    pub fn halftone(self) -> bool {
+        matches!(self, Self::Paper | Self::Comic)
     }
 
-    pub fn apply(self, data: &mut [u8], width: usize) {
-        if width == 0 {
+    /// Printed, so shown on no display.
+    pub fn printed(self) -> bool {
+        self.halftone() || self == Self::Riso
+    }
+}
+
+impl Look {
+    /// How to draw a picture of `source` pixels so that its longer side covers
+    /// `long` device pixels. `None` leaves the picture as it is.
+    pub fn plan(self, source: (u32, u32), long: u32) -> Option<Plan> {
+        if self.effect == Effect::Original || source.0 == 0 || source.1 == 0 || long == 0 {
+            return None;
+        }
+        let long = long.min(LONGEST);
+        let size = f64::from(self.dot_size.clamp(*DOT_SIZES.start(), *DOT_SIZES.end()));
+        let (sw, sh) = (f64::from(source.0), f64::from(source.1));
+        let to_out = f64::from(long) / sw.max(sh);
+        let out = (
+            ((sw * to_out).round() as u32).max(1),
+            ((sh * to_out).round() as u32).max(1),
+        );
+        if self.effect.halftone() {
+            let dots = if self.effect == Effect::Paper {
+                1024.0
+            } else {
+                768.0
+            } / size;
+            // Finer than this a dot has no pixels left to be round in.
+            let pitch = (f64::from(long) / dots).max(3.0);
+            // Two samples a dot: enough for an edge to cut through one.
+            let across = |v: u32| (f64::from(v) * 2.0 / pitch).ceil().max(1.0) as u32;
+            return Some(Plan {
+                raster: (across(out.0), across(out.1)),
+                out,
+                step: (1, 1),
+                pitch,
+            });
+        }
+        let display = machine::display(self.effect);
+        let ((bw, bh), (pw, ph)) = (display.size, display.pixel);
+        let enlarge = f64::from(display.dot_size) / size;
+        let fit = |b: u32, p: u32, s: f64| f64::from(b * p) * enlarge / s;
+        let scale = fit(bw, pw, sw).min(fit(bh, ph, sh)).min(1.0);
+        let least = if self.effect.printed() || self.tweaks.screen == Screen::Plain {
+            1
+        } else {
+            // A scanline or a grid line needs a pixel of its own.
+            3
+        };
+        let zoom = ((f64::from(long) / (sw.max(sh) * scale)).round() as u32).max(least);
+        let step = (zoom * pw, zoom * ph);
+        Some(Plan {
+            raster: (out.0.div_ceil(step.0), out.1.div_ceil(step.1)),
+            out,
+            step,
+            pitch: 0.0,
+        })
+    }
+
+    /// Draws `raster`, RGBA at the plan's raster size, as RGBA at its output
+    /// size. `raster` is used as scratch space.
+    pub fn render(self, plan: &Plan, raster: &mut [u8]) -> Vec<u8> {
+        let width = plan.raster.0 as usize;
+        assert_eq!(raster.len(), width * plan.raster.1 as usize * 4);
+        self.adjust(raster);
+        if self.effect.halftone() {
+            return halftone::screen(raster, plan, self.effect == Effect::Comic);
+        }
+        if self.effect == Effect::Riso {
+            return halftone::riso(raster, plan, self.tweaks);
+        }
+        machine::apply(self.effect, raster, width, self.tweaks);
+        // A reflective panel's gaps show its pale backing; a lit one's are dark.
+        let gap = if self.effect == Effect::Pocket {
+            [220, 233, 138]
+        } else {
+            [0, 0, 0]
+        };
+        screen::show(raster, plan, self.tweaks.screen, gap)
+    }
+
+    fn adjust(self, data: &mut [u8]) {
+        let Tweaks {
+            brightness,
+            contrast,
+            colour,
+            ..
+        } = self.tweaks;
+        let vivid = machine::vivid(self.effect);
+        if (brightness, contrast, colour) == (0, 0, 0) && vivid == 1.0 {
             return;
         }
-        match self {
-            Self::Original => (),
-            Self::Cga => diffuse(
-                data,
-                width,
-                &[[0, 0, 0], [85, 255, 255], [255, 85, 255], [255, 255, 255]],
-            ),
-            Self::St => diffuse(data, width, &st_palette(data)),
-            Self::Pocket | Self::Paper => {
-                let (matrix, ramp): ([usize; 16], &[Rgb]) = if self == Self::Pocket {
-                    (
-                        [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5],
-                        &[[18, 37, 27], [57, 99, 70], [144, 174, 84], [220, 233, 138]],
-                    )
-                } else {
-                    (
-                        [12, 5, 6, 13, 4, 0, 1, 7, 11, 3, 2, 8, 15, 10, 9, 14],
-                        &[[24, 23, 20], [255, 249, 236]],
-                    )
-                };
-                for (n, px) in data.as_chunks_mut::<4>().0.iter_mut().enumerate() {
-                    if px[3] == 0 {
-                        continue;
-                    }
-                    let light = (54 * usize::from(px[0])
-                        + 183 * usize::from(px[1])
-                        + 19 * usize::from(px[2])) as f64
-                        / (256.0 * 255.0);
-                    let threshold =
-                        (matrix[(n / width % 4) * 4 + n % width % 4] as f64 + 0.5) / 16.0;
-                    let shade = (light * (ramp.len() - 1) as f64 + threshold) as usize;
-                    px[..3].copy_from_slice(&ramp[shade]);
-                }
-            }
-        }
-    }
-}
-
-// Preserve first occurrence when two colours tie during a median cut.
-fn st_palette(data: &[u8]) -> Vec<Rgb> {
-    let mut counts = [0u32; 512];
-    let mut colours = Vec::new();
-    for px in data.as_chunks::<4>().0.iter().filter(|p| p[3] != 0) {
-        let rgb = [px[0], px[1], px[2]].map(|v| (usize::from(v) * 7 + 127) / 255);
-        let index = rgb[0] * 64 + rgb[1] * 8 + rgb[2];
-        if counts[index] == 0 {
-            colours.push((rgb, index));
-        }
-        counts[index] += 1;
-    }
-    if colours.is_empty() {
-        return vec![];
-    }
-    let mut boxes = vec![colours];
-    while boxes.len() < 16 {
-        let (mut widest, mut chosen, mut axis) = (0, 0, 0);
-        for (i, group) in boxes.iter().enumerate() {
-            for k in 0..3 {
-                let (lo, hi) = group.iter().fold((7, 0), |(lo, hi), (rgb, _)| {
-                    (lo.min(rgb[k]), hi.max(rgb[k]))
-                });
-                if hi - lo > widest {
-                    (widest, chosen, axis) = (hi - lo, i, k);
-                }
-            }
-        }
-        if widest == 0 {
-            break;
-        }
-        let group = &mut boxes[chosen];
-        group.sort_by_key(|(rgb, _)| rgb[axis]);
-        let mut remaining = group
-            .iter()
-            .map(|(_, i)| counts[*i])
-            .sum::<u32>()
-            .div_ceil(2);
-        let mut split = 0;
-        while remaining > 0 && split + 1 < group.len() {
-            remaining = remaining.saturating_sub(counts[group[split].1]);
-            split += 1;
-        }
-        let right = group.split_off(split);
-        boxes.push(right);
-    }
-    boxes
-        .iter()
-        .map(|group| {
-            let total = group.iter().map(|(_, i)| counts[*i]).sum::<u32>();
-            std::array::from_fn(|k| {
-                let sum = group
-                    .iter()
-                    .map(|(rgb, i)| rgb[k] as u32 * counts[*i])
-                    .sum::<u32>();
-                (((sum + total / 2) / total * 255 + 3) / 7) as u8
-            })
-        })
-        .collect()
-}
-
-fn diffuse(data: &mut [u8], width: usize, palette: &[Rgb]) {
-    // The web filter accumulates into Float32Array but computes in doubles.
-    let mut errors = vec![[0f32; 3]; data.len() / 4];
-    for (n, px) in data.as_chunks_mut::<4>().0.iter_mut().enumerate() {
-        if px[3] == 0 {
-            continue;
-        }
-        let x = n % width;
-        let sample = [0, 1, 2].map(|k| f64::from(px[k]) + f64::from(errors[n][k]));
-        let mut best = f64::INFINITY;
-        for colour in palette {
-            let distance = (0..3)
-                .map(|k| (sample[k] - f64::from(colour[k])).powi(2))
-                .sum::<f64>();
-            if distance < best {
-                best = distance;
-                px[..3].copy_from_slice(colour);
-            }
-        }
-        for k in 0..3 {
-            let error = (sample[k] - f64::from(px[k])) / 16.0;
-            let mut add = |index: usize, weight: f64| {
-                if let Some(row) = errors.get_mut(index) {
-                    row[k] = (f64::from(row[k]) + error * weight) as f32;
-                }
-            };
-            if x + 1 < width {
-                add(n + 1, 7.0)
-            }
-            if x > 0 {
-                add(n + width - 1, 3.0)
-            }
-            add(n + width, 5.0);
-            if x + 1 < width {
-                add(n + width + 1, 1.0)
+        // Doubling at 100 is too little to push a photo onto four colours.
+        let gain = |v: i8| 1.0 + f64::from(v) / if v > 0 { 50.0 } else { 100.0 };
+        let (saturate, stretch) = (gain(colour) * vivid, gain(contrast));
+        let lift = f64::from(brightness) * 1.28;
+        for px in data.as_chunks_mut::<4>().0 {
+            let light = quantise::luma(px);
+            for v in &mut px[..3] {
+                let c = light + (f64::from(*v) - light) * saturate;
+                *v = ((c + lift - 128.0) * stretch + 128.0).round() as u8;
             }
         }
     }
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn matches_the_web_filters() {
-        #[derive(serde::Deserialize)]
-        struct Fixture {
-            width: usize,
-            input: Vec<u8>,
-            output: std::collections::HashMap<Effect, Vec<u8>>,
-        }
-        let fixture: Fixture =
-            serde_json::from_str(include_str!("../../../tests/palettes.json")).unwrap();
-        assert_eq!(fixture.output.len(), 4);
-        for (effect, expected) in fixture.output {
-            let mut data = fixture.input.clone();
-            effect.apply(&mut data, fixture.width);
-            assert_eq!(data, expected, "{effect:?}");
-        }
-        let mut data = fixture.input.clone();
-        Effect::Original.apply(&mut data, fixture.width);
-        assert_eq!(data, fixture.input);
-    }
-}
+mod tests;

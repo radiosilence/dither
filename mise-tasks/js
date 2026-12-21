@@ -6,5 +6,5 @@ set -euo pipefail
 tsc -p browser
 mkdir -p target
 export DITHER_WASM=target/effects-test.wasm
-rustc --edition=2024 --crate-type=cdylib --target=wasm32-unknown-unknown -Copt-level=s -Cpanic=abort -Cstrip=symbols app/effects/src/lib.rs -o "$DITHER_WASM"
+rustc --edition=2024 --crate-type=cdylib --target=wasm32-unknown-unknown -Copt-level=2 -Cpanic=abort -Cstrip=symbols app/effects/src/lib.rs -o "$DITHER_WASM"
 node --test tests/effects.mjs

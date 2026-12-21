@@ -13,6 +13,8 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use url::Url;
 
+use crate::effects::{DOT_SIZES, Effect, Look, Tweaks};
+
 /// A JSON request's whole life: dither answers these from its database.
 const ANSWER: Duration = Duration::from_secs(30);
 /// One chunk of an upload: 4 MiB at half a megabit a second takes a minute,
@@ -186,6 +188,34 @@ pub enum Status {
     Unknown,
 }
 
+/// What a newer server says and this app does not know, as its default.
+fn or_default<'de, D: serde::Deserializer<'de>, T: DeserializeOwned + Default>(
+    d: D,
+) -> std::result::Result<T, D::Error> {
+    let value = serde_json::Value::deserialize(d)?;
+    Ok(serde_json::from_value(value).unwrap_or_default())
+}
+
+impl Image {
+    /// How its shared pages draw it.
+    pub fn look(&self) -> Look {
+        Look {
+            effect: self.effect,
+            // An older server sends none.
+            dot_size: self.dot_size.clamp(*DOT_SIZES.start(), *DOT_SIZES.end()),
+            tweaks: self.tweaks,
+        }
+    }
+
+    pub fn set_look(&mut self, look: Look) {
+        Look {
+            effect: self.effect,
+            dot_size: self.dot_size,
+            tweaks: self.tweaks,
+        } = look;
+    }
+}
+
 #[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq, Serialize)]
 #[serde(default)]
 pub struct Image {
@@ -196,8 +226,11 @@ pub struct Image {
     pub ext: String,
     pub name: String,
     pub caption: String,
-    pub effect: crate::effects::Effect,
+    #[serde(deserialize_with = "or_default")]
+    pub effect: Effect,
     pub dot_size: u8,
+    #[serde(deserialize_with = "or_default")]
+    pub tweaks: Tweaks,
     pub set_effect: Option<String>,
     pub width: u32,
     pub height: u32,
@@ -713,17 +746,8 @@ impl Client {
         )
     }
 
-    pub fn set_effect(
-        &self,
-        url: &str,
-        effect: crate::effects::Effect,
-        dot_size: u8,
-    ) -> Result<()> {
-        self.act(
-            reqwest::Method::POST,
-            url,
-            Some(&serde_json::json!({"effect":effect,"dot_size":dot_size})),
-        )
+    pub fn set_effect(&self, url: &str, look: Look) -> Result<()> {
+        self.act(reqwest::Method::POST, url, Some(&look))
     }
 
     pub fn set_caption(&self, image: &Image, caption: &str) -> Result<()> {

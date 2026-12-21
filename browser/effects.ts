@@ -1,172 +1,312 @@
-function presetId(name: string) {
-  switch (name) {
-    case "pocket": return 1;
-    case "paper": return 2;
-    case "cga": return 3;
-    case "st": return 4;
-    default: return 0;
-  }
-}
+type Look = {
+  effect: string;
+  dot_size: number;
+  tweaks: {
+    pattern: string; strength: number; brightness: number; contrast: number; colour: number; screen: string;
+  };
+};
+
+const unadjusted = (): Look["tweaks"] =>
+  ({ pattern: "own", strength: 100, brightness: 0, contrast: 0, colour: 0, screen: "plain" });
 
 export function filters(bytes: Uint8Array<ArrayBuffer>) {
-  const { memory, bounds, prepare, render } = new WebAssembly.Instance(new WebAssembly.Module(bytes)).exports;
-  if (!(memory instanceof WebAssembly.Memory) || typeof bounds !== "function" ||
-      typeof prepare !== "function" || typeof render !== "function") throw new Error("invalid filter module");
+  const { memory, ...core } = new WebAssembly.Instance(new WebAssembly.Module(bytes)).exports;
+  if (!(memory instanceof WebAssembly.Memory)) throw new Error("invalid filter module");
+  const call = (name: string, ...args: number[]) => {
+    const f = core[name];
+    if (typeof f !== "function") throw new Error("invalid filter module");
+    return Number(f(...args)) >>> 0;
+  };
+  const size = (packed: number) => ({ w: packed >>> 16, h: packed & 65535 });
+  // The names of the effects, patterns and screens, each at its id.
+  const names = [0, 1, 2].map((kind) => {
+    const all: string[] = [];
+    for (let length; (length = call("name_length", kind, all.length)) > 0;) {
+      all.push(new TextDecoder().decode(new Uint8Array(memory.buffer, call("name_at", kind, all.length), length)));
+    }
+    return all;
+  });
+  const id = (kind: number, name: string) => Math.max(0, names[kind]?.indexOf(name) ?? 0);
   return {
-    size(name: string, dotSize = 4) {
-      const packed = Number(bounds(presetId(name), dotSize));
-      return { w: packed >>> 16, h: packed & 65535 };
+    names,
+    /** The size to scale a picture to before `render`, to cover `long` device pixels; null to leave it as it is. */
+    plan({ effect, dot_size, tweaks: t }: Look, width: number, height: number, long: number) {
+      const raster = call("plan", id(0, effect), dot_size, id(1, t.pattern), t.strength, t.brightness, t.contrast,
+        t.colour, id(2, t.screen), width, height, long);
+      return raster ? size(raster) : null;
     },
-    dither(data: Uint8ClampedArray, width: number, name: string, dotSize = 4) {
-      const id = presetId(name);
-      const height = data.length / (width * 4);
-      if (!Number.isInteger(height) || !Number.isInteger(width)) throw new RangeError("invalid frame");
-      const ptr = Number(prepare(id, width, height, dotSize));
-      if (!ptr) throw new RangeError("frame outside preset bounds");
+    /** Draws the raster just planned. */
+    render(data: Uint8ClampedArray) {
+      // The view is made after the call, since an allocation can move the memory.
+      const ptr = call("raster");
       new Uint8Array(memory.buffer, ptr, data.length).set(data);
-      render(id, width);
-      // A Rust allocation may grow memory and detach the previous buffer.
-      data.set(new Uint8Array(memory.buffer, ptr, data.length));
+      const { w, h } = size(call("render"));
+      const out = call("output");
+      return { w, h, data: new Uint8ClampedArray(memory.buffer, out, w * h * 4).slice() };
     },
   };
 }
 
 let core: ReturnType<typeof filters> | undefined;
 
-// Nearest-neighbour reduction can drop whole rows of a repeating dot pattern.
-const sampling = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(entries => {
-  for (const { target, contentRect } of entries) {
-    if (!(target instanceof HTMLCanvasElement)) continue;
-    const reduce = contentRect.width * devicePixelRatio < target.width ||
-      contentRect.height * devicePixelRatio < target.height;
-    target.style.imageRendering = reduce ? "auto" : "pixelated";
+function lookOf(from: HTMLElement, key = "look"): Look | null {
+  try {
+    return JSON.parse(from.dataset[key] ?? "null");
+  } catch {
+    return null;
+  }
+}
+
+const shown = new WeakMap<Element, { img: HTMLImageElement; width: number; height: number; near: boolean; late?: number }>();
+
+/** Draws the part of `img` from `x`, `y` as `look` over `long` device pixels of `canvas`; throws where it cannot. */
+function render(img: HTMLImageElement, look: Look, long: number, canvas: HTMLCanvasElement,
+  { x, y, width, height } = { x: 0, y: 0, width: img.naturalWidth, height: img.naturalHeight }) {
+  core ??= filters(Uint8Array.from(atob("__DITHER_WASM__"), (c) => c.charCodeAt(0)));
+  const to = canvas.getContext("2d");
+  if (!to) throw new Error("no canvas to draw on");
+  const raster = core.plan(look, width, height, long);
+  const small = raster ? document.createElement("canvas") : canvas;
+  const ctx = small.getContext("2d", { willReadFrequently: raster !== null });
+  if (!ctx) throw new Error("no canvas to draw on");
+  small.width = raster?.w ?? long;
+  small.height = raster?.h ?? Math.round(long * height / width);
+  ctx.imageSmoothingQuality = "high";
+  ctx.drawImage(img, x, y, width, height, 0, 0, small.width, small.height);
+  if (!raster) return;
+  const { w, h, data } = core.render(ctx.getImageData(0, 0, raster.w, raster.h).data);
+  canvas.width = w;
+  canvas.height = h;
+  to.putImageData(new ImageData(data, w, h), 0, 0);
+}
+
+/** Draws `canvas` over exactly the device pixels it covers, so that no dot is resampled. */
+function paint(canvas: HTMLCanvasElement) {
+  const state = shown.get(canvas);
+  if (!state?.near || !state.width || !state.height) return;
+  const { img } = state;
+  const look = lookOf(img);
+  if (!look) return;
+  const fit = Math.min(state.width / img.naturalWidth, state.height / img.naturalHeight);
+  const long = Math.max(1, Math.round(Math.max(img.naturalWidth, img.naturalHeight) * fit));
+  try {
+    render(img, look, long, canvas);
+  } catch {
+    remove(canvas); // A browser that cannot draw it can still show the picture.
+    img.hidden = false;
+  }
+}
+
+function remove(canvas: HTMLCanvasElement) {
+  sizes?.unobserve(canvas);
+  nearby?.unobserve(canvas);
+  clearTimeout(shown.get(canvas)?.late);
+  shown.delete(canvas);
+  canvas.remove();
+}
+
+const sizes = typeof ResizeObserver === "undefined" ? null : new ResizeObserver((entries) => {
+  for (const { target, contentRect, devicePixelContentBoxSize } of entries) {
+    const state = shown.get(target);
+    if (!state || !(target instanceof HTMLCanvasElement)) continue;
+    const exact = devicePixelContentBoxSize?.[0];
+    const width = exact?.inlineSize ?? Math.round(contentRect.width * devicePixelRatio);
+    const height = exact?.blockSize ?? Math.round(contentRect.height * devicePixelRatio);
+    if (width === state.width && height === state.height) continue;
+    const first = !state.width;
+    Object.assign(state, { width, height });
+    clearTimeout(state.late);
+    // While a window is dragged the last drawing is stretched, and drawn again once it rests.
+    if (first) paint(target);
+    else state.late = setTimeout(paint, 120, target);
   }
 });
 
-function draw(img: HTMLImageElement) {
-  const preset = img.dataset["effect"];
-  const previous = img.nextElementSibling;
-  if (previous instanceof HTMLCanvasElement && previous.classList.contains("fx")) {
-    sampling?.unobserve(previous);
-    previous.remove();
+// An album's canvases are as large as its pictures and are never evicted, so only those near the window are held.
+const nearby = typeof IntersectionObserver === "undefined" ? null : new IntersectionObserver((entries) => {
+  for (const { target, isIntersecting } of entries) {
+    const state = shown.get(target);
+    if (!state || !(target instanceof HTMLCanvasElement) || state.near === isIntersecting) continue;
+    state.near = isIntersecting;
+    if (isIntersecting) paint(target);
+    else target.width = target.height = 1;
   }
-  img.hidden = false;
-  if (!preset || preset === "original" || !img.complete || !img.naturalWidth) return;
-  const canvas = document.createElement("canvas");
-  canvas.className = img.classList.contains("tall") ? "fx tall" : "fx";
-  canvas.setAttribute("role", "img");
-  canvas.setAttribute("aria-label", img.alt || preset);
-  try {
-    core ??= filters(Uint8Array.from(atob("__DITHER_WASM__"), c => c.charCodeAt(0)));
-  } catch {
+}, { rootMargin: "100% 0px" });
+
+function draw(img: HTMLImageElement) {
+  const effect = lookOf(img)?.effect ?? "original";
+  const next = img.nextElementSibling;
+  let canvas = next instanceof HTMLCanvasElement && next.classList.contains("fx") ? next : null;
+  if (effect === "original" || !img.complete || !img.naturalWidth || !sizes || !nearby) {
+    if (canvas) remove(canvas);
+    img.hidden = false;
     return;
   }
-  const dotSize = Number(img.dataset["dotSize"] ?? 4);
-  const { w: maxWidth, h: maxHeight } = core.size(preset, dotSize);
-  if (!maxWidth || !maxHeight) return;
-  const scale = Math.min(1, maxWidth / img.naturalWidth, maxHeight / img.naturalHeight);
-  canvas.width = Math.max(1, Math.round(img.naturalWidth * scale));
-  canvas.height = Math.max(1, Math.round(img.naturalHeight * scale));
-  const ctx = canvas.getContext("2d");
-  if (!ctx) return;
-  try {
-    ctx.imageSmoothingQuality = "high";
-    ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-    const pixels = ctx.getImageData(0, 0, canvas.width, canvas.height);
-    core.dither(pixels.data, canvas.width, preset, dotSize);
-    ctx.putImageData(pixels, 0, 0);
-  } catch {
-    return; // A browser that cannot read the canvas can still show the picture.
+  if (canvas && shown.get(canvas)?.img !== img) {
+    remove(canvas);
+    canvas = null;
   }
-  img.after(canvas);
-  sampling?.observe(canvas);
+  const making = !canvas;
+  canvas ??= document.createElement("canvas");
+  canvas.setAttribute("role", "img");
+  canvas.setAttribute("aria-label", img.alt || effect);
+  canvas.style.aspectRatio = `${img.naturalWidth} / ${img.naturalHeight}`;
   img.hidden = true;
+  if (!making) return paint(canvas);
+  canvas.className = img.classList.contains("tall") ? "fx tall" : "fx";
+  canvas.width = canvas.height = 1;
+  img.after(canvas);
+  shown.set(canvas, { img, width: 0, height: 0, near: false });
+  nearby.observe(canvas);
+  try {
+    sizes.observe(canvas, { box: "device-pixel-content-box" });
+  } catch {
+    sizes.observe(canvas); // Safari has no such box.
+  }
 }
 
-function buttons(panel: HTMLElement, effect: string) {
+type Control = HTMLInputElement | HTMLSelectElement;
+const controls = (panel: Element) =>
+  panel.querySelectorAll<Control>(".tweaks input, .tweaks select");
+
+const PRINTED = ["paper", "comic", "riso"];
+
+/** Whether an effect has the thing a control adjusts. */
+function applies(name: string, effect: string) {
+  if (effect === "original") return false;
+  if (name === "screen") return !PRINTED.includes(effect);
+  return effect === "riso" || !PRINTED.includes(effect) || (name !== "pattern" && name !== "strength");
+}
+
+/** Sets the panel's controls to `look`. */
+function reflect(panel: HTMLElement, look: Look) {
   for (const b of panel.querySelectorAll<HTMLButtonElement>("[data-preset]")) {
-    b.setAttribute("aria-pressed", String(b.dataset["preset"] === effect));
+    b.setAttribute("aria-pressed", String(b.dataset["preset"] === look.effect));
   }
+  const values: Record<string, string | number> = { dot_size: look.dot_size, ...look.tweaks };
+  for (const c of controls(panel)) {
+    const value = String(values[c.name]);
+    if (c.value !== value) {
+      c.value = value;
+      // What the kit's slider draws itself with.
+      if (c instanceof HTMLInputElement) {
+        c.style.setProperty("--fill", `${(c.valueAsNumber - +c.min) / (+c.max - +c.min) * 100}%`);
+      }
+    }
+    c.disabled = !applies(c.name, look.effect);
+  }
+  const saved = lookOf(panel, "saved");
+  const same = JSON.stringify(saved) === JSON.stringify(look);
   const save = panel.querySelector<HTMLButtonElement>("[data-save-effect]");
-  const slider = panel.querySelector<HTMLInputElement>("input[name=dot_size]");
-  if (slider) slider.disabled = effect === "original";
-  const unchanged = effect === "original" || slider?.value === panel.dataset["savedSize"];
-  if (save) save.disabled = effect === panel.dataset["saved"] && unchanged;
+  if (save) save.disabled = same || (look.effect === "original" && saved?.effect === "original");
+  const reset = panel.querySelector<HTMLButtonElement>("[data-reset-tweaks]");
+  if (reset) reset.disabled = look.effect === "original" || JSON.stringify(look.tweaks) === JSON.stringify(unadjusted());
+}
+
+let previewed = 0;
+
+/** Draws the picture's middle in each effect over its button, a few milliseconds at a time. */
+function preview(panel: HTMLElement, img: HTMLImageElement) {
+  const waiting = [...panel.querySelectorAll<HTMLCanvasElement>("canvas[data-shows]")];
+  const run = ++previewed;
+  const wide = img.naturalWidth * 2 > img.naturalHeight * 3;
+  const width = wide ? img.naturalHeight * 1.5 : img.naturalWidth;
+  const height = width / 1.5;
+  // A portrait's subject is above its middle.
+  const part = { x: (img.naturalWidth - width) / 2, y: (img.naturalHeight - height) / (wide ? 2 : 3), width, height };
+  const next = () => {
+    const canvas = waiting.shift();
+    if (run !== previewed || !canvas?.isConnected) return;
+    const long = Math.max(1, Math.round(canvas.clientWidth * devicePixelRatio));
+    try {
+      // Coarse, so that a picture this small shows how it is made.
+      render(img, { effect: canvas.dataset["shows"] ?? "", dot_size: 12, tweaks: unadjusted() }, long, canvas, part);
+    } catch {
+      return; // The buttons still say which is which.
+    }
+    setTimeout(next);
+  };
+  next();
 }
 
 function init() {
   document.addEventListener("load", (event) => {
     const img = event.target;
-    if (img instanceof HTMLImageElement && img.hasAttribute("data-effect")) draw(img);
+    if (!(img instanceof HTMLImageElement) || !img.hasAttribute("data-look")) return;
+    draw(img);
+    const panel = document.querySelector<HTMLElement>("[data-effects]");
+    if (panel) preview(panel, img);
   }, true);
-  document.querySelectorAll<HTMLImageElement>("img[data-effect]").forEach(draw);
+  document.querySelectorAll<HTMLImageElement>("img[data-look]").forEach(draw);
   const viewer = document.body;
   if (!viewer.classList.contains("app")) return;
+  const parts = () => {
+    const panel = viewer.querySelector<HTMLElement>("[data-effects]");
+    const img = viewer.querySelector<HTMLImageElement>("img[data-look]");
+    return panel && img ? { panel, img } : null;
+  };
+  const say = (panel: HTMLElement, words = "") => {
+    const status = panel.querySelector("[role=status]");
+    if (status) status.textContent = words;
+  };
   // Datastar can reuse the stage image while replacing the controls.
   function syncViewer() {
-    const panel = viewer.querySelector<HTMLElement>("[data-effects]");
-    const img = viewer.querySelector<HTMLImageElement>("img[data-effect]");
-    if (!panel || !img) return;
+    const found = parts();
+    if (!found) return;
+    const { panel, img } = found;
     const key = panel.dataset["effects"];
     if (key === panel.dataset["ready"]) return;
     panel.dataset["ready"] = key ?? "";
-    const saved = panel.dataset["saved"] ?? "original";
-    img.dataset["effect"] = saved;
-    const slider = panel.querySelector<HTMLInputElement>("input[name=dot_size]");
-    img.dataset["dotSize"] = panel.dataset["savedSize"] ?? "4";
-    if (slider) slider.value = img.dataset["dotSize"];
-    buttons(panel, saved);
+    const saved = lookOf(panel, "saved");
+    if (!saved) return;
+    img.dataset["look"] = JSON.stringify(saved);
+    reflect(panel, saved);
     draw(img);
+    if (img.complete && img.naturalWidth) preview(panel, img);
   }
   syncViewer();
   new MutationObserver(syncViewer).observe(viewer, { childList: true, subtree: true, attributes: true, attributeFilter: ["data-effects"] });
   let frame = 0;
-  viewer.addEventListener("input", (event) => {
-    const slider = event.target;
-    if (!(slider instanceof HTMLInputElement) || slider.name !== "dot_size") return;
-    const panel = slider.closest<HTMLElement>("[data-effects]");
-    const img = viewer.querySelector<HTMLImageElement>("img[data-effect]");
-    if (!panel || !img || slider.disabled) return;
-    img.dataset["dotSize"] = slider.value;
-    const status = panel.querySelector("[role=status]");
-    if (status) status.textContent = "";
-    buttons(panel, img.dataset["effect"] ?? "original");
+  function change(panel: HTMLElement, img: HTMLImageElement, look: Look) {
+    img.dataset["look"] = JSON.stringify(look);
+    say(panel);
+    reflect(panel, look);
     cancelAnimationFrame(frame);
     frame = requestAnimationFrame(() => { if (img.isConnected) draw(img); });
+  }
+  viewer.addEventListener("input", (event) => {
+    const control = event.target;
+    if (!(control instanceof HTMLInputElement || control instanceof HTMLSelectElement)) return;
+    const found = control.closest(".tweaks") && parts();
+    const look = found && lookOf(found.img);
+    if (!look) return;
+    const value = control instanceof HTMLSelectElement ? control.value : Number(control.value);
+    if (control.name === "dot_size") look.dot_size = Number(value);
+    else Object.assign(look.tweaks, { [control.name]: value });
+    change(found.panel, found.img, look);
   });
   viewer.addEventListener("click", async (event) => {
-    const button = event.target instanceof Element ? event.target.closest("button") : null;
-    const panel = button?.closest<HTMLElement>("[data-effects]");
-    const url = panel?.dataset["effects"];
-    const img = viewer.querySelector<HTMLImageElement>("img[data-effect]");
-    if (!button || !panel || !url || !img) return;
+    const hit = event.target instanceof Element ? event.target : null;
+    // A preview is part of the button beneath it.
+    const button = hit?.closest("button") ?? hit?.closest(".preset")?.querySelector("button");
+    const found = button?.closest("[data-effects]") && parts();
+    const look = found && lookOf(found.img);
+    if (!button || button.disabled || !look) return;
+    const { panel, img } = found;
     const preset = button.dataset["preset"];
-    const status = panel.querySelector("[role=status]");
-    if (preset) {
-      img.dataset["effect"] = preset;
-      draw(img);
-      buttons(panel, preset);
-      if (status) status.textContent = "";
-      return;
-    }
-    if (!button.hasAttribute("data-save-effect")) return;
-    const effect = img.dataset["effect"] ?? "original";
-    for (const b of panel.querySelectorAll("button")) b.disabled = true;
-    const slider = panel.querySelector<HTMLInputElement>("input[name=dot_size]");
-    const size = slider?.value ?? "4";
-    if (slider) slider.disabled = true;
+    if (preset) return change(panel, img, { ...look, effect: preset });
+    if (button.hasAttribute("data-reset-tweaks")) return change(panel, img, { ...look, tweaks: unadjusted() });
+    const url = panel.dataset["effects"];
+    if (!url || !button.hasAttribute("data-save-effect")) return;
+    for (const c of panel.querySelectorAll<HTMLButtonElement | Control>("button, input, select")) c.disabled = true;
     const response = await fetch(url, {
-      method: "POST", headers: { "content-type": "application/json", "x-dither": "1" },
-      body: JSON.stringify({ effect, dot_size: Number(size) }),
+      method: "POST", headers: { "content-type": "application/json", "x-dither": "1" }, body: JSON.stringify(look),
     }).catch(() => null);
     if (panel.dataset["effects"] !== url) return;
-    if (response?.ok) {
-      panel.dataset["saved"] = effect;
-      panel.dataset["savedSize"] = size;
-    }
-    if (status) status.textContent = panel.dataset[response?.ok ? "done" : "error"] ?? "";
+    if (response?.ok) panel.dataset["saved"] = JSON.stringify(look);
+    say(panel, panel.dataset[response?.ok ? "done" : "error"]);
     for (const b of panel.querySelectorAll("button")) b.disabled = false;
-    buttons(panel, effect);
+    reflect(panel, look);
   });
 }
 
