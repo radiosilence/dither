@@ -249,16 +249,18 @@ impl Pictures {
         let kept = self.kept.clone();
         let takes_turns = look.effect != Effect::Original && !square;
         cx.spawn(async move |this, cx| {
-            while takes_turns {
-                let turn = this.update(cx, |p, _| {
-                    // Given up once a newer look or size has replaced it.
-                    let wanted = p.pictures.contains_key(&key);
-                    wanted.then(|| p.drawing.insert(key.0.clone()))
-                });
-                match turn {
-                    Ok(Some(true)) => break,
-                    Ok(Some(false)) => cx.background_executor().timer(TURN).await,
-                    _ => return,
+            if takes_turns {
+                loop {
+                    let turn = this.update(cx, |p, _| {
+                        // Given up once a newer look or size has replaced it.
+                        let wanted = p.pictures.contains_key(&key);
+                        wanted.then(|| p.drawing.insert(key.0.clone()))
+                    });
+                    match turn {
+                        Ok(Some(true)) => break,
+                        Ok(Some(false)) => cx.background_executor().timer(TURN).await,
+                        _ => return,
+                    }
                 }
             }
             let decoded = blocking(move || {
