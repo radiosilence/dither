@@ -235,3 +235,20 @@ fn names_survive_a_round_trip_and_unknown_ones_are_refused() {
             .valid()
     );
 }
+
+/// Its cells are one row high, so a row passed over would take another's colours.
+#[test]
+fn a_large_apple_ii_picture_is_one_colour_down_its_rows() {
+    let (width, height) = (400, 533);
+    let mut data = [255, 120, 40, 255].repeat(width * height);
+    machine::apply(Effect::AppleII, &mut data, width, Tweaks::default());
+    let orange = |row: usize| {
+        data.as_chunks::<4>().0[row * width..][..width]
+            .iter()
+            .filter(|p| p[0] == 255 && p[2] < 128)
+            .count()
+    };
+    for row in 100..110 {
+        assert!(orange(row) > width / 2, "row {row}: {}", orange(row));
+    }
+}

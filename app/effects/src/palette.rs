@@ -154,23 +154,25 @@ impl Cells {
 /// The visible pixels a palette is chosen by, with their cell. Each is pushed
 /// up or down by an ordered pattern, so a cell of one flat shade asks for the
 /// colours either side of it. A large picture gives every second pixel of
-/// every second row, enough to choose by.
+/// every second row, enough to choose by, or of every row where a cell is one
+/// row high.
 pub fn samples(data: &[u8], cells: Cells, spread: f64) -> Vec<(usize, [f64; 3])> {
     let stride = if data.len() / 4 > 120_000 && cells.across > 3 {
         2
     } else {
         1
     };
+    let rows = if cells.down > 1 { stride } else { 1 };
     data.as_chunks::<4>()
         .0
         .iter()
         .enumerate()
         .filter_map(|(n, px)| {
             let (x, y) = (n % cells.width, n / cells.width);
-            if px[3] == 0 || x % stride != 0 || y % stride != 0 {
+            if px[3] == 0 || x % stride != 0 || y % rows != 0 {
                 return None;
             }
-            let push = (threshold(Pattern::Ordered, x / stride, y / stride) - 0.5) * spread;
+            let push = (threshold(Pattern::Ordered, x / stride, y / rows) - 0.5) * spread;
             Some((cells.of(n), [0, 1, 2].map(|k| f64::from(px[k]) + push)))
         })
         .collect()

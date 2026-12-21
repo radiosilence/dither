@@ -57,11 +57,35 @@ function lookOf(from: HTMLElement, key = "look"): Look | null {
   }
 }
 
+/** The picture's own size, which is not the natural size of one chosen from a srcset: that is scaled to the page. */
+const trueSize = (img: HTMLImageElement) => ({
+  width: Number(img.getAttribute("width")) || img.naturalWidth,
+  height: Number(img.getAttribute("height")) || img.naturalHeight,
+});
+
+/**
+ * The longer side to draw a picture at to cover `box`, in device pixels. A box of the picture's shape is a pixel or so
+ * off it once its edges are on whole pixels, and is `filled`: the drawing covers it both ways and loses the excess,
+ * since scaling it to fit would break up its dots.
+ */
+export function covering(width: number, height: number, box: { width: number; height: number }) {
+  const [across, down] = [box.width / width, box.height / height];
+  const long = Math.max(width, height);
+  const filled = Math.abs(across - down) * Math.min(width, height) < 2;
+  return {
+    filled,
+    long: Math.max(1, filled ? Math.ceil(long * Math.max(across, down) - 1e-6) : Math.round(long * Math.min(across, down))),
+  };
+}
+
 const shown = new WeakMap<Element, { img: HTMLImageElement; width: number; height: number; near: boolean; late?: number }>();
 
-/** Draws the part of `img` from `x`, `y` as `look` over `long` device pixels of `canvas`; throws where it cannot. */
+/**
+ * Draws the part of `img` from `x`, `y`, in its true size, as `look` over `long` device pixels of `canvas`, or over
+ * `box` where the drawing covers it; throws where it cannot.
+ */
 function render(img: HTMLImageElement, look: Look, long: number, canvas: HTMLCanvasElement,
-  { x, y, width, height } = { x: 0, y: 0, width: img.naturalWidth, height: img.naturalHeight }) {
+  { x, y, width, height } = { x: 0, y: 0, ...trueSize(img) }, box?: { width: number; height: number }) {
   core ??= filters(Uint8Array.from(atob("__DITHER_WASM__"), (c) => c.charCodeAt(0)));
   const to = canvas.getContext("2d");
   if (!to) throw new Error("no canvas to draw on");
@@ -72,12 +96,15 @@ function render(img: HTMLImageElement, look: Look, long: number, canvas: HTMLCan
   small.width = raster?.w ?? long;
   small.height = raster?.h ?? Math.round(long * height / width);
   ctx.imageSmoothingQuality = "high";
-  ctx.drawImage(img, x, y, width, height, 0, 0, small.width, small.height);
+  const full = trueSize(img);
+  const [kx, ky] = [img.naturalWidth / full.width, img.naturalHeight / full.height];
+  ctx.drawImage(img, x * kx, y * ky, width * kx, height * ky, 0, 0, small.width, small.height);
   if (!raster) return;
   const { w, h, data } = core.render(ctx.getImageData(0, 0, raster.w, raster.h).data);
-  canvas.width = w;
-  canvas.height = h;
-  to.putImageData(new ImageData(data, w, h), 0, 0);
+  const cut = box && w >= box.width && h >= box.height ? box : { width: w, height: h };
+  canvas.width = cut.width;
+  canvas.height = cut.height;
+  to.putImageData(new ImageData(data, w, h), (cut.width - w) >> 1, (cut.height - h) >> 1);
 }
 
 /** Draws `canvas` over exactly the device pixels it covers, so that no dot is resampled. */
@@ -87,10 +114,11 @@ function paint(canvas: HTMLCanvasElement) {
   const { img } = state;
   const look = lookOf(img);
   if (!look) return;
-  const fit = Math.min(state.width / img.naturalWidth, state.height / img.naturalHeight);
-  const long = Math.max(1, Math.round(Math.max(img.naturalWidth, img.naturalHeight) * fit));
+  const size = trueSize(img);
+  const { long, filled } = covering(size.width, size.height, state);
+  canvas.style.objectFit = filled ? "fill" : "";
   try {
-    render(img, look, long, canvas);
+    render(img, look, long, canvas, { x: 0, y: 0, ...size }, filled ? state : undefined);
   } catch {
     remove(canvas); // A browser that cannot draw it can still show the picture.
     img.hidden = false;
@@ -150,7 +178,8 @@ function draw(img: HTMLImageElement) {
   canvas ??= document.createElement("canvas");
   canvas.setAttribute("role", "img");
   canvas.setAttribute("aria-label", img.alt || effect);
-  canvas.style.aspectRatio = `${img.naturalWidth} / ${img.naturalHeight}`;
+  const { width, height } = trueSize(img);
+  canvas.style.aspectRatio = `${width} / ${height}`;
   img.hidden = true;
   if (!making) return paint(canvas);
   canvas.className = img.classList.contains("tall") ? "fx tall" : "fx";
@@ -209,11 +238,12 @@ let previewed = 0;
 function preview(panel: HTMLElement, img: HTMLImageElement) {
   const waiting = [...panel.querySelectorAll<HTMLCanvasElement>("canvas[data-shows]")];
   const run = ++previewed;
-  const wide = img.naturalWidth * 2 > img.naturalHeight * 3;
-  const width = wide ? img.naturalHeight * 1.5 : img.naturalWidth;
+  const full = trueSize(img);
+  const wide = full.width * 2 > full.height * 3;
+  const width = wide ? full.height * 1.5 : full.width;
   const height = width / 1.5;
   // A portrait's subject is above its middle.
-  const part = { x: (img.naturalWidth - width) / 2, y: (img.naturalHeight - height) / (wide ? 2 : 3), width, height };
+  const part = { x: (full.width - width) / 2, y: (full.height - height) / (wide ? 2 : 3), width, height };
   const next = () => {
     const canvas = waiting.shift();
     if (run !== previewed || !canvas?.isConnected) return;

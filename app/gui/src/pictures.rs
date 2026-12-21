@@ -7,7 +7,7 @@
 //! arrives, and a picture that arrives after its place was drawn fades in
 //! over the ensō that stood there rather than popping in.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -39,6 +39,9 @@ enum Picture {
 /// How long a failed fetch stands before the picture is asked for again.
 const RETRY: Duration = Duration::from_secs(15);
 
+/// How often a drawing waiting on an earlier one of its picture looks again.
+const TURN: Duration = Duration::from_millis(16);
+
 /// How many pictures are kept decoded before the oldest are let go: a few
 /// screens of thumbnails and a few large ones.
 const KEPT: usize = 600;
@@ -54,6 +57,9 @@ pub struct Pictures {
     demo: bool,
     pictures: HashMap<(String, u32, bool, Look), (Picture, u64)>,
     used: u64,
+    /// The pictures an effect is being drawn of: one drawing of each at a
+    /// time, however fast its look or its size changes.
+    drawing: HashSet<String>,
     /// Pictures kept on disk since the last trim.
     kept: Arc<std::sync::atomic::AtomicU32>,
     /// Redrawing once the pictures fading in have landed, without the ensō
@@ -241,7 +247,20 @@ impl Pictures {
             path.to_string(),
         );
         let kept = self.kept.clone();
+        let takes_turns = look.effect != Effect::Original && !square;
         cx.spawn(async move |this, cx| {
+            while takes_turns {
+                let turn = this.update(cx, |p, _| {
+                    // Given up once a newer look or size has replaced it.
+                    let wanted = p.pictures.contains_key(&key);
+                    wanted.then(|| p.drawing.insert(key.0.clone()))
+                });
+                match turn {
+                    Ok(Some(true)) => break,
+                    Ok(Some(false)) => cx.background_executor().timer(TURN).await,
+                    _ => return,
+                }
+            }
             let decoded = blocking(move || {
                 if demo {
                     return crate::demo::picture(&path)
@@ -276,6 +295,24 @@ impl Pictures {
             .unwrap_or(Err(None));
             this.update(cx, |pictures, cx| {
                 let motion = KoanTheme::motion_allowed(cx);
+                if takes_turns {
+                    pictures.drawing.remove(&key.0);
+                    // Replaced while it was drawn: it stands in for what did.
+                    if !pictures.pictures.contains_key(&key)
+                        && let Ok(image) = &decoded
+                    {
+                        for ((source, _, square, look), (picture, _)) in &mut pictures.pictures {
+                            if *source == key.0
+                                && !*square
+                                && look.effect != Effect::Original
+                                && let Picture::Loading(before) = picture
+                            {
+                                *before = Some(image.clone());
+                            }
+                        }
+                        cx.notify();
+                    }
+                }
                 if let Some(entry) = pictures.pictures.get_mut(&key) {
                     entry.0 = match decoded {
                         Ok(image) => {

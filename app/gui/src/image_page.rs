@@ -333,8 +333,10 @@ impl ImagePage {
         let saved = image.look();
         let drawn = self.preview.unwrap_or(saved);
         let effect = drawn.effect;
-        let side = look.spaced(PREVIEW);
-        let pixels = (f32::from(side) * window.scale_factor()).ceil() as u32;
+        // Laid out over the whole pixels it is drawn for.
+        let pixels = (f32::from(look.spaced(PREVIEW)) * window.scale_factor()).round();
+        let side = Pixels::from(pixels / window.scale_factor());
+        let pixels = pixels as u32;
         let mut section = FormSection::new();
         for (name, presets) in GROUPS {
             let mut buttons = Vec::new();
@@ -609,11 +611,13 @@ impl ImagePage {
         let most_h = (f32::from(room.height) * 0.62).max(160.0);
         let (w, h) = (image.width.max(1) as f32, image.height.max(1) as f32);
         let scale = (most_w / w).min(most_h / h).min(1.0);
-        let shown = Size {
-            width: Pixels::from(w * scale),
-            height: Pixels::from(h * scale),
+        // Whole pixels, which an effect is drawn for one for one.
+        let factor = window.scale_factor();
+        let whole = |points: f32| Pixels::from((points * factor).round() / factor);
+        let mut shown = Size {
+            width: whole(w * scale),
+            height: whole(h * scale),
         };
-        let side = shown.width.max(shown.height);
         let path = image.still();
         // The thumbnail, kept from the album's page, stands in while the
         // large copy comes, so the picture is there at once and sharpens.
@@ -621,7 +625,7 @@ impl ImagePage {
         if drawn.effect == Effect::Original {
             drawn = Drawn::default();
         }
-        let pixels = (f32::from(side) * window.scale_factor()).ceil() as u32;
+        let pixels = (f32::from(shown.width.max(shown.height)) * factor).round() as u32;
         let mut cover = pictures(cx)
             .update(cx, |p, cx| p.art(path, pixels, false, drawn, cx))
             .cover;
@@ -629,6 +633,19 @@ impl ImagePage {
             let thumb = art(Some(&image.thumb), look.spaced(STAND_IN), false, window, cx).cover;
             if matches!(thumb, CoverArt::Image(_)) || matches!(cover, CoverArt::Loading) {
                 cover = thumb;
+            }
+        }
+        // The large copy's shape can round to a pixel other than the picture's.
+        if let CoverArt::Image(image) = &cover
+            && drawn.effect != Effect::Original
+        {
+            let size = image.size(0);
+            let (across, down) = (size.width.0.unsigned_abs(), size.height.0.unsigned_abs());
+            if across.max(down) == pixels {
+                shown = Size {
+                    width: Pixels::from(across as f32 / factor),
+                    height: Pixels::from(down as f32 / factor),
+                };
             }
         }
         let picture = Cover::sized(cover, shown).id("picture");

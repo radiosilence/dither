@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { readFileSync } from "node:fs";
-import { filters } from "../browser/effects.ts";
+import { covering, filters } from "../browser/effects.ts";
 
 const core = filters(readFileSync(process.env.DITHER_WASM));
 const [effects, patterns, screens] = core.names;
@@ -55,4 +55,19 @@ test("every adjustment reaches the core", () => {
   ]) {
     assert.notDeepEqual(draw(look("nes", 4, tweak), 300, 200, 600).data, plain, JSON.stringify(tweak));
   }
+});
+
+test("a drawing covers a box snapped to whole pixels, which is never scaled", () => {
+  for (const [width, height] of [[3000, 2000], [2000, 3000], [4032, 3024], [769, 511]]) {
+    for (let across = 300; across <= 1000; across++) {
+      for (const snap of [Math.floor, Math.ceil]) {
+        const box = { width: across, height: snap(across * height / width) };
+        const { long, filled } = covering(width, height, box);
+        const to = long / Math.max(width, height);
+        assert.ok(filled && Math.round(width * to) >= box.width && Math.round(height * to) >= box.height,
+          `${width}x${height} over ${box.width}x${box.height}`);
+      }
+    }
+  }
+  assert.deepEqual(covering(300, 200, { width: 600, height: 600 }), { filled: false, long: 600 });
 });
