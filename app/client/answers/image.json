@@ -32,6 +32,14 @@
     },
     "status": "processing",
     "thumb": "/t/i1b2c3d4.webp",
+    "tweaks": {
+      "brightness": 0,
+      "colour": 0,
+      "contrast": 0,
+      "pattern": "own",
+      "screen": "plain",
+      "strength": 100
+    },
     "width": 1920
   },
   "views": {
