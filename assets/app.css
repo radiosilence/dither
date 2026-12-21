@@ -3808,6 +3808,24 @@
     display: grid;
   }
 
+  .tweaks label:has(:disabled) {
+    opacity: .4;
+  }
+
+  .saves {
+    bottom: calc(var(--spacing) * -4);
+    margin-inline: calc(var(--spacing) * -1);
+    align-items: center;
+    gap: calc(var(--spacing) * 2);
+    background-color: var(--bg);
+    padding-inline: var(--spacing);
+    padding-top: calc(var(--spacing) * 2);
+    padding-bottom: calc(var(--spacing) * 4);
+    flex-wrap: wrap;
+    display: flex;
+    position: sticky;
+  }
+
   .effects [aria-pressed="true"] {
     background-color: var(--ink);
     color: var(--surface);

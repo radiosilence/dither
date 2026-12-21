@@ -91,7 +91,7 @@
         <label><span>{{ __("colour") }}</span>{{ kit::Slider::new(__("colour")).name("colour").min(-100).max(100).step(5).value(look.tweaks.colour as i32) }}</label>
         <label><span>{{ __("screen") }}</span>{{ kit::Select::new("screen").option("plain", __p("No screen is imitated", "none")).option("tv", __("TV")).option("lcd", __("LCD")).selected(look.tweaks.screen.name()) }}</label>
       </div>
-      <div class="flex flex-wrap items-center gap-2">
+      <div class="saves">
         {{ kit::Button::primary(__("save effect")).data("save-effect", "") }}
         {{ kit::Button::bordered(__("reset adjustments")).data("reset-tweaks", "") }}
         <span class="text-fine text-muted" role="status">{{ __("Only shared pages change. Downloads keep the original.") }}</span>
