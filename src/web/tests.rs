@@ -917,13 +917,9 @@ async fn deleting_an_album_deletes_its_files() {
     let deleted = app
         .post(&format!("/albums/{album}/delete"), json!({}))
         .await;
-    assert_eq!(deleted.status, StatusCode::OK);
     // The page it was asked on is gone, so the browser goes to the albums.
-    assert!(
-        deleted.text().contains("event: datastar-go\ndata: to /\n"),
-        "{}",
-        deleted.text()
-    );
+    assert_eq!(deleted.status, StatusCode::SEE_OTHER);
+    assert_eq!(deleted.header("location"), "/");
     for id in &ids {
         assert_eq!(
             app.get(&format!("/{id}.jpg")).await.status,
@@ -1125,7 +1121,7 @@ async fn a_page_says_its_album_was_deleted() {
     let whole = stream(&app, &uri, "another", async {}).await;
     let sent = stream(&app, &uri, version(&whole), async {
         let gone = app.post(&format!("{uri}/delete"), json!({})).await;
-        assert_eq!(gone.status, StatusCode::OK);
+        assert_eq!(gone.status, StatusCode::SEE_OTHER);
     })
     .await;
     assert!(sent.contains("This album has been deleted."), "{sent}");
