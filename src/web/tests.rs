@@ -920,9 +920,7 @@ async fn deleting_an_album_deletes_its_files() {
     assert_eq!(deleted.status, StatusCode::OK);
     // The page it was asked on is gone, so the browser goes to the albums.
     assert!(
-        deleted
-            .text()
-            .contains("data-go=\"/\" data-init=\"location.assign(el.dataset.go)\""),
+        deleted.text().contains("event: datastar-go\ndata: to /\n"),
         "{}",
         deleted.text()
     );
@@ -1087,6 +1085,14 @@ async fn an_open_page_is_sent_only_what_it_lacks() {
     for uri in ["/", &format!("/albums/{album}")] {
         let behind = stream(&app, uri, "another", async {}).await;
         assert!(behind.contains(&album), "{behind}");
+        // Somebody looking at the album is no change to its owner's page.
+        app.get_with(&format!("/a/{album}"), &[(header::USER_AGENT, "a browser")])
+            .await;
+        app.state.views.flush(&app.state.db, true).await;
+        assert_ne!(
+            app.state.db.view_stats(&album, 0).await.unwrap().all.views,
+            0
+        );
         let same = stream(&app, uri, version(&behind), async {}).await;
         assert!(!same.contains("datastar-patch-elements"), "{same}");
     }

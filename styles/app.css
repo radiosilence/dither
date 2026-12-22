@@ -214,7 +214,7 @@
     @apply m-0 h-dvh max-h-none w-screen max-w-none border-0 bg-transparent p-0 backdrop:bg-transparent;
   }
 
-  body:has(> main .viewer[open]) > :not(.wash, dialog, #flash) {
+  body:has(> main .viewer[open]) > :not(.wash, dialog, #kept) {
     @apply invisible;
   }
 

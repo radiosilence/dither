@@ -17,7 +17,9 @@
   {{ kit::Check::new("accepts-hearts", __("allow hearts")).checked(accepts_hearts).data("url", self.meta_url()).datastar("on:change", "@post(el.dataset.url, {payload: {accepts_hearts: evt.target.checked}})") }}
 </div>
 </div>
-<div id="views" class="mt-4">{{ views }}</div>
+{#- The counts as the page was opened. They are written each minute without a change being told of, so compared they would
+    have a page that is being looked at sent whole each time its stream reopens. #}
+<div{{ askamastar::keep(format!("views-{}", self.id)) }} class="mt-4">{{ views }}</div>
 {#- The box ticked is remembered by the browser. #}
 <div class="dropzone short"{{ askamastar::keep("dropzone") }} data-dropzone>
   {{ kit::Button::primary(__("add images")).data("pick", "") }}
@@ -27,7 +29,7 @@
 <div class="toolbar compact">
   {{ summary }}
   <span class="flex-1"></span>
-  {{ kit::Button::quiet(__p("Button: start choosing images", "select")).icon(kit::icon::SELECT).data("select-mode", "") }}
+  {{ kit::Button::quiet(__p("Button: start choosing images", "select")).icon(kit::icon::SELECT).data("select-mode", "").data("preserve-attr", "aria-pressed") }}
 </div>
 {#- The images chosen are the boxes ticked in the grid, which the bar's actions send. Moving reads the sheet's body from
     an address the script writes from them as the sheet opens, and the script writes their count into the delete's

@@ -11,7 +11,7 @@ pub(in crate::web) mod viewer;
 
 use askama::Template;
 use askama_datastar::Html;
-use askamastar::{Action, Changes, Page, View, get, post, view};
+use askamastar::{Action, Address, Changes, Page, View, get, post, view};
 use axum::extract::rejection::JsonRejection;
 use axum::extract::{FromRequestParts, OriginalUri, Path, State};
 use axum::http::StatusCode;
@@ -497,10 +497,7 @@ pub(in crate::web) async fn delete(
     crate::store::discard(&state.store, &state.db, images).await;
     tracing::info!(album = %id, images = count, "album deleted");
     // The page it was asked on is gone with it.
-    Ok(askama_datastar::events([askama_datastar::go(
-        &Albums::at().to_string(),
-    )
-    .into()]))
+    Ok(Albums::at().redirect().into_response())
 }
 
 #[derive(serde::Deserialize)]

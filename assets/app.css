@@ -3676,7 +3676,7 @@
     background-color: #0000;
   }
 
-  body:has( > main .viewer[open]) > :not(.wash, dialog, #flash) {
+  body:has( > main .viewer[open]) > :not(.wash, dialog, #kept) {
     visibility: hidden;
   }
 
