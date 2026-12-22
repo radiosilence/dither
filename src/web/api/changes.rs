@@ -5,7 +5,7 @@
 //! GET /api/changes?seen=<seen> → event: change, data: {seen, mine, progress: {id: thousandths}}
 //! ```
 //!
-//! It waits on what the web UI's streams wait on (`stream::Sources`), paced
+//! It waits on what the web UI's pages wait on (`changes::Sources`), paced
 //! the same way: at most one event a quarter second, and ended after a minute
 //! for the app to open another. The first event comes at once, `mine` when
 //! the account's changes have moved since `seen`, the `seen` of the last
@@ -24,7 +24,7 @@ use futures_util::StreamExt as _;
 use super::answers::Change;
 use crate::auth::session::Session;
 use crate::web::AppState;
-use crate::web::stream::Sources;
+use crate::web::changes::Sources;
 
 #[derive(serde::Deserialize)]
 pub struct Since {

@@ -7,14 +7,15 @@
 //! as an HTML attribute, or as Markdown's link text.
 
 use askama::Template;
+use askamastar::{Action, get};
 use axum::Extension;
 use axum::body::Body;
-use axum::extract::{Path, State};
+use axum::extract::State;
 use axum::http::header;
 use axum::response::{IntoResponse, Response};
 use koan_kit_web as kit;
 
-use super::view_counts;
+use super::{Cover, DeleteImage, mover, view_counts};
 use crate::auth::session::Session;
 use crate::db::Status;
 use crate::error::{AppError, AppResult};
@@ -24,6 +25,18 @@ use crate::store;
 use crate::web::layout::{Draw, Helpers as _, human, wash_url};
 use crate::web::public::clip::{Clip, clip};
 use crate::web::{AppState, paths};
+
+/// An image in the viewer.
+#[get("/images/{id}/view")]
+pub(in crate::web) struct Open {
+    id: String,
+}
+
+/// The TIFF an image was uploaded as.
+#[get("/images/{id}/tiff")]
+pub(in crate::web) struct Tiff {
+    id: String,
+}
 
 #[derive(Template)]
 #[template(path = "album/viewer/body.html")]
@@ -72,7 +85,7 @@ pub(in crate::web) struct Viewer {
 
 impl Viewer {
     fn view_url(&self, id: &str) -> String {
-        paths::viewer(id)
+        Open::at(id).to_string()
     }
 
     /// Its own id per image: morphed into the next image's, a textarea that
@@ -82,23 +95,23 @@ impl Viewer {
     }
 
     fn tiff_url(&self) -> String {
-        paths::tiff(&self.id)
+        Tiff::at(&self.id).to_string()
     }
 
     fn caption_url(&self) -> String {
         paths::caption(&self.id)
     }
 
-    fn cover_url(&self) -> String {
-        paths::album_cover_of(&self.album, &self.id)
+    fn make_cover(&self) -> Action {
+        Cover::at(&self.album, &self.id)
     }
 
     fn mover_url(&self) -> String {
-        paths::album_mover(&self.album, &[&self.id])
+        mover::Choose::at(&self.album).ids(&self.id).to_string()
     }
 
-    fn delete_url(&self) -> String {
-        paths::delete_images(&[&self.id])
+    fn delete(&self) -> Action {
+        DeleteImage::at(&self.id)
     }
 }
 
@@ -277,21 +290,20 @@ pub(in crate::web) async fn region(
     Ok(viewer.draw())
 }
 
-/// `/images/<id>/view`: the viewer's body, morphed into its dialog.
+/// The viewer's body, morphed into its dialog.
 pub(in crate::web) async fn view(
     State(state): State<AppState>,
     Extension(session): Extension<Session>,
-    Path(id): Path<String>,
+    Open { id }: Open,
 ) -> AppResult<askama_datastar::Html> {
     region(&state, &session, &id).await
 }
 
-/// `/images/<id>/tiff`: the TIFF an image was uploaded as, its metadata still
-/// in it, for the album's owner alone whether or not the album is private.
+/// The TIFF, its metadata still in it, for the album's owner alone whether or not the album is private.
 pub(in crate::web) async fn tiff(
     State(state): State<AppState>,
     Extension(session): Extension<Session>,
-    Path(id): Path<String>,
+    Tiff { id }: Tiff,
 ) -> AppResult<Response> {
     if !crate::id::valid(&id) {
         return Err(AppError::NotFound);

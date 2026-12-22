@@ -10,43 +10,68 @@
 //! nor deleted (koan-auth's rules), and an admin does not delete themselves
 //! here.
 //!
-//! Nothing streams this page, so every action answers with the regions it
+//! This page is not live, so every action answers with the regions it
 //! changed: the outcome, and the list when an account changed.
 
 use askama::Template;
 use askama_datastar::{Html, PatchSignals};
-use axum::body::Bytes;
-use axum::extract::{Path, State};
+use askamastar::{Page, get, post, view};
+use axum::Extension;
+use axum::extract::State;
 use axum::response::Response;
-use axum::{Extension, Form};
 use koan_auth::Role;
 use koan_auth::accounts::AccountError;
 use koan_kit_web as kit;
 
-use super::{Body, Page};
+use super::SignedIn;
 use crate::auth::session::Session;
 use crate::error::{AppError, AppResult};
 use crate::web::AppState;
-use crate::web::layout::{Draw, Name, human};
-use crate::web::paths::{self, AccountAction};
+use crate::web::layout::{Draw, Frame, Helpers as _, Name, human};
+use crate::web::paths;
 
 /// The signal the new account's name is bound to: the page's own, never sent,
 /// so a made account's answer can empty it.
 pub(in crate::web) const NEW_USER: &str = "_newuser";
 
-pub(in crate::web) struct Accounts;
+#[get("/accounts")]
+pub(in crate::web) struct Accounts {}
 
-#[derive(Template)]
-#[template(path = "accounts/page.html")]
-struct AccountsPage {
-    outcome: Html,
-    list: Html,
+/// Making an account.
+#[post("/accounts")]
+pub(in crate::web) struct Create {
+    newuser: String,
+    newrole: Role,
 }
 
-impl AccountsPage {
-    fn create_url(&self) -> &'static str {
-        paths::ACCOUNTS
-    }
+/// A new invite link for an account.
+#[post("/accounts/{id}/invite")]
+pub(in crate::web) struct Invite {
+    id: i64,
+}
+
+/// Resetting an account's password.
+#[post("/accounts/{id}/reset")]
+pub(in crate::web) struct Reset {
+    id: i64,
+}
+
+#[post("/accounts/{id}/role")]
+pub(in crate::web) struct SetRole {
+    id: i64,
+    role: Role,
+}
+
+#[post("/accounts/{id}/delete")]
+pub(in crate::web) struct Delete {
+    id: i64,
+}
+
+#[view("accounts/page.html")]
+pub(in crate::web) struct AccountsPage {
+    frame: Frame,
+    outcome: Html,
+    list: Html,
 }
 
 /// The accounts, each with what can be done to it.
@@ -64,12 +89,6 @@ struct Row {
     size: String,
     /// The admin looking.
     me: bool,
-}
-
-impl Row {
-    fn url(&self, action: AccountAction) -> String {
-        paths::account_action(self.id, action)
-    }
 }
 
 /// The roles to choose from, worded by the template that asks: the words
@@ -153,18 +172,21 @@ async fn list(state: &AppState, session: &Session) -> AppResult<Html> {
 }
 
 impl Page for Accounts {
-    const NAME: Name = Name::Accounts;
-    const STREAM: &'static str = paths::STREAM_QUIET;
-    type Args = ();
+    type Cx = SignedIn;
+    type View = AccountsPage;
 
-    async fn body(s: &AppState, session: &Session, (): ()) -> AppResult<Body> {
-        Ok(Body::of(&AccountsPage {
+    async fn load(
+        &self,
+        (State(state), Extension(session)): &SignedIn,
+    ) -> axum::response::Result<AccountsPage> {
+        Ok(AccountsPage {
+            frame: Frame::new(state, session, Name::Accounts),
             outcome: Outcome {
                 shown: Shown::Nothing,
             }
             .draw(),
-            list: list(s, session).await?,
-        }))
+            list: list(state, session).await?,
+        })
     }
 }
 
@@ -205,20 +227,13 @@ async fn invited(state: &AppState, id: i64, reset: bool) -> AppResult<Shown> {
     }
 }
 
-#[derive(serde::Deserialize)]
-pub(in crate::web) struct NewAccount {
-    #[serde(default)]
-    newuser: String,
-    newrole: Role,
-}
-
 pub(in crate::web) async fn create(
     State(state): State<AppState>,
     Extension(session): Extension<Session>,
-    Form(new): Form<NewAccount>,
+    Create { newuser, newrole }: Create,
 ) -> AppResult<Response> {
-    let role = new.newrole;
-    let shown = match state.db.create_account(&new.newuser, role).await {
+    let role = newrole;
+    let shown = match state.db.create_account(&newuser, role).await {
         Ok(user) => {
             tracing::info!(username = %user.username, %role, by = %session.username, "account made");
             invited(&state, user.id, false).await?
@@ -237,26 +252,18 @@ pub(in crate::web) async fn create(
     Ok(askama_datastar::events(events))
 }
 
-/// `/accounts/<id>/<action>`, each action an admin takes on an account.
-pub(in crate::web) async fn act(
+pub(in crate::web) async fn invite(
     State(state): State<AppState>,
-    Extension(session): Extension<Session>,
-    Path((id, action)): Path<(i64, AccountAction)>,
-    body: Bytes,
+    Invite { id }: Invite,
 ) -> AppResult<Response> {
-    match action {
-        AccountAction::Invite => Ok(answer(invited(&state, id, false).await?, None)),
-        AccountAction::Reset => reset(&state, &session, id).await,
-        AccountAction::Role => {
-            let NewRole { role } = serde_json::from_slice(&body)
-                .map_err(|_| AppError::BadRequest("no role".into()))?;
-            set_role(&state, &session, id, role).await
-        }
-        AccountAction::Delete => delete(&state, &session, id).await,
-    }
+    Ok(answer(invited(&state, id, false).await?, None))
 }
 
-async fn reset(state: &AppState, session: &Session, id: i64) -> AppResult<Response> {
+pub(in crate::web) async fn reset(
+    State(state): State<AppState>,
+    Extension(session): Extension<Session>,
+    Reset { id }: Reset,
+) -> AppResult<Response> {
     // It would sign them out, with the link shown once the only way back in.
     if id == session.user_id {
         return Ok(asked(Shown::Problem(Problem::Yourself), None));
@@ -264,19 +271,18 @@ async fn reset(state: &AppState, session: &Session, id: i64) -> AppResult<Respon
     let shown = match state.db.reset_password(id).await {
         Ok(user) => {
             tracing::info!(username = %user.username, by = %session.username, "password reset");
-            invited(state, id, true).await?
+            invited(&state, id, true).await?
         }
         Err(e) => Shown::Problem(problem(e)?),
     };
     Ok(asked(shown, None))
 }
 
-#[derive(serde::Deserialize)]
-pub(in crate::web) struct NewRole {
-    role: Role,
-}
-
-async fn set_role(state: &AppState, session: &Session, id: i64, role: Role) -> AppResult<Response> {
+pub(in crate::web) async fn set_role(
+    State(state): State<AppState>,
+    Extension(session): Extension<Session>,
+    SetRole { id, role }: SetRole,
+) -> AppResult<Response> {
     let shown = match state.db.set_role(id, role).await {
         Ok(user) => {
             tracing::info!(username = %user.username, %role, by = %session.username, "role changed");
@@ -285,10 +291,14 @@ async fn set_role(state: &AppState, session: &Session, id: i64, role: Role) -> A
         Err(e) => Shown::Problem(problem(e)?),
     };
     // Redrawn either way, so a refused change shows the role as it is.
-    Ok(answer(shown, Some(list(state, session).await?)))
+    Ok(answer(shown, Some(list(&state, &session).await?)))
 }
 
-async fn delete(state: &AppState, session: &Session, id: i64) -> AppResult<Response> {
+pub(in crate::web) async fn delete(
+    State(state): State<AppState>,
+    Extension(session): Extension<Session>,
+    Delete { id }: Delete,
+) -> AppResult<Response> {
     if id == session.user_id {
         return Ok(asked(Shown::Problem(Problem::Yourself), None));
     }
@@ -302,5 +312,5 @@ async fn delete(state: &AppState, session: &Session, id: i64) -> AppResult<Respo
         }
         Err(e) => Shown::Problem(problem(e)?),
     };
-    Ok(asked(shown, Some(list(state, session).await?)))
+    Ok(asked(shown, Some(list(&state, &session).await?)))
 }

@@ -2,7 +2,7 @@
 <div id="grid" class="tiles"{% if let Some(wash) = wash %} data-wash="{{ wash }}"{% endif %}>
 {% for t in tiles %}
   {#- A tile opens the image in the viewer, and holds the selection's box for it, which shows while choosing. #}
-  <div class="tile" data-id="{{ t.id }}"{% if let Some(wash) = t.wash.as_ref() %} data-wash-item="{{ wash }}"{% endif %}>
+  <div id="tile-{{ t.id }}" class="tile" data-preserve-attr="class style" data-id="{{ t.id }}"{% if let Some(wash) = t.wash.as_ref() %} data-wash-item="{{ wash }}"{% endif %}>
   <button type="button" class="tile-open" aria-label="{{ t.label }}"
     data-url="{{ t.view }}" data-on:click="dither.show('viewer'); @get(el.dataset.url)">
     {% if let Some(done) = t.progress %}

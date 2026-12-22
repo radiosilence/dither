@@ -1,0 +1,1 @@
+- **Only what changed is sent to an open page.** An image that lands, or a video that is ready, is sent as its own tile; the whole grid used to be sent again each time.

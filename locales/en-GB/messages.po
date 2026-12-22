@@ -439,11 +439,11 @@ msgstr ""
 msgid "a video"
 msgstr ""
 
-#: templates/account/page.html templates/layout/title.html
+#: templates/account/page.html
 msgid "account"
 msgstr ""
 
-#: templates/accounts/page.html templates/layout/header.html templates/layout/title.html
+#: templates/accounts/page.html templates/layout.html
 msgid "accounts"
 msgstr ""
 
@@ -455,7 +455,7 @@ msgstr ""
 msgid "album cover"
 msgstr ""
 
-#: templates/album/page.html templates/albums/page.html templates/layout/title.html
+#: templates/album/deleted.html templates/album/page.html templates/albums/page.html
 msgid "albums"
 msgstr ""
 
@@ -563,7 +563,7 @@ msgstr ""
 msgid "drop to upload"
 msgstr ""
 
-#: templates/layout/header.html templates/sign/layout.html
+#: templates/layout.html templates/sign/layout.html
 msgid "dïther: your albums"
 msgstr ""
 
@@ -843,7 +843,7 @@ msgstr ""
 msgid "sign in"
 msgstr ""
 
-#: templates/account/page.html templates/layout/header.html
+#: templates/account/page.html templates/layout.html
 msgid "sign out"
 msgstr ""
 
@@ -907,7 +907,7 @@ msgstr ""
 msgid "title"
 msgstr ""
 
-#: templates/album/mover.html templates/album/page.html templates/albums/list.html templates/layout/title.html
+#: templates/album/deleted.html templates/album/mover.html templates/album/page.html templates/albums/list.html
 msgid "untitled"
 msgstr ""
 
@@ -943,7 +943,7 @@ msgstr ""
 msgid "workbench"
 msgstr ""
 
-#: templates/layout/header.html
+#: templates/layout.html
 msgid "your account"
 msgstr ""
 

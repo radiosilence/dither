@@ -1,22 +1,27 @@
 {% extends "base.html" %}
-{% block kit %}{{ kit::Head::new(css_url()).datastar("/assets/datastar.js").wash(crate::web::paths::WASH_JS) }}{% endblock %}
-{% block title_element %}{{ title }}{% endblock %}
+{% block kit %}{{ kit::Head::new(css_url()).wash(crate::web::paths::WASH_JS) }}{% endblock %}
 {% block head %}
+{{ askamastar::head() }}
 <script type="module" src="{{ effects_js_url() }}"></script>
 <script type="module" src="{{ app_js_url() }}"></script>
 <script type="module" src="{{ player_js_url() }}"></script>
 {% endblock %}
 {% block body %}
-<body class="app" data-signals="{{ signals }}" data-albums-api="{{ crate::web::paths::API_ALBUMS }}" data-max-upload="{{ shell.max_upload }}"{% if let Some(max) = shell.max_video %} data-max-video="{{ max }}"{% endif %} data-chunk="{{ shell.chunk }}"{{ kit::server_clock() }}>
-{{ wash }}
+{#- `selecting` is the script's, and stays as a page is drawn again. `data-reopen-url` is how the flash knows the page's own
+    stream, which reopens by itself, from what somebody pressed. #}
+<body class="app"{{ askamastar::body() }} data-preserve-attr="class" data-reopen-url="/" data-albums-api="{{ crate::web::paths::API_ALBUMS }}" data-max-upload="{{ frame.shell.max_upload }}"{% if let Some(max) = frame.shell.max_video %} data-max-video="{{ max }}"{% endif %} data-chunk="{{ frame.shell.chunk }}">
+{{ frame.wash }}
 {{ kit::SkipLink::new(__("skip to content"), "main") }}
-{#- The one owner of the history: in-place links and the album grid load through it, and Back and Forward load in
-    place, the address following `$url`. #}
-{{ kit::Navigation::new() }}
-{{ header }}
-{{ main }}
-<div id="drop" class="drop" hidden><p>{{ __("drop to upload") }}</p></div>
-<section id="tray" class="tray compact" hidden aria-label="{{ __("uploads") }}"></section>
+{% filter kit::wrap(kit::TopBar::new("dïther", crate::web::page::albums::Albums::at().to_string()).home_label(__("dïther: your albums")).id("header").release(kit::Release::new("dïther", frame.version(), "https://github.com/radiosilence/dither"))) %}
+  {% if frame.admin %}{{ kit::Link::new(__("accounts"), crate::web::page::accounts::Accounts::at().to_string()).current(frame.name == Name::Accounts) }}{% endif %}
+  {{ kit::Link::new(frame.login.as_str(), crate::web::page::account::Account::at().to_string()).current(frame.name == Name::Account).class("truncate").attr("title", __("your account")) }}
+  {{ kit::Link::new(__("sign out"), crate::web::paths::LOGOUT).attr("rel", "external") }}
+{% endfilter %}
+<main id="main" class="page">{% block main %}{% endblock %}</main>
+{#- What the script shows of files being dropped or sent. It goes on from one page to the next, so it is never drawn
+    again. #}
+<div id="drop" class="drop" data-ignore-morph hidden><p>{{ __("drop to upload") }}</p></div>
+<section id="tray" class="tray compact" data-ignore-morph hidden aria-label="{{ __("uploads") }}"></section>
 {#- The upload tray's parts, which the script clones: its heading line, and a row per file. #}
 <template id="tray-head">
   <div class="tray-line">
@@ -27,7 +32,7 @@
     {{ kit::Button::quiet(__p("Button: hide the upload tray", "close")).data("tray", "close") }}
   </div>
   {#- Fed by the script, a reading a quarter of a second, and moved between them by the kit's mover, which
-      `server_clock` on the body installs. Its sizes count in 1000s, as every other size here does. #}
+      `server_clock` installs. Its sizes count in 1000s, as every other size here does. #}
   {{ kit::Transfer::new(0_u64, 0_u64).units(kit::Units::Decimal).words(__("of %{total}").with("total", "{}"), __("%{rate}/s").with("rate", "{}"), __("%{left} left").with("left", "{}")).label(__("uploads")).data("tray", "transfer") }}
   <div class="tray-foot" data-tray="foot"></div>
   <ol class="tray-list" data-tray="list"></ol>
@@ -42,10 +47,14 @@
     {{ kit::Button::quiet(__p("Button: send a failed upload again", "retry")).data("row", "retry") }}
   </li>
 </template>
+{#- What the browser alone knows of: a question being asked, and a flash. The clock and the transfers' mover are here
+    because they differ at every drawing. #}
+<div{{ askamastar::keep("kept") }}{{ kit::server_clock() }}>
 {{ kit::Confirm::new(__p("Button: dismiss a dialog", "cancel")) }}
 {#- It says over the page when a request fails, from a hidden element beside the region that no flash replaces. #}
 {{ kit::Flash::region().failed(__("That didn't work. Try again.")).unreachable(__("The server can't be reached.")).sign_in(crate::web::paths::LOGIN) }}
-<input type="file" id="pick" multiple accept="image/jpeg,image/png,image/gif,image/webp,image/tiff{% if shell.max_video.is_some() %},video/*,.mp4,.mov,.m4v,.3gp,.webm,.mkv{% endif %}" hidden>
+</div>
+<input type="file" id="pick" multiple accept="image/jpeg,image/png,image/gif,image/webp,image/tiff{% if frame.shell.max_video.is_some() %},video/*,.mp4,.mov,.m4v,.3gp,.webm,.mkv{% endif %}" hidden>
 {# What the browser's script says, keyed by name. Placeholders it fills itself are left as written. A line with a
    count comes once per plural form of the language, each rendered at a count in that form, which the script reads
    to file it; `%{n}` is the count it fills in. #}

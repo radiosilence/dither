@@ -1,0 +1,1 @@
+- **The web app is built on askamastar.** Every page and action has a typed address, and one drawing of a page answers a load, a link followed in place and a live update. The stream modules are gone.

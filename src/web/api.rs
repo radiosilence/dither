@@ -73,7 +73,7 @@ pub async fn create_album(
         .create_album(&session.username, &cut(&title, TITLE_MAX))
         .await?;
     Ok(Json(MadeAlbum {
-        href: paths::album(&album.id),
+        href: crate::web::page::album::Album::at(&album.id).to_string(),
         api: paths::api_album(&album.id),
         uploads: paths::api_uploads(&album.id),
         id: album.id,

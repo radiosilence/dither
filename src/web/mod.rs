@@ -2,10 +2,9 @@
 //! JSON the uploader speaks.
 //!
 //! [`router`] declares every route, in one place. The app's pages are modules
-//! of [`page`], named as the header and the title name them, each drawn by
-//! `page::serve` or `page::respond`; each page with live regions has a stream
-//! of the same name under [`stream`]; an action is a handler in its page's
-//! module. Every path is formatted by [`paths`].
+//! of [`page`], named as the header and the title name them, and an action is
+//! a handler in its page's module; the address of either is a type there, which
+//! the router reads its path from. Every other path is formatted by [`paths`].
 //!
 //! One router serves both hosts. While the public pages share the app's
 //! hostname that is the whole story; once they have a domain of their own,
@@ -15,6 +14,7 @@
 
 pub mod api;
 pub mod assets;
+mod changes;
 pub mod client;
 mod layers;
 pub mod layout;
@@ -24,7 +24,6 @@ pub mod paths;
 pub mod public;
 mod sign;
 mod state;
-mod stream;
 pub mod work;
 
 #[cfg(test)]
@@ -35,6 +34,7 @@ mod fixture;
 mod tests;
 
 use askama_datastar::{Csp, SecurityHeaders};
+use askamastar::RouterExt as _;
 use axum::Router;
 use axum::middleware;
 use axum::response::Redirect;
@@ -54,32 +54,23 @@ fn app_policy() -> Csp {
 pub fn router(state: AppState) -> Router {
     use page::{account, accounts, album, albums};
 
-    // Behind sign-in: the pages, their streams and their actions. Albums and
-    // an album are drawn outside the session layer, below, since each reads
-    // the session itself.
-    let streams = Router::new()
-        .route(
-            paths::STREAM_ALBUMS,
-            get(stream::serve::<stream::albums::Albums>),
-        )
-        .route(
-            paths::STREAM_ALBUM,
-            get(stream::serve::<stream::album::Album>),
-        )
-        .route(paths::STREAM_QUIET, get(stream::serve::<stream::Quiet>));
+    // Behind sign-in: the pages and their actions. Albums and an album are
+    // outside the session layer, below, since each reads the session itself.
     let actions = Router::new()
         // An album
         .route(paths::ALBUM_META, post(album::meta))
         .route(paths::ALBUM_ORDER, post(album::order))
-        .route(paths::ALBUM_COVER, post(album::cover))
-        .route(paths::ALBUM_DELETE, post(album::delete))
-        .route(paths::ALBUM_MOVER, get(album::mover::mover))
-        .route(paths::VIEWER, get(album::viewer::view))
-        .route(paths::TIFF, get(album::viewer::tiff))
+        .handle(album::cover)
+        .handle(album::cover_chosen)
+        .handle(album::delete)
+        .handle(album::mover::mover)
+        .handle(album::viewer::view)
+        .handle(album::viewer::tiff)
         .route(paths::EFFECT, post(album::effect))
         .route(paths::CAPTION, post(album::caption))
-        .route(paths::MOVE, post(album::mover::move_images))
-        .route(paths::DELETE_IMAGES, post(album::delete_images))
+        .handle(album::mover::move_images)
+        .handle(album::delete_image)
+        .handle(album::delete_chosen)
         // The uploader's JSON
         .route(paths::API_UPLOADS, post(api::begin))
         .route(
@@ -112,28 +103,28 @@ pub fn router(state: AppState) -> Router {
     let admin = Router::new()
         .route(paths::API_BROADCAST, get(live::details).post(live::change))
         .route(paths::BROADCAST, get(live::studio).post(live::change))
-        .route(
-            paths::ACCOUNTS,
-            get(page::serve::<accounts::Accounts>).post(accounts::create),
-        )
-        .route(paths::ACCOUNT_ACTION, post(accounts::act))
+        .page::<accounts::Accounts>()
+        .handle(accounts::create)
+        .handle(accounts::invite)
+        .handle(accounts::reset)
+        .handle(accounts::set_role)
+        .handle(accounts::delete)
         .route(
             "/users",
-            get(|| async { Redirect::permanent(paths::ACCOUNTS) }),
+            get(|| async { Redirect::permanent(&accounts::Accounts::at().to_string()) }),
         )
         .layer(middleware::from_fn(crate::auth::extract::require_admin));
     // Account: its own password is a readonly account's one write, and
     // signing an app out is another.
     let own = Router::new()
-        .route(paths::ACCOUNT, get(page::serve::<account::Account>))
-        .route(paths::ACCOUNT_PASSWORD, post(account::change_password))
+        .page::<account::Account>()
+        .handle(account::change_password)
         .route(
             paths::API_SESSION,
             axum::routing::delete(api::session::sign_out),
         )
         .route(paths::API_SESSION_RENEW, post(api::session::renew));
     let protected = Router::new()
-        .merge(streams)
         .merge(actions)
         .merge(admin)
         .layer(middleware::from_fn(crate::auth::extract::require_writer))
@@ -145,7 +136,7 @@ pub fn router(state: AppState) -> Router {
         ));
     let app_only = Router::new()
         .route(paths::RELAY_AUTH, post(live::authorize))
-        .route(paths::ALBUM, get(album::page))
+        .page::<album::Album>()
         .merge(protected)
         .route(paths::LOGIN, get(sign::login_form).post(sign::login))
         .route(paths::API_SESSION, post(api::session::sign_in))
@@ -157,7 +148,7 @@ pub fn router(state: AppState) -> Router {
             layers::app_host_only,
         ));
     Router::new()
-        .route(paths::ALBUMS, get(albums::home))
+        .page::<albums::Albums>()
         .merge(app_only)
         .route(
             paths::HEART,
@@ -176,7 +167,7 @@ pub fn router(state: AppState) -> Router {
             get(public::files::apple_app_site_association),
         )
         .route("/favicon.ico", get(assets::favicon))
-        .route("/assets/datastar.js", get(askama_datastar::script::serve))
+        .datastar()
         .route("/assets/geist-mono.woff2", get(koan_kit_web::font::serve))
         .route(paths::WASH_JS, get(koan_kit_web::wash::serve))
         .route("/assets/{name}", get(assets::serve))
