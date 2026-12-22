@@ -29,7 +29,7 @@
 <div class="toolbar compact">
   {{ summary }}
   <span class="flex-1"></span>
-  {{ kit::Button::quiet(__p("Button: start choosing images", "select")).icon(kit::icon::SELECT).data("select-mode", "").data("preserve-attr", "aria-pressed") }}
+  {{ kit::Button::quiet(__p("Button: start choosing images", "select")).icon(kit::icon::SELECT).data("select-mode", "").datastar("preserve-attr", "aria-pressed") }}
 </div>
 {#- The images chosen are the boxes ticked in the grid, which the bar's actions send. Moving reads the sheet's body from
     an address the script writes from them as the sheet opens, and the script writes their count into the delete's
