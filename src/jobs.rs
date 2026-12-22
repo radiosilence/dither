@@ -770,11 +770,16 @@ impl Hub {
     pub async fn fail_unattended(&self, limit: Duration) -> crate::db::Result<()> {
         let before = now() - limit.as_millis() as i64;
         for video in [false, true] {
-            if self.attended.lock()[usize::from(video)].elapsed() < limit {
+            let attended = || self.attended.lock()[usize::from(video)].elapsed() < limit;
+            if attended() {
                 continue;
             }
             for (id, owner) in self.db.waiting(video, before).await? {
-                // A worker may have come for it since.
+                // A worker that came back since makes the rest.
+                if attended() {
+                    break;
+                }
+                // Or it has come for this one already.
                 if !self
                     .db
                     .fail_waiting(&owner, &id, Failure::Unattended)

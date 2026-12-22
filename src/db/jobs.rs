@@ -320,7 +320,7 @@ impl Db {
         let (o, id) = (owner.to_string(), id.to_string());
         self.run_as(owner, move |c| {
             c.execute(
-                "UPDATE images SET state = 'failed', failure = ?1, bytes = 0, lease_until = NULL, claimed_by = NULL \
+                "UPDATE images SET state = 'failed', failure = ?1, bytes = 0, tiff_bytes = 0, lease_until = NULL, claimed_by = NULL \
                  WHERE id = ?2 AND state = 'processing' AND (lease_until IS NULL OR lease_until < ?4) \
                    AND album IN (SELECT id FROM albums WHERE owner = ?3)",
                 params![why, id, o, now()],
@@ -342,7 +342,7 @@ impl Db {
         let (o, worker, id) = (owner.to_string(), worker.to_string(), id.to_string());
         self.run_as(owner, move |c| {
             c.execute(
-                "UPDATE images SET state = 'failed', failure = ?1, bytes = 0, lease_until = NULL, claimed_by = NULL \
+                "UPDATE images SET state = 'failed', failure = ?1, bytes = 0, tiff_bytes = 0, lease_until = NULL, claimed_by = NULL \
                  WHERE id = ?2 AND state = 'processing' AND claimed_by = ?4 \
                    AND album IN (SELECT id FROM albums WHERE owner = ?3)",
                 params![why, id, o, worker],
@@ -358,6 +358,42 @@ mod tests {
     use super::*;
     use crate::db::tests::*;
     use crate::jobs::Failure;
+
+    #[tokio::test]
+    async fn a_failed_tiff_counts_for_nothing() {
+        let db = Db::temp().await;
+        let album = db.create_album("ann", "").await.unwrap();
+        let files = vec![("a.tiff".into(), 9), ("b.tiff".into(), 9)];
+        let uploads = db
+            .begin_uploads("ann", &album.id, files, false)
+            .await
+            .unwrap()
+            .unwrap();
+        for (upload, id) in uploads.iter().zip(["HELD000000", "WAITING000"]) {
+            let job = NewJob {
+                id: id.into(),
+                kind: Kind::Png,
+                bytes: 9,
+                tiff: true,
+            };
+            assert!(db.begin_job("ann", &upload.id, job).await.unwrap());
+        }
+        let held = db.claim("w", false, now() + 60_000, &[]).await.unwrap();
+        let held = held.unwrap().image.id;
+        let waiting = db.waiting(false, now()).await.unwrap();
+        let [(waiting, owner)] = &waiting[..] else {
+            panic!("one waits: {waiting:?}");
+        };
+        assert_eq!(owner, "ann");
+        let why = Failure::Unattended;
+        assert!(!db.fail_waiting("ann", &held, why).await.unwrap(), "held");
+        assert!(!db.fail_waiting("bob", waiting, why).await.unwrap());
+        assert!(db.fail_waiting("ann", waiting, why).await.unwrap());
+        assert!(db.fail_job("ann", "w", &held, why).await.unwrap());
+        for id in [&held, waiting] {
+            assert_eq!(db.image(id).await.unwrap().unwrap().0.stored(), 0);
+        }
+    }
 
     #[tokio::test]
     async fn a_jobs_copies_are_never_swept_while_it_is_made() {
