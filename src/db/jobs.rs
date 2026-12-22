@@ -294,6 +294,42 @@ impl Db {
         .await
     }
 
+    /// Jobs, of videos or of images, queued by `before` that no worker holds,
+    /// and whose each is.
+    pub async fn waiting(&self, video: bool, before: i64) -> Result<Vec<(String, String)>> {
+        self.run_quiet(move |c| {
+            c.prepare_cached(
+                "SELECT images.id, albums.owner FROM images JOIN albums ON albums.id = images.album \
+                 WHERE state = 'processing' AND (lease_until IS NULL OR lease_until < ?1) \
+                   AND (kind = 'mp4') = ?2 AND images.created_at <= ?3",
+            )?
+            .query_map(params![now(), video, before], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect()
+        })
+        .await
+    }
+
+    /// Mark job `id`, which no worker holds, failed, saying why. False when
+    /// one does, or it ended.
+    pub async fn fail_waiting(
+        &self,
+        owner: &str,
+        id: &str,
+        why: crate::jobs::Failure,
+    ) -> Result<bool> {
+        let (o, id) = (owner.to_string(), id.to_string());
+        self.run_as(owner, move |c| {
+            c.execute(
+                "UPDATE images SET state = 'failed', failure = ?1, bytes = 0, lease_until = NULL, claimed_by = NULL \
+                 WHERE id = ?2 AND state = 'processing' AND (lease_until IS NULL OR lease_until < ?4) \
+                   AND album IN (SELECT id FROM albums WHERE owner = ?3)",
+                params![why, id, o, now()],
+            )
+            .map(|n| n == 1)
+        })
+        .await
+    }
+
     /// Mark job `id`, which `worker` holds, failed, saying why. False when
     /// `worker` no longer holds it.
     pub async fn fail_job(
