@@ -1,0 +1,1 @@
+- **An upload no worker comes for fails, and says so.** It stayed in "processing" for good when no worker was running. After ten minutes with none there to make it, its album now says so, and that it can be uploaded again later.
