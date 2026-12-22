@@ -74,13 +74,13 @@ impl Frame {
             login: session.username.clone(),
             admin: session.admin(),
             name,
-            wash: wash(None),
+            wash: wash(None).id("wash"),
         }
     }
 
     /// The page's picture, whose colours are behind it as it first shows.
     pub(super) fn wash(mut self, image: Option<&Image>) -> Self {
-        self.wash = wash(image);
+        self.wash = wash(image).id("wash");
         self
     }
 

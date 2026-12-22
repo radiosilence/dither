@@ -2,8 +2,9 @@
 {% block title %}{% if title.is_empty() %}{{ __("untitled") }}{% else %}{{ title }}{% endif %} · dïther{% endblock %}
 {% block main %}
 {{ kit::Button::link(__("albums")).icon(kit::icon::CHEVRON_LEFT).href(Albums::at().to_string()) }}
-{#- What is typed or ticked here is saved as it changes, and is the browser's until the page is left. #}
-<div{{ askamastar::keep("edit") }}>
+{#- What is typed or ticked here is saved as it changes, and is the browser's until the page is left. It is named for the
+    album, or what is typed for one would be in the next one's field. #}
+<div{{ askamastar::keep(format!("edit-{id}")) }}>
 <div class="album-head" data-album="{{ id }}" data-uploads="{{ self.uploads_url() }}">
   {{ kit::Input::text("title").value(title).placeholder(__("untitled")).label(__("title")).autocomplete("off").attr("maxlength", title_max()).attr("spellcheck", "false").heading().data("url", self.meta_url()).datastar("on:input__debounce.500ms", "@post(el.dataset.url, {payload: {title: el.value}})") }}
   {{ kit::Textarea::new("description").value(description).rows(1).placeholder(__("Add a description")).label(__("description")).attr("maxlength", text_max()).inline().data("url", self.meta_url()).datastar("on:input__debounce.700ms", "@post(el.dataset.url, {payload: {description: el.value}})") }}
@@ -44,7 +45,7 @@
 {% endfilter %}
 {{ foot }}
 {#- Opened, and read into, by whoever is looking. #}
-<div{{ askamastar::keep("dialogs") }}>
+<div{{ askamastar::keep(format!("dialogs-{id}")) }}>
 <dialog id="viewer" class="viewer" aria-label="{{ __p("Dialog name", "image") }}"><div id="viewer-body" class="viewer-body"></div></dialog>
 {#- The albums to move images to are read into it as it opens, from the address of the images chosen that the script
     copies from the button opening it; the form they make posts with the sheet's own button. #}

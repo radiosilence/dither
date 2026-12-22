@@ -47,7 +47,7 @@ mise run web:css     # after changing styles/, a template, class strings in src/
 `ARCHITECTURE.md` describes the web layer: one module and template directory per page, each an `askamastar::Page` whose address is a type, what an action answers with, and the escaping guard (`web::escaping`), which every new page, region or field a person controls joins.
 
 - A page is drawn whole at each change and what differs is sent, so each item of a list needs an `id`, and nothing outside `kept` may differ from one drawing to the next by itself (a clock, a random id).
-- What the browser alone knows is under `askamastar::keep`, or named in `data-preserve-attr` where the script sets it on an element the server draws. Never put `data-ignore-morph` on something the server updates: a change that arrives meanwhile is lost.
+- What the browser alone knows is under `askamastar::keep`, named for the thing it edits where a page is one of many (`edit-<album>`), or named in `data-preserve-attr` where the script sets it on an element the server draws. Never put `data-ignore-morph` on something the server updates: a change that arrives meanwhile is lost.
 - A link to anything but a page of the app says `rel="external"`.
 - A form that an action draws again by itself is posted from its own template (`accounts/list.html`), since `Action::form` posts in place only from a page.
 
