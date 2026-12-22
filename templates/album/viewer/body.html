@@ -36,10 +36,10 @@
     {%- endif %}
     {% endif %}
     <div class="compact flex flex-wrap gap-2">
-      {% if is_cover %}{{ kit::Button::bordered(__("album cover")).disabled(true) }}{% else %}{{ kit::Button::bordered(__("make cover")).post(self.cover_url()) }}{% endif %}
+      {% if is_cover %}{{ kit::Button::bordered(__("album cover")).disabled(true) }}{% else %}{{ kit::Button::bordered(__("make cover")).post(self.make_cover().to_string()) }}{% endif %}
       {{ kit::Button::bordered(__p("Button: move images to another album", "move")).icon(kit::icon::ALBUM).opens("mover").data("mover", self.mover_url()) }}
       {% if tiff %}{{ kit::Button::bordered(__("download TIFF")).icon(kit::icon::DOWNLOAD).href(self.tiff_url()).attr("download", "") }}{% endif %}
-      {{ kit::Button::bordered(__p("Button", "delete")).bad().icon(kit::icon::TRASH).post(self.delete_url()).confirm(__n("Delete this image? Links to it stop working. This can't be undone.", "Delete these %{n} images? Links to them stop working. This can't be undone.", 1), __p("Button", "delete")) }}
+      {{ kit::Button::bordered(__p("Button", "delete")).bad().icon(kit::icon::TRASH).post(self.delete().to_string()).confirm(__n("Delete this image? Links to it stop working. This can't be undone.", "Delete these %{n} images? Links to them stop working. This can't be undone.", 1), __p("Button", "delete")) }}
     </div>
     {% if !video && !animated && progress.is_none() && failure.is_none() %}
     <div class="effects compact" data-effects="{{ crate::web::paths::effect(id) }}" data-saved="{{ look_data(look) }}" data-error="{{ __("Could not save the effect. Try again.") }}" data-done="{{ __("effect saved") }}">

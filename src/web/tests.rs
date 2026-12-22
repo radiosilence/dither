@@ -205,7 +205,7 @@ async fn a_tiff_is_kept_as_it_came_for_its_owner_alone() {
     let tiff = tiff.into_inner();
     let (_, done) = app.upload(&[&tiff, &jpeg(40, 30)]).await;
     let (id, photo) = (image_id(&done[0]), image_id(&done[1]));
-    let uri = paths::tiff(&id);
+    let uri = format!("/images/{id}/tiff");
 
     let kept = app.get(&uri).await;
     assert_eq!(kept.status, StatusCode::OK);
@@ -216,7 +216,12 @@ async fn a_tiff_is_kept_as_it_came_for_its_owner_alone() {
             .starts_with("attachment;")
     );
     assert!(kept.body[..] == tiff[..]);
-    assert!(app.get(&paths::viewer(&id)).await.text().contains(&uri));
+    assert!(
+        app.get(&format!("/images/{id}/view"))
+            .await
+            .text()
+            .contains(&uri)
+    );
 
     // The album is not private, and still nobody else reaches it.
     let stranger = app.session("bob").await;
@@ -230,9 +235,14 @@ async fn a_tiff_is_kept_as_it_came_for_its_owner_alone() {
     assert!(!page.text().contains(&uri));
 
     // Only a TIFF has one.
-    let none = paths::tiff(&photo);
+    let none = format!("/images/{photo}/tiff");
     assert_eq!(app.get(&none).await.status, StatusCode::NOT_FOUND);
-    assert!(!app.get(&paths::viewer(&photo)).await.text().contains(&none));
+    assert!(
+        !app.get(&format!("/images/{photo}/view"))
+            .await
+            .text()
+            .contains(&none)
+    );
 
     let (image, _) = app.state.db.image(&id).await.unwrap().unwrap();
     let (other, _) = app.state.db.image(&photo).await.unwrap().unwrap();
@@ -252,7 +262,7 @@ async fn a_tiff_is_kept_as_it_came_for_its_owner_alone() {
             .is_none()
     );
     assert!(store.size(&key).await.unwrap().is_some());
-    app.post(&paths::delete_images(&[&id]), json!({})).await;
+    app.post(&format!("/images/{id}/delete"), json!({})).await;
     assert!(store.size(&key).await.unwrap().is_none());
 }
 
@@ -402,7 +412,7 @@ async fn nobody_reaches_someone_elses_album() {
     let deleted = app
         .write(
             "POST",
-            &format!("/images/delete?ids={id}"),
+            &format!("/images/{id}/delete"),
             json!({}),
             Some(&bob),
         )
@@ -785,10 +795,9 @@ async fn a_readonly_account_still_changes_its_own_password() {
     let app = app().await;
     let ann = app.session("ann").await;
     let id = app.state.db.account_named("ann").await.unwrap().unwrap().id;
-    app.write(
-        "POST",
+    app.submit(
         &format!("/accounts/{id}/role"),
-        json!({ "role": "readonly" }),
+        &[("role", "readonly")],
         None,
     )
     .await;
@@ -821,10 +830,9 @@ async fn a_readonly_account_sees_and_changes_nothing() {
     let ann = app.session("ann").await;
     let id = app.state.db.account_named("ann").await.unwrap().unwrap().id;
     let changed = app
-        .write(
-            "POST",
+        .submit(
             &format!("/accounts/{id}/role"),
-            json!({ "role": "readonly" }),
+            &[("role", "readonly")],
             None,
         )
         .await;
@@ -1033,33 +1041,29 @@ async fn the_app_pages_draw_and_carry_their_policy() {
     );
 }
 
-/// What the stream at `path` sends first, for a page at `url` holding `seen`,
-/// read for a moment, since a stream never ends by itself.
-async fn stream_opening(app: &App, path: &str, url: &str, seen: Option<&str>) -> String {
-    let signals = match seen {
-        Some(seen) => json!({ "url": url, "seen": seen }),
-        None => json!({ "url": url }),
-    };
-    let query: String = url::form_urlencoded::Serializer::new(String::new())
-        .append_pair("datastar", &signals.to_string())
-        .finish();
+/// What the page at `uri` is sent when it opens its stream having last been
+/// sent the version `seen`, read for a moment, since a stream never ends by
+/// itself, while `meanwhile` happens.
+async fn stream(app: &App, uri: &str, seen: &str, meanwhile: impl Future<Output = ()>) -> String {
     let res = app
         .router
         .clone()
         .oneshot(
-            Request::get(format!("{path}?{query}"))
+            Request::get(uri)
                 .header(header::HOST, "app.test")
                 .header(header::COOKIE, format!("{SESSION_COOKIE}={}", app.cookie))
                 .header("datastar-request", "true")
+                .header("last-event-id", seen)
                 .body(Body::empty())
                 .unwrap(),
         )
         .await
         .unwrap();
     assert_eq!(res.headers()["content-type"], "text/event-stream");
+    meanwhile.await;
     let mut body = res.into_body();
     let mut text = Vec::new();
-    let ends = tokio::time::Instant::now() + std::time::Duration::from_millis(500);
+    let ends = tokio::time::Instant::now() + std::time::Duration::from_millis(900);
     while let Ok(Some(Ok(frame))) = tokio::time::timeout_at(ends, body.frame()).await {
         if let Ok(data) = frame.into_data() {
             text.extend_from_slice(&data);
@@ -1068,40 +1072,61 @@ async fn stream_opening(app: &App, path: &str, url: &str, seen: Option<&str>) ->
     String::from_utf8_lossy(&text).into_owned()
 }
 
-#[tokio::test]
-async fn the_live_stream_opens_with_the_grid() {
-    let app = app().await;
-    let (album, _) = app.upload(&[&jpeg(40, 30)]).await;
-    let text = stream_opening(&app, paths::STREAM_ALBUM, &paths::album(&album), None).await;
-    assert!(text.contains("event: datastar-patch-elements"), "{text}");
-    assert!(text.contains("id=\"grid\""), "{text}");
+/// The version of a page its first event was marked with.
+fn version(sent: &str) -> &str {
+    let id = sent.lines().find_map(|line| line.strip_prefix("id: "));
+    id.unwrap_or_else(|| panic!("no id in {sent}"))
 }
 
-/// A stream reopens often, so it draws again only what the page lacks: the
-/// owner's changes since the page noted `seen`, or everything when what it
-/// noted is from before the server restarted.
+/// A stream reopens often: a page that is as it was is sent nothing, and one
+/// that has missed something is sent whole.
 #[tokio::test]
-async fn a_reopened_stream_draws_only_what_the_page_lacks() {
+async fn an_open_page_is_sent_only_what_it_lacks() {
     let app = app().await;
-    app.upload(&[&jpeg(40, 30)]).await;
-    let now = app.state.db.seen("dev");
-    let (boot, count) = now.split_once('.').unwrap();
-    let app = &app;
-    let opening = |seen: String| async move {
-        stream_opening(app, paths::STREAM_ALBUMS, paths::ALBUMS, Some(&seen)).await
-    };
-    // Up to date: nothing is sent again.
-    let same = opening(now.clone()).await;
-    assert!(!same.contains("id=\"albums\""), "{same}");
-    // Behind: drawn, and `seen` brought up to date.
-    let count: u64 = count.parse().unwrap();
-    let behind = opening(format!("{boot}.{}", count - 1)).await;
-    assert!(behind.contains("id=\"albums\""), "{behind}");
-    assert!(behind.contains(&now), "{behind}");
-    // The same count from before a restart: the counts restarted with it.
-    let other = if boot.starts_with('0') { "1" } else { "0" };
-    let before = opening(format!("{other}{}.{count}", &boot[1..])).await;
-    assert!(before.contains("id=\"albums\""), "{before}");
+    let (album, _) = app.upload(&[&jpeg(40, 30)]).await;
+    for uri in ["/", &format!("/albums/{album}")] {
+        let behind = stream(&app, uri, "another", async {}).await;
+        assert!(behind.contains(&album), "{behind}");
+        let same = stream(&app, uri, version(&behind), async {}).await;
+        assert!(!same.contains("datastar-patch-elements"), "{same}");
+    }
+}
+
+/// An image that lands is sent by itself, without the tiles already there.
+#[tokio::test]
+async fn an_image_that_lands_is_sent_alone() {
+    let app = app().await;
+    let (album, first) = app.upload(&[&jpeg(40, 30)]).await;
+    let uri = format!("/albums/{album}");
+    let whole = stream(&app, &uri, "another", async {}).await;
+    let mut second = String::new();
+    let sent = stream(&app, &uri, version(&whole), async {
+        second = image_id(&app.upload_to(&album, &[&jpeg(30, 40)]).await[0]);
+    })
+    .await;
+    assert!(sent.contains(&format!("id=\"tile-{second}\"")), "{sent}");
+    let there = format!("<div id=\"tile-{}\"", image_id(&first[0]));
+    assert!(!sent.contains(&there), "{sent}");
+}
+
+/// An album deleted elsewhere leaves its page saying so, whether its stream
+/// was open or opens again after.
+#[tokio::test]
+async fn a_page_says_its_album_was_deleted() {
+    let app = app().await;
+    let (album, _) = app.upload(&[&jpeg(40, 30)]).await;
+    let uri = format!("/albums/{album}");
+    let whole = stream(&app, &uri, "another", async {}).await;
+    let sent = stream(&app, &uri, version(&whole), async {
+        let gone = app.post(&format!("{uri}/delete"), json!({})).await;
+        assert_eq!(gone.status, StatusCode::OK);
+    })
+    .await;
+    assert!(sent.contains("This album has been deleted."), "{sent}");
+    let again = stream(&app, &uri, version(&whole), async {}).await;
+    assert!(again.contains("This album has been deleted."), "{again}");
+    // Loading it is another matter.
+    assert_eq!(app.get(&uri).await.status, StatusCode::NOT_FOUND);
 }
 
 #[tokio::test]
@@ -1578,9 +1603,7 @@ async fn a_video_deleted_while_it_is_made_stops_and_leaves_nothing() {
         videos.progress(&id).is_some_and(|p| p < 950),
         "transcoding, and not yet done"
     );
-    let gone = app
-        .post(&format!("/images/delete?ids={id}"), json!({}))
-        .await;
+    let gone = app.post(&format!("/images/{id}/delete"), json!({})).await;
     assert_eq!(gone.status, StatusCode::OK, "{}", gone.text());
     assert!(videos.progress(&id).is_none());
     // The worker stops, and tidies what it was working in, and the upload
@@ -1802,9 +1825,7 @@ async fn views_are_counted_anonymously_and_go_with_their_image() {
 
     // Counts gathered before a delete and written after it are dropped.
     app.get_with(&page, &from("192.0.2.3")).await;
-    let gone = app
-        .post(&format!("/images/delete?ids={id}"), json!({}))
-        .await;
+    let gone = app.post(&format!("/images/{id}/delete"), json!({})).await;
     assert!(gone.status.is_success(), "{}", gone.text());
     app.state.views.flush(&app.state.db, true).await;
     let stats = app.state.db.view_stats(&id, 0).await.unwrap();
@@ -1826,12 +1847,12 @@ async fn the_selection_sends_the_images_ticked() {
     let (album, done) = app.upload(&[&jpeg(40, 30), &jpeg(30, 40)]).await;
     let (a, b) = (image_id(&done[0]), image_id(&done[1]));
     // A reload restores no ticks behind the script's back.
-    let page = app.get(&paths::album(&album)).await.text();
+    let page = app.get(&format!("/albums/{album}")).await.text();
     let at = page.find("data-kit-selection").unwrap();
     let form = &page[page[..at].rfind("<form").unwrap()..];
     let form = &form[..form.find('>').unwrap()];
     assert!(form.contains("autocomplete=\"off\""), "{form}");
-    let cover = paths::album_cover(&album);
+    let cover = format!("/albums/{album}/cover");
     let two = app
         .submit(&cover, &[("ids", a.as_str()), ("ids", b.as_str())], None)
         .await;
@@ -1849,7 +1870,7 @@ async fn the_selection_sends_the_images_ticked() {
     );
     let deleted = app
         .submit(
-            paths::DELETE_IMAGES,
+            "/images/delete",
             &[("ids", a.as_str()), ("ids", b.as_str())],
             None,
         )
@@ -1910,7 +1931,7 @@ async fn a_picture_effect_is_reversible_and_leaves_the_file_alone() {
             .status,
         StatusCode::NO_CONTENT
     );
-    let viewer = app.get(&paths::viewer(&id)).await.text();
+    let viewer = app.get(&format!("/images/{id}/view")).await.text();
     for &preset in Effect::ALL.iter().rev() {
         assert_eq!(
             app.post(&url, json!({"effect":preset})).await.status,

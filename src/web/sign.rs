@@ -19,6 +19,7 @@ use koan_auth::password::Refused;
 use koan_kit_web as kit;
 
 use super::layout::Helpers as _;
+use super::page::albums::Albums;
 use super::{AppState, paths};
 use crate::auth::cookie::{SESSION_COOKIE, clear_cookie, session_id, set_cookie};
 use crate::auth::session::SESSION_TTL;
@@ -34,8 +35,7 @@ fn local(next: Option<&str>) -> String {
                 .iter()
                 .any(|own| p.starts_with(own))
         })
-        .unwrap_or(paths::ALBUMS)
-        .to_string()
+        .map_or_else(|| Albums::at().to_string(), str::to_string)
 }
 
 fn redirect(location: &str, cookies: &[String]) -> Response {
@@ -305,7 +305,7 @@ pub(super) async fn setup(
     {
         Ok((user, secret)) => {
             tracing::warn!(username = %user.username, %from, "the first admin was made through /setup");
-            Ok(signed_in(&state, &headers, &secret, paths::ALBUMS).await)
+            Ok(signed_in(&state, &headers, &secret, &Albums::at().to_string()).await)
         }
         // Someone else finished first: theirs is the server now.
         Err(AccountError::AlreadySetUp) => Ok(redirect(paths::LOGIN, &[])),
@@ -376,7 +376,7 @@ pub(super) async fn join(
     {
         Ok((user, secret)) => {
             tracing::info!(username = %user.username, "joined from an invite");
-            Ok(signed_in(&state, &headers, &secret, paths::ALBUMS).await)
+            Ok(signed_in(&state, &headers, &secret, &Albums::at().to_string()).await)
         }
         Err(e) => refused(Problem::of(e)?),
     }
@@ -390,14 +390,14 @@ pub(super) async fn logout(State(state): State<AppState>, headers: HeaderMap) ->
         .get("sec-fetch-site")
         .is_some_and(|v| v != "same-origin" && v != "none")
     {
-        return redirect(paths::ALBUMS, &[]);
+        return redirect(&Albums::at().to_string(), &[]);
     }
     if let Some(id) = session_id(&headers)
         && let Err(e) = state.db.end_session(id).await
     {
         tracing::warn!(error = %e, "ending a session failed");
     }
-    redirect(paths::ALBUMS, &[clear_cookie(SESSION_COOKIE)])
+    redirect(&Albums::at().to_string(), &[clear_cookie(SESSION_COOKIE)])
 }
 
 #[cfg(test)]

@@ -10,21 +10,22 @@
 
 use askama::Template;
 use askama_datastar::{Html, PatchSignals};
+use askamastar::{Page, get, post, view};
+use axum::Extension;
 use axum::extract::State;
 use axum::http::{HeaderMap, HeaderValue, header};
 use axum::response::Response;
-use axum::{Extension, Form};
 use koan_auth::Role;
 use koan_auth::accounts::AccountError;
 use koan_auth::password::Refused;
 use koan_kit_web as kit;
 
-use super::{Body, Page};
+use super::SignedIn;
 use crate::auth::cookie::{SESSION_COOKIE, session_id, set_cookie};
 use crate::auth::session::{SESSION_TTL, Session};
 use crate::error::{AppError, AppResult};
-use crate::web::layout::{Draw, Name};
-use crate::web::{AppState, paths};
+use crate::web::AppState;
+use crate::web::layout::{Draw, Frame, Helpers as _, Name};
 
 /// The signals the password fields are bound to: the page's own, never sent,
 /// so a changed password's answer can empty them.
@@ -32,23 +33,14 @@ pub(in crate::web) const CURRENT: &str = "_current";
 pub(in crate::web) const PASSWORD: &str = "_password";
 pub(in crate::web) const CONFIRM: &str = "_confirm";
 
-pub(in crate::web) struct Account;
+#[get("/account")]
+pub(in crate::web) struct Account {}
 
-#[derive(Template)]
-#[template(path = "account/page.html")]
-struct AccountPage<'a> {
-    login: &'a str,
+#[view("account/page.html")]
+pub(in crate::web) struct AccountPage {
+    frame: Frame,
     role: Role,
     outcome: Html,
-}
-
-impl AccountPage<'_> {
-    fn logout(&self) -> &'static str {
-        paths::LOGOUT
-    }
-    fn password_url(&self) -> &'static str {
-        paths::ACCOUNT_PASSWORD
-    }
 }
 
 /// How a change of password went. Each is said in the template's words.
@@ -71,32 +63,31 @@ struct Result {
     outcome: Outcome,
 }
 
-crate::i18n::translated!(AccountPage<'_>, Result);
+crate::i18n::translated!(AccountPage, Result);
 
 impl Page for Account {
-    const NAME: Name = Name::Account;
-    const STREAM: &'static str = paths::STREAM_QUIET;
-    type Args = ();
+    type Cx = SignedIn;
+    type View = AccountPage;
 
-    async fn body(_: &AppState, session: &Session, (): ()) -> AppResult<Body> {
-        Ok(Body::of(&AccountPage {
-            login: &session.username,
+    async fn load(
+        &self,
+        (State(state), Extension(session)): &SignedIn,
+    ) -> axum::response::Result<AccountPage> {
+        Ok(AccountPage {
+            frame: Frame::new(state, session, Name::Account),
             role: session.role,
             outcome: Result {
                 outcome: Outcome::Nothing,
             }
             .draw(),
-        }))
+        })
     }
 }
 
-#[derive(serde::Deserialize)]
+#[post("/account/password")]
 pub(in crate::web) struct NewPassword {
-    #[serde(default)]
     current: String,
-    #[serde(default)]
     password: String,
-    #[serde(default)]
     confirm: String,
 }
 
@@ -130,7 +121,7 @@ pub(in crate::web) async fn change_password(
     State(state): State<AppState>,
     Extension(session): Extension<Session>,
     headers: HeaderMap,
-    Form(new): Form<NewPassword>,
+    new: NewPassword,
 ) -> AppResult<Response> {
     if new.password != new.confirm {
         return answer(Outcome::Mismatch, None);

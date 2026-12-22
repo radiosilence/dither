@@ -1,5 +1,5 @@
-//! What every signed-in page shares: the document around its body, its title,
-//! the header, and the helpers every template calls.
+//! What every signed-in page shares: what the document around it needs, and the
+//! helpers every template calls.
 
 use askama::Template;
 use askama_datastar::Html;
@@ -26,19 +26,6 @@ pub(super) fn wash(image: Option<&Image>) -> kit::Wash<'static> {
 /// Where the colours of `image`'s wash are, once there are any.
 pub(super) fn wash_url(image: &Image) -> Option<String> {
     image.wash.as_ref().map(|_| paths::wash(&image.id))
-}
-
-/// The document every signed-in page is drawn in, around the page's own body.
-#[derive(Template)]
-#[template(path = "layout.html")]
-pub(super) struct Layout {
-    pub(super) shell: Shell,
-    pub(super) title: Html,
-    pub(super) header: Html,
-    pub(super) main: Html,
-    pub(super) wash: kit::Wash<'static>,
-    /// The page's starting signals, as JSON.
-    pub(super) signals: String,
 }
 
 /// Facts about the server and the person the layout needs on every page.
@@ -68,58 +55,41 @@ pub(super) enum Name {
     Accounts,
 }
 
-/// The document's title: what the page shows, then the app.
-#[derive(Template)]
-#[template(path = "layout/title.html")]
-pub(super) struct Title<'a> {
-    name: Name,
-    /// An album's title; empty for one called nothing, which the template words.
-    heading: &'a str,
-}
-
-impl<'a> Title<'a> {
-    pub(super) fn new(name: Name, heading: &'a str) -> Self {
-        Self { name, heading }
-    }
-}
-
-/// The header: who is signed in, the pages they can reach, and signing out.
-#[derive(Template)]
-#[template(path = "layout/header.html")]
-pub(super) struct Header<'a> {
-    login: &'a str,
+/// What every signed-in page's view holds for `templates/layout.html`: who is
+/// signed in, which page it is, and the facts above.
+pub(super) struct Frame {
+    pub(super) shell: Shell,
+    pub(super) login: String,
     /// Whether to offer the accounts page.
-    admin: bool,
-    name: Name,
+    pub(super) admin: bool,
+    pub(super) name: Name,
+    /// The colours the page opens on.
+    pub(super) wash: kit::Wash<'static>,
 }
 
-impl<'a> Header<'a> {
-    pub(super) fn new(session: &'a Session, name: Name) -> Self {
+impl Frame {
+    pub(super) fn new(state: &AppState, session: &Session, name: Name) -> Self {
         Self {
-            login: &session.username,
+            shell: Shell::of(state),
+            login: session.username.clone(),
             admin: session.admin(),
             name,
+            wash: wash(None),
         }
     }
-}
 
-/// The page's own region, which a link loading in place replaces whole, with
-/// the page's live stream: its address changes with the page, and the stream
-/// is opened afresh whenever `$url` does.
-#[derive(Template)]
-#[template(path = "layout/main.html")]
-pub(super) struct Main<'a> {
-    pub(super) stream: &'a str,
-    pub(super) body: Html,
-}
+    /// The page's picture, whose colours are behind it as it first shows.
+    pub(super) fn wash(mut self, image: Option<&Image>) -> Self {
+        self.wash = wash(image);
+        self
+    }
 
-impl Main<'_> {
-    fn live(&self) -> Html {
-        askama_datastar::reopen_on(self.stream, &["url"])
+    /// The running version, shown to the signed-in only: the public pages do
+    /// not say what they run.
+    pub(super) fn version(&self) -> &'static str {
+        env!("CARGO_PKG_VERSION")
     }
 }
-
-crate::i18n::translated!(Layout, Title<'_>, Header<'_>, Main<'_>);
 
 /// A view rendered as markup, which another template embeds as it is:
 /// everything in it was escaped as the view was rendered. A view that fails to
@@ -207,33 +177,6 @@ impl<T: Template> Helpers for T {}
 /// draws and moves, writes its sizes so too, and the script's `human` the same, so a size reads alike wherever it is.
 pub fn human(bytes: u64) -> String {
     koan_kit_web::Units::Decimal.size(bytes)
-}
-
-/// The paths the header names, and the version.
-impl Header<'_> {
-    /// The running version, shown to the signed-in only: the public pages do
-    /// not say what they run.
-    fn version(&self) -> &'static str {
-        env!("CARGO_PKG_VERSION")
-    }
-    fn albums(&self) -> &'static str {
-        paths::ALBUMS
-    }
-    fn account(&self) -> &'static str {
-        paths::ACCOUNT
-    }
-    fn accounts(&self) -> &'static str {
-        paths::ACCOUNTS
-    }
-    fn logout(&self) -> &'static str {
-        paths::LOGOUT
-    }
-}
-
-/// The kit's flash region, emptied as a page loads in place. Its failure
-/// handlers, placed once by the layout, are beside it and stay.
-pub(super) fn flash_cleared() -> Html {
-    kit::Flash::region().html()
 }
 
 #[cfg(test)]

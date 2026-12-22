@@ -1,8 +1,8 @@
 //! An album, at `/albums/<id>`, as its owner edits it: its title,
 //! description and privacy saved as they are typed, its images to add,
 //! order, choose, open in the viewer ([`viewer`]) and move ([`mover`]), and
-//! deleting it. The page's stream (`stream::album`) redraws the grid, the
-//! count and the foot as uploads land, and moves a video's bar as it is made.
+//! deleting it. It is live: a tile is added as its upload lands, and a video's
+//! bar moves as it is made. What is being typed is the browser's (`keep`).
 //! Selection and drag to reorder are the browser script's (`browser/app.ts`),
 //! since they live in the browser.
 
@@ -11,27 +11,79 @@ pub(in crate::web) mod viewer;
 
 use askama::Template;
 use askama_datastar::Html;
+use askamastar::{Action, Changes, Page, View, get, post, view};
 use axum::extract::rejection::JsonRejection;
-use axum::extract::{OriginalUri, Path, Query, State};
-use axum::http::{HeaderMap, StatusCode};
+use axum::extract::{FromRequestParts, OriginalUri, Path, State};
+use axum::http::StatusCode;
+use axum::http::request::Parts;
 use axum::response::{IntoResponse, Redirect, Response};
 use axum::{Extension, Json};
 use koan_kit_web as kit;
 
-use super::{Body, Page};
+use super::albums::Albums;
 use crate::auth::session::Session;
 use crate::db::{AlbumEdit, Image, Status, TEXT_MAX, TITLE_MAX, cut};
 use crate::error::{AppError, AppResult};
 use crate::jobs::Failure;
-use crate::web::layout::{Draw, Helpers as _, Name, Shell, human, wash_url};
-use crate::web::{AppState, paths};
+use crate::web::layout::{Draw, Frame, Helpers as _, Name, human, wash_url};
+use crate::web::{AppState, changes, paths};
 
-pub(in crate::web) struct Album;
+#[get("/albums/{id}")]
+pub(in crate::web) struct Album {
+    id: String,
+}
 
-#[derive(Template)]
-#[template(path = "album/page.html")]
-struct AlbumPage {
-    shell: Shell,
+/// Making the one image ticked in the selection the album's cover.
+#[post("/albums/{id}/cover")]
+pub(in crate::web) struct CoverChosen {
+    id: String,
+    #[default(Vec::new())]
+    ids: Vec<String>,
+}
+
+/// Making `image` the album's cover, from the viewer.
+#[post("/albums/{id}/cover/{image}")]
+pub(in crate::web) struct Cover {
+    id: String,
+    image: String,
+}
+
+#[post("/albums/{id}/delete")]
+pub(in crate::web) struct Delete {
+    id: String,
+}
+
+/// Deleting the images ticked in the selection.
+#[post("/images/delete")]
+pub(in crate::web) struct DeleteChosen {
+    #[default(Vec::new())]
+    ids: Vec<String>,
+}
+
+/// Deleting one image, from the viewer.
+#[post("/images/{id}/delete")]
+pub(in crate::web) struct DeleteImage {
+    id: String,
+}
+
+/// What the page draws: the album, or that it has been deleted meanwhile.
+pub(in crate::web) enum AlbumView {
+    Album(Box<AlbumPage>),
+    Deleted(Box<Deleted>),
+}
+
+impl View for AlbumView {
+    fn draw(&self) -> askama::Result<String> {
+        match self {
+            AlbumView::Album(page) => View::draw(page.as_ref()),
+            AlbumView::Deleted(page) => View::draw(page.as_ref()),
+        }
+    }
+}
+
+#[view("album/page.html")]
+pub(in crate::web) struct AlbumPage {
+    frame: Frame,
     id: String,
     title: String,
     description: String,
@@ -52,30 +104,15 @@ impl AlbumPage {
     fn order_url(&self) -> String {
         paths::album_order(&self.id)
     }
-    fn cover_url(&self) -> String {
-        paths::album_cover(&self.id)
-    }
-    fn mover_url(&self) -> String {
-        paths::album_mover_base(&self.id)
-    }
-    fn delete_url(&self) -> &'static str {
-        paths::DELETE_IMAGES
-    }
-    fn move_url(&self) -> &'static str {
-        paths::MOVE
-    }
     fn uploads_url(&self) -> String {
         paths::api_uploads(&self.id)
-    }
-    fn albums_url(&self) -> &'static str {
-        paths::ALBUMS
     }
 }
 
 /// The album's images as tiles to open, choose and drag.
 #[derive(Template)]
 #[template(path = "album/grid.html")]
-pub(in crate::web) struct Grid {
+struct Grid {
     cover: String,
     /// The colours behind the album, its cover's.
     wash: Option<String>,
@@ -88,9 +125,9 @@ impl Grid {
     }
 }
 
-/// A video's progress on its tile, in thousandths: drawn with the grid, and
-/// sent alone as it moves.
-pub(in crate::web) fn progress(id: &str, done: u16) -> kit::Meter<'static> {
+/// A video's progress on its tile, in thousandths. Its `id` has it sent alone
+/// as it moves.
+fn progress(id: &str, done: u16) -> kit::Meter<'static> {
     kit::Meter::new(done, 1000).id(format!("vp-{id}"))
 }
 
@@ -116,7 +153,7 @@ impl Tile {
             id: i.id.clone(),
             thumb: paths::thumb(&i.id),
             wash: wash_url(i),
-            view: paths::viewer(&i.id),
+            view: viewer::Open::at(&i.id).to_string(),
             animated: i.animated,
             length: (i.is_video() && i.ready()).then(|| crate::video::clock(i.seconds())),
             progress: (i.status == Status::Processing).then(|| jobs.progress(&i.id).unwrap_or(0)),
@@ -132,7 +169,7 @@ impl Tile {
 /// How many images the album holds, and what they take.
 #[derive(Template)]
 #[template(path = "album/summary.html")]
-pub(in crate::web) struct Summary {
+struct Summary {
     hearts: i64,
     count: u64,
     size: Option<String>,
@@ -141,21 +178,22 @@ pub(in crate::web) struct Summary {
 /// The album's foot: deleting it, asked with how many images go with it.
 #[derive(Template)]
 #[template(path = "album/foot.html")]
-pub(in crate::web) struct Foot {
+struct Foot {
     id: String,
     count: u64,
 }
 
 impl Foot {
-    fn delete_url(&self) -> String {
-        paths::album_delete(&self.id)
+    fn delete(&self) -> Action {
+        Delete::at(&self.id)
     }
 }
 
-/// The grid of an album deleted elsewhere.
-#[derive(Template)]
-#[template(path = "album/deleted.html")]
-pub(in crate::web) struct Deleted;
+/// An album deleted elsewhere while its page is open.
+#[view("album/deleted.html")]
+pub(in crate::web) struct Deleted {
+    frame: Frame,
+}
 
 /// Why a change asked for in the page's question failed, as markup for
 /// `kit::Confirm::error`.
@@ -207,12 +245,8 @@ pub(in crate::web) async fn view_counts(state: &AppState, target: &str) -> AppRe
     })
 }
 
-/// The page's live regions, as they stand: the grid, the count and the foot,
-/// with the ids of the images the grid shows.
-pub(in crate::web) async fn regions(
-    state: &AppState,
-    album: &crate::db::Album,
-) -> AppResult<(Grid, Summary, Foot, Vec<String>)> {
+/// What moves as the album does: the grid, the count and the foot.
+async fn regions(state: &AppState, album: &crate::db::Album) -> AppResult<(Grid, Summary, Foot)> {
     let images = state.db.images(&album.id).await?;
     let cover = album
         .cover
@@ -238,12 +272,7 @@ pub(in crate::web) async fn regions(
         id: album.id.clone(),
         count,
     };
-    Ok((
-        grid,
-        summary,
-        foot,
-        images.into_iter().map(|i| i.id).collect(),
-    ))
+    Ok((grid, summary, foot))
 }
 
 /// Album `id` if `owner`'s; not found otherwise, as if there were none.
@@ -262,19 +291,26 @@ pub(in crate::web) async fn owned(
 }
 
 impl Page for Album {
-    const NAME: Name = Name::Album;
-    const STREAM: &'static str = paths::STREAM_ALBUM;
-    type Args = crate::db::Album;
+    type Cx = Editor;
+    type View = AlbumView;
 
-    async fn body(s: &AppState, _: &Session, album: crate::db::Album) -> AppResult<Body> {
-        let (grid, summary, foot, _) = regions(s, &album).await?;
-        let views = view_counts(s, &album.id).await?;
-        let cover = s.db.image(&grid.cover).await?;
-        let page = AlbumPage {
-            shell: Shell::of(s),
-            share: paths::absolute(&s.config.public_url, &paths::public_album(&album.id)),
+    async fn load(&self, Editor { state, session }: &Editor) -> axum::response::Result<AlbumView> {
+        let frame = Frame::new(state, session, Name::Album);
+        let album = match owned(state, &session.username, &self.id).await {
+            Ok(album) => album,
+            // There was one as the page opened, or `Editor` would have
+            // refused it.
+            Err(AppError::NotFound) => return Ok(AlbumView::Deleted(Box::new(Deleted { frame }))),
+            Err(e) => return Err(e.into()),
+        };
+        let (grid, summary, foot) = regions(state, &album).await?;
+        let views = view_counts(state, &album.id).await?;
+        let cover = state.db.image(&grid.cover).await.map_err(AppError::from)?;
+        Ok(AlbumView::Album(Box::new(AlbumPage {
+            frame: frame.wash(cover.as_ref().map(|(image, _)| image)),
+            share: paths::absolute(&state.config.public_url, &paths::public_album(&album.id)),
             id: album.id,
-            title: album.title.clone(),
+            title: album.title,
             description: album.description,
             private: album.private,
             accepts_hearts: album.accepts_hearts,
@@ -282,56 +318,86 @@ impl Page for Album {
             summary: summary.draw(),
             foot: foot.draw(),
             views: views.draw(),
-        };
-        Ok(Body::of(&page)
-            .heading(album.title)
-            .wash(cover.as_ref().map(|(image, _)| image)))
+        })))
+    }
+
+    fn changes(&self, Editor { state, session }: &Editor) -> Option<Changes> {
+        Some(changes::pages(state, session, true))
     }
 }
 
-/// `/albums/<id>`: the album's editor for its owner. Its address is what a
-/// browser's bar shows, so it is what people copy: anyone else is sent to the
-/// page its link shares, unless the album is private. Someone not signed in
-/// whose browser has held a session, likely its owner, goes to sign-in. A
-/// private or missing album is not found for someone signed in, and sends
-/// anyone else to sign-in, which says nothing of whether it exists. The
-/// app's own requests are answered with a status, never redirected.
-pub(in crate::web) async fn page(
-    State(state): State<AppState>,
-    Path(id): Path<String>,
-    OriginalUri(uri): OriginalUri,
-    headers: HeaderMap,
-) -> AppResult<Response> {
-    let session = crate::auth::extract::current(&state, &headers).await;
-    let found = if crate::id::valid(&id) {
-        state.db.album(&id).await?
-    } else {
-        None
-    };
-    let page_load = crate::auth::extract::is_page_load(&headers);
-    // The app's own requests, which a redirect would swap a page into. A
-    // link preview's fetcher may not ask for HTML, so this is not
-    // `!page_load`.
-    let app_request = askama_datastar::is_datastar(&headers) || headers.contains_key("x-dither");
-    let lapsed = crate::auth::cookie::session_id(&headers).is_some();
-    let url = askama_datastar::address(&uri);
-    let sign_in = || Redirect::to(&paths::login_next(&url)).into_response();
-    Ok(match (session, found) {
-        (Some(session), Some(album)) if album.owner == session.username => {
-            super::respond::<Album>(&state, &session, &headers, &url, album).await?
-        }
-        (None, _) if app_request => StatusCode::UNAUTHORIZED.into_response(),
-        (Some(_), _) if app_request => return Err(AppError::NotFound),
-        (None, _) if lapsed && page_load => sign_in(),
-        (_, Some(album)) if !album.private => Redirect::to(&paths::absolute(
-            &state.config.public_url,
-            &paths::public_album(&album.id),
-        ))
-        .into_response(),
-        (None, _) if page_load => sign_in(),
-        (None, _) => StatusCode::UNAUTHORIZED.into_response(),
-        (Some(_), _) => return Err(AppError::NotFound),
-    })
+/// The owner of the album at `/albums/<id>`, for whom its address is its
+/// editor. That address is what a browser's bar shows, so it is what people
+/// copy: anyone else is sent to the page its link shares, unless the album is
+/// private. Someone not signed in whose browser has held a session, likely its
+/// owner, goes to sign-in. A private or missing album is not found for someone
+/// signed in, and sends anyone else to sign-in, which says nothing of whether
+/// it exists. The app's own requests are answered with a status, never
+/// redirected.
+pub(in crate::web) struct Editor {
+    state: AppState,
+    session: Session,
+}
+
+impl FromRequestParts<AppState> for Editor {
+    type Rejection = Response;
+
+    async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self, Response> {
+        let Path(id) = Path::<String>::from_request_parts(parts, state)
+            .await
+            .map_err(IntoResponse::into_response)?;
+        let OriginalUri(uri) = OriginalUri::from_request_parts(parts, state)
+            .await
+            .map_err(IntoResponse::into_response)?;
+        let headers = &parts.headers;
+        let session = crate::auth::extract::current(state, headers).await;
+        let found = if crate::id::valid(&id) {
+            state
+                .db
+                .album(&id)
+                .await
+                .map_err(|e| AppError::from(e).into_response())?
+        } else {
+            None
+        };
+        let page_load = crate::auth::extract::is_page_load(headers);
+        // The app's own requests, which a redirect would swap a page into. A
+        // link preview's fetcher may not ask for HTML, so this is not
+        // `!page_load`.
+        let app_request = askama_datastar::is_datastar(headers) || headers.contains_key("x-dither");
+        // An open page's stream, opened again: the album was theirs as the
+        // page loaded, and the page says so if it has gone.
+        let reopened =
+            askama_datastar::is_datastar(headers) && headers.contains_key("last-event-id");
+        let lapsed = crate::auth::cookie::session_id(headers).is_some();
+        let sign_in =
+            || Redirect::to(&paths::login_next(&askama_datastar::address(&uri))).into_response();
+        Err(match (session, found) {
+            (Some(session), Some(album)) if album.owner == session.username => {
+                return Ok(Self {
+                    state: state.clone(),
+                    session,
+                });
+            }
+            (Some(session), None) if reopened => {
+                return Ok(Self {
+                    state: state.clone(),
+                    session,
+                });
+            }
+            (None, _) if app_request => StatusCode::UNAUTHORIZED.into_response(),
+            (Some(_), _) if app_request => AppError::NotFound.into_response(),
+            (None, _) if lapsed && page_load => sign_in(),
+            (_, Some(album)) if !album.private => Redirect::to(&paths::absolute(
+                &state.config.public_url,
+                &paths::public_album(&album.id),
+            ))
+            .into_response(),
+            (None, _) if page_load => sign_in(),
+            (None, _) => StatusCode::UNAUTHORIZED.into_response(),
+            (Some(_), _) => AppError::NotFound.into_response(),
+        })
+    }
 }
 
 /// The answer to a change the page's question asked for that failed: why,
@@ -376,43 +442,37 @@ pub(in crate::web) async fn order(
     }
 }
 
-/// The image to make an album's cover, named in the address, since a button
-/// posts the page's signals rather than a body of its own. None goes back to
-/// the album's first image.
-#[derive(serde::Deserialize)]
-pub(in crate::web) struct Cover {
-    image: Option<String>,
+async fn set_cover(state: &AppState, session: &Session, id: &str, image: &str) -> AppResult<()> {
+    if state.db.set_cover(&session.username, id, image).await? {
+        Ok(())
+    } else {
+        Err(AppError::NotFound)
+    }
 }
 
-/// From the viewer, which names its image in the address: answered with the
-/// viewer redrawn, since its button says whether the image is the cover. From
-/// the selection, which sends the one image ticked: answered with the choice
-/// ended. The stream redraws the grid's mark either way. Anything else, none
-/// ticked or several, is refused and leaves the cover as it was.
+/// Answered with the viewer drawn again, since its button says whether the
+/// image is the cover. The page's own mark follows by itself.
 pub(in crate::web) async fn cover(
     State(state): State<AppState>,
     Extension(session): Extension<Session>,
-    Path(id): Path<String>,
-    Query(cover): Query<Cover>,
-    Ticked(ticked): Ticked,
+    Cover { id, image }: Cover,
+) -> AppResult<Html> {
+    set_cover(&state, &session, &id, &image).await?;
+    viewer::region(&state, &session, &image).await
+}
+
+/// Answered with the choice ended. None ticked, or several, is refused and
+/// leaves the cover as it was.
+pub(in crate::web) async fn cover_chosen(
+    State(state): State<AppState>,
+    Extension(session): Extension<Session>,
+    CoverChosen { id, ids }: CoverChosen,
 ) -> AppResult<Response> {
-    let (image, chosen) = match (cover.image, <[String; 1]>::try_from(ticked)) {
-        (Some(image), _) => (image, false),
-        (None, Ok([image])) => (image, true),
-        (None, Err(_)) => {
-            return Err(AppError::BadRequest("one image is the cover".into()));
-        }
+    let [image] = ids.as_slice() else {
+        return Err(AppError::BadRequest("one image is the cover".into()));
     };
-    if !state.db.set_cover(&session.username, &id, &image).await? {
-        return Err(AppError::NotFound);
-    }
-    Ok(if chosen {
-        askama_datastar::events([done().into()]).into_response()
-    } else {
-        viewer::region(&state, &session, &image)
-            .await?
-            .into_response()
-    })
+    set_cover(&state, &session, &id, image).await?;
+    Ok(askama_datastar::events([done().into()]))
 }
 
 /// Asked for in the page's question, so answered there: the browser sent to
@@ -420,7 +480,7 @@ pub(in crate::web) async fn cover(
 pub(in crate::web) async fn delete(
     State(state): State<AppState>,
     Extension(session): Extension<Session>,
-    Path(id): Path<String>,
+    Delete { id }: Delete,
 ) -> AppResult<Response> {
     let images = match state.db.delete_album(&session.username, &id).await {
         Ok(Some(images)) => images,
@@ -438,7 +498,7 @@ pub(in crate::web) async fn delete(
     tracing::info!(album = %id, images = count, "album deleted");
     // The page it was asked on is gone with it.
     Ok(askama_datastar::events([askama_datastar::go(
-        paths::ALBUMS,
+        &Albums::at().to_string(),
     )
     .into()]))
 }
@@ -527,72 +587,36 @@ pub(in crate::web) fn done() -> askama_datastar::PatchElements {
         .mode(askama_datastar::ElementPatchMode::Append)
 }
 
-/// The images an action is for: the selection's boxes ticked, sent as its
-/// form's `ids` fields, or one image the viewer names in the address as
-/// `ids`, comma-separated, since a button there sends the page's signals.
-pub(in crate::web) struct Ticked(Vec<String>);
-
-impl<S: Send + Sync> axum::extract::FromRequest<S> for Ticked {
-    type Rejection = Response;
-
-    async fn from_request(request: axum::extract::Request, state: &S) -> Result<Self, Response> {
-        fn ids(pairs: &[u8]) -> impl Iterator<Item = String> + '_ {
-            url::form_urlencoded::parse(pairs)
-                .filter(|(k, _)| k == "ids")
-                .flat_map(|(_, v)| {
-                    v.split(',')
-                        .filter(|id| !id.is_empty())
-                        .map(str::to_string)
-                        .collect::<Vec<_>>()
-                })
-        }
-        let mut ticked: Vec<String> =
-            ids(request.uri().query().unwrap_or_default().as_bytes()).collect();
-        let form = request
-            .headers()
-            .get(axum::http::header::CONTENT_TYPE)
-            .is_some_and(|v| {
-                v.as_bytes()
-                    .starts_with(b"application/x-www-form-urlencoded")
-            });
-        if form {
-            let body = bytes::Bytes::from_request(request, state)
-                .await
-                .map_err(IntoResponse::into_response)?;
-            ticked.extend(ids(&body));
-        }
-        Ok(Self(ticked))
-    }
+/// The images named in `ids`, comma-separated, as the move sheet's address and
+/// form carry them.
+fn listed(ids: &str) -> Vec<String> {
+    ids.split(',')
+        .filter(|id| !id.is_empty())
+        .map(str::to_string)
+        .collect()
 }
 
-/// The images to move, named in the move sheet's address, which the script
-/// writes from the boxes ticked as the sheet opens.
-#[derive(serde::Deserialize)]
-pub(in crate::web) struct Chosen {
-    /// Comma-separated.
-    #[serde(default)]
-    ids: String,
+pub(in crate::web) async fn delete_image(
+    State(state): State<AppState>,
+    Extension(session): Extension<Session>,
+    DeleteImage { id }: DeleteImage,
+) -> Response {
+    delete_images(&state, &session, vec![id]).await
 }
 
-impl Chosen {
-    pub(in crate::web) fn ids(&self) -> Vec<String> {
-        self.ids
-            .split(',')
-            .filter(|id| !id.is_empty())
-            .map(str::to_string)
-            .collect()
-    }
+pub(in crate::web) async fn delete_chosen(
+    State(state): State<AppState>,
+    Extension(session): Extension<Session>,
+    DeleteChosen { ids }: DeleteChosen,
+) -> Response {
+    delete_images(&state, &session, ids).await
 }
 
 /// Asked for in the page's question, so answered there: the question closed,
-/// or why it failed, in the question. The stream redraws the album without
+/// or why it failed, in the question. The page is drawn again without
 /// them, and the page's script follows: a choice whose images are gone ends,
 /// and a viewer showing one moves on.
-pub(in crate::web) async fn delete_images(
-    State(state): State<AppState>,
-    Extension(session): Extension<Session>,
-    Ticked(ids): Ticked,
-) -> Response {
+async fn delete_images(state: &AppState, session: &Session, ids: Vec<String>) -> Response {
     let asked = ids.len() as u64;
     let deleted = match state.db.delete_images(&session.username, ids).await {
         Ok(deleted) => deleted,

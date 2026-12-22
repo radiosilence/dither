@@ -356,9 +356,9 @@ document.addEventListener(
   true,
 );
 
-// The grid is redrawn by the server as uploads land; the selection is put
-// back on whatever tiles it draws. Datastar morphs the page in place, so
-// `main`, which every page has, is the element observed.
+// The server sends a tile as its upload lands; the selection is put back on
+// whatever tiles it draws. Datastar morphs the page in place, so `main`, which
+// every page has, is the element observed.
 {
   const grid = $("#main");
   if (grid) new MutationObserver(paintSelection).observe(grid, { childList: true, subtree: true });
@@ -546,8 +546,6 @@ interface Drag {
     d.ox = d.x - r.left;
     d.oy = d.y - r.top;
     d.tile.classList.add("dragging");
-    // Patches from the live stream wait until the drop.
-    g?.setAttribute("data-ignore-morph", "");
     autoscroll();
   };
 
@@ -568,7 +566,6 @@ interface Drag {
       suppressClick = true;
       setTimeout(() => (suppressClick = false), 0);
       const ids = g ? $$(".tile", g).map((t) => t.dataset["id"] ?? "") : [];
-      g?.removeAttribute("data-ignore-morph");
       const order = g?.closest<HTMLElement>("[data-order]")?.dataset["order"];
       if (commit && order && ids.join() !== d.order) {
         const res = await api("POST", order, { ids });

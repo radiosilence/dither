@@ -1,11 +1,10 @@
-//! Every page, whole and in place, every stream and every region a page
-//! reads, drawn with markup-shaped text in every field a person controls: an
+//! Every page, whole, in place and sent again, and every region a page reads, drawn with markup-shaped text in every field a person controls: an
 //! album's title and description, an image's caption and the name it was
 //! uploaded under, and a username. Each answer must carry that text escaped
 //! exactly once, and no markup of the templates' own may come out escaped:
 //! that is a fragment spliced in as text, which shows a page of raw HTML.
 //!
-//! A new page, region, stream or field a person controls belongs here.
+//! A new page, region or field a person controls belongs here.
 
 use std::time::Duration;
 
@@ -15,6 +14,10 @@ use axum::http::{Request, StatusCode, header};
 use serde_json::json;
 
 use super::fixture::{App, app, jpeg, made};
+use super::page::account::Account;
+use super::page::accounts::Accounts;
+use super::page::album::{Album, Cover, mover, viewer};
+use super::page::albums::Albums;
 use super::paths;
 use crate::auth::cookie::SESSION_COOKIE;
 
@@ -39,14 +42,17 @@ async fn get(app: &App, uri: &str, cookie: &str, in_place: bool) -> (StatusCode,
     send(&app.router, request, Duration::from_millis(700)).await
 }
 
-/// A stream's address, with the signals of the page at `url` that has drawn
-/// nothing yet, so the stream draws it whole.
-fn stream(path: &str, url: &str) -> String {
-    let signals = json!({ "url": url }).to_string();
-    let query: String = url::form_urlencoded::Serializer::new(String::new())
-        .append_pair("datastar", &signals)
-        .finish();
-    format!("{path}?{query}")
+/// What an open page is sent when it opens its stream again at `uri` having
+/// missed something: all of it, cut off once that has come.
+async fn reopened(app: &App, uri: &str, cookie: &str) -> (StatusCode, String) {
+    let request = Request::get(uri)
+        .header(header::HOST, "app.test")
+        .header(header::COOKIE, format!("{SESSION_COOKIE}={cookie}"))
+        .header("datastar-request", "true")
+        .header("last-event-id", "another")
+        .body(Body::empty())
+        .unwrap();
+    send(&app.router, request, Duration::from_millis(700)).await
 }
 
 /// `answer` without the value of the viewer's HTML snippet. The snippet is
@@ -128,13 +134,18 @@ async fn markup_from_people_is_escaped_once_everywhere() {
         }
     };
 
-    let album_page = paths::album(&album);
+    let (albums_page, account_page, accounts_page) = (
+        Albums::at().to_string(),
+        Account::at().to_string(),
+        Accounts::at().to_string(),
+    );
+    let album_page = Album::at(&album).to_string();
     // Each signed-in page, as whom, and what it must show.
     let pages: [(&str, &str, &[&str]); 4] = [
-        (paths::ALBUMS, &owner, &[HOSTILE, NAME]),
+        (&albums_page, &owner, &[HOSTILE, NAME]),
         (&album_page, &owner, &[HOSTILE, NAME]),
-        (paths::ACCOUNT, &owner, &[NAME]),
-        (paths::ACCOUNTS, &admin, &[NAME]),
+        (&account_page, &owner, &[NAME]),
+        (&accounts_page, &admin, &[NAME]),
     ];
     for (uri, cookie, shows) in pages {
         for in_place in [false, true] {
@@ -147,13 +158,22 @@ async fn markup_from_people_is_escaped_once_everywhere() {
             );
         }
     }
-    // The regions the album page reads, and its streams.
+    for uri in [&albums_page, &album_page] {
+        let (status, text) = reopened(&app, uri, &owner).await;
+        check(
+            &format!("{uri} (sent again)"),
+            status,
+            &text,
+            &[HOSTILE, NAME],
+        );
+    }
+    // The regions the album page reads.
     let regions = [
-        (paths::viewer(&image), &[HOSTILE][..]),
-        (paths::album_mover(&album, &[&image]), &[HOSTILE][..]),
-        (stream(paths::STREAM_ALBUMS, paths::ALBUMS), &[HOSTILE][..]),
-        (stream(paths::STREAM_ALBUM, &album_page), &[HOSTILE][..]),
-        (stream(paths::STREAM_QUIET, paths::ACCOUNT), &[][..]),
+        (viewer::Open::at(&image).to_string(), &[HOSTILE][..]),
+        (
+            mover::Choose::at(&album).ids(&image).to_string(),
+            &[HOSTILE][..],
+        ),
     ];
     for (uri, shows) in regions {
         let (status, text) = get(&app, &uri, &owner, true).await;
@@ -167,14 +187,14 @@ async fn markup_from_people_is_escaped_once_everywhere() {
     // The answers to actions, where they draw what a person wrote.
     let made = app
         .submit(
-            paths::ACCOUNTS,
+            &accounts_page,
             &[("newuser", INVITED), ("newrole", "user")],
             Some(&admin),
         )
         .await;
     check("making an account", made.status, &made.text(), &[INVITED]);
     let covered = app
-        .submit(&paths::album_cover_of(&album, &image), &[], Some(&owner))
+        .submit(&Cover::at(&album, &image).to_string(), &[], Some(&owner))
         .await;
     check(
         "setting the cover",
@@ -184,7 +204,7 @@ async fn markup_from_people_is_escaped_once_everywhere() {
     );
     let moved = app
         .submit(
-            paths::MOVE,
+            &mover::Move::at().to_string(),
             &[("ids", image.as_str()), ("to", ""), ("title", HOSTILE)],
             Some(&owner),
         )
