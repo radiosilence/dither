@@ -371,6 +371,12 @@ msgstr ""
 msgid "The server can't be reached."
 msgstr ""
 
+#: templates/macros.html
+msgid ""
+"The server had nothing running to process it. Delete it and upload it again "
+"later."
+msgstr ""
+
 #: templates/account/outcome.html templates/sign/problem.html
 msgid "The server is busy. Try again in a moment."
 msgstr ""
