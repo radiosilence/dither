@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.27.0
+
+### Changed
+
+- **Only what changed is sent to an open page.** An image that lands, or a video that is ready, is sent as its own tile; the whole grid used to be sent again each time.
+
+### Internal
+
+- **The web app is built on askamastar.** Every page and action has a typed address, and one drawing of a page answers a load, a link followed in place and a live update. The stream modules are gone.
+
 ## 0.26.0
 
 ### Added
