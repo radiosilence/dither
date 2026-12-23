@@ -90,7 +90,7 @@ async fn a_new_album_names_where_its_uploads_go() {
 #[tokio::test]
 async fn making_an_album_leads_to_it() {
     let app = app().await;
-    let made = app.submit("/albums", &[], None).await;
+    let made = app.post("/albums", json!({})).await;
     assert_eq!(made.status, StatusCode::SEE_OTHER);
     let page = app.get(made.header("location")).await;
     assert_eq!(page.status, StatusCode::OK);
