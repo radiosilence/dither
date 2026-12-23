@@ -62,6 +62,22 @@ async fn deleting_an_album_takes_its_images_and_uploads() {
 }
 
 #[tokio::test]
+async fn the_first_of_the_albums_are_the_newest() {
+    let db = Db::temp().await;
+    for n in 0..5 {
+        db.create_album("ann", &format!("album {n}")).await.unwrap();
+        db.create_album("bob", "not mine").await.unwrap();
+    }
+    let titles = |cards: Vec<Card>| cards.into_iter().map(|c| c.album.title);
+    let all: Vec<_> = titles(db.cards("ann").await.unwrap()).collect();
+    assert_eq!(all.len(), 5);
+    for n in [0, 2, 5, 9] {
+        let first: Vec<_> = titles(db.first_cards("ann", n).await.unwrap()).collect();
+        assert_eq!(first, all[..all.len().min(n as usize)]);
+    }
+}
+
+#[tokio::test]
 async fn cards_show_counts_and_the_cover_or_the_first_image() {
     let db = Db::temp().await;
     let (album, ids) = album_with(&db, "ann", 3).await;

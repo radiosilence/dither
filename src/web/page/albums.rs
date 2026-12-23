@@ -1,9 +1,13 @@
 //! Albums, at `/`: a person's albums, the place to drop images into a new
 //! one, and what they add up to. It is live: it follows which albums there
-//! are, and each card, and the usage line, what it says.
+//! are, and each card, and the usage line, what it says. It has the newest
+//! albums and grows as it is scrolled, since a phone given thousands at once
+//! hears no tap until it has laid them out.
 
-use askamastar::{Changes, Live, Page, Part, get, view};
-use axum::extract::FromRequestParts;
+use askama_datastar::Html;
+use askamastar::{Address as _, Changes, Live, Page, Part, get, post, view};
+use axum::Extension;
+use axum::extract::{FromRequestParts, State};
 use axum::http::StatusCode;
 use axum::http::request::Parts;
 use axum::response::{IntoResponse, Redirect, Response, Result};
@@ -17,14 +21,27 @@ use crate::topics::Topic;
 use crate::web::layout::{Frame, Helpers as _, Name, human};
 use crate::web::{AppState, paths};
 
+/// Albums on the page as it opens, and how many more each time its end is
+/// near.
+const STEP: u32 = 60;
+
 #[get("/")]
-pub(in crate::web) struct Albums {}
+pub(in crate::web) struct Albums {
+    #[default(STEP)]
+    shown: u32,
+}
+
+/// Making an album.
+#[post("/albums")]
+pub(in crate::web) struct New {}
 
 #[view("albums/page.html")]
 pub(in crate::web) struct AlbumsPage {
     frame: Frame,
     broadcasts: bool,
     cards: Vec<Live<CardView>>,
+    /// The link to the page with more of them.
+    more: Option<Html>,
     usage: Live<Usage>,
 }
 
@@ -159,18 +176,16 @@ impl Page for Albums {
     async fn load(&self, cx: &Home) -> Result<AlbumsPage> {
         let Home { state, session } = cx;
         session.stands()?;
-        let cards = state.db.cards(&session.username).await;
-        let cards = cards.map_err(AppError::from)?;
-        let usage = db::Usage {
-            albums: cards.len() as u64,
-            images: cards.iter().map(|card| card.count).sum(),
-            bytes: cards.iter().map(|card| card.bytes).sum(),
-        };
-        let cards = cards.into_iter();
+        let cards = state.db.first_cards(&session.username, self.shown).await;
+        let cards = cards.map_err(AppError::from)?.into_iter();
+        let usage = state.db.usage(&session.username).await;
+        let usage = usage.map_err(AppError::from)?;
+        let more = || Self::at().shown(self.shown.saturating_add(STEP)).more();
         Ok(AlbumsPage {
             frame: Frame::new(state, session, Name::Albums),
             broadcasts: session.admin() && state.config.live.is_some(),
             cards: cards.map(|c| CardView::new(c).into_live(cx)).collect(),
+            more: (u64::from(self.shown) < usage.albums).then(more),
             usage: Usage::from(usage).into_live(cx),
         })
     }
@@ -179,4 +194,14 @@ impl Page for Albums {
         let albums = Topic::Albums(session.username.clone());
         state.db.topics().follow([albums]).or(session.changed())
     }
+}
+
+/// Leads to the album made, untitled and empty.
+pub(in crate::web) async fn create(
+    State(state): State<AppState>,
+    Extension(session): Extension<Session>,
+    _: New,
+) -> Result<Redirect> {
+    let album = state.db.create_album(&session.username, "").await;
+    Ok(Album::at(&album.map_err(AppError::from)?.id).redirect())
 }

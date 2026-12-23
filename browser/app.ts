@@ -365,7 +365,9 @@ document.addEventListener(
   // A video the viewer shows while it is made is drawn again once it is
   // made, or failed: its tile has lost its waiting state. An image the viewer
   // shows that was deleted, here or on another device, gives way to its
-  // neighbour, or closes the viewer when it was the last.
+  // neighbour, or closes the viewer when it was the last. One further on than
+  // the grid goes has no tile yet: the grid's link to more is followed for it.
+  let seen = "";
   if (grid)
     new MutationObserver(() => {
       const viewer = $<HTMLDialogElement>("#viewer[open]");
@@ -374,8 +376,14 @@ document.addEventListener(
       const waiting = viewer.querySelector("[data-progress-of]") !== null;
       const tile = $<HTMLElement>(`#grid .tile[data-id="${CSS.escape(shown)}"]`);
       if (tile) {
+        seen = shown;
         if (waiting && !tile.querySelector("progress") && !body.classList.contains("selecting"))
           tile.querySelector<HTMLElement>(".tile-open")?.click();
+        return;
+      }
+      const more = $<HTMLAnchorElement>("#grid a[data-visit=more]");
+      if (more && seen !== shown) {
+        if (more.ariaBusy !== "true") more.click();
         return;
       }
       // Refused once made, it left the album: so does the viewer.
@@ -397,18 +405,11 @@ document.addEventListener(
     }).observe(grid, { attributes: true, attributeFilter: ["value"], subtree: true });
 }
 
-document.addEventListener("click", async (ev) => {
+document.addEventListener("click", (ev) => {
   const t = ev.target as Element;
   if (t.closest("[data-select-mode]")) selecting(!body.classList.contains("selecting"));
   else if (t.closest("[data-select-done]")) selecting(false);
-  else if (t.closest("[data-new-album]")) {
-    const res = await api("POST", albumsApi(), {});
-    const href = text(await answer(res), "href");
-    if (res.ok && href) location.href = href;
-    else flash(say("album failed"), true);
-  } else if (t.closest("[data-pick]")) {
-    $<HTMLInputElement>("#pick")?.click();
-  }
+  else if (t.closest("[data-pick]")) $<HTMLInputElement>("#pick")?.click();
 });
 
 // ── Moving images to another album ───────────────────────────────────────

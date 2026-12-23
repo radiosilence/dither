@@ -59,6 +59,7 @@ pub fn router(state: AppState) -> Router {
     // Behind sign-in: the pages and their actions. Albums and an album are
     // outside the session layer, below, since each reads the session itself.
     let actions = Router::new()
+        .handle(albums::create)
         // An album
         .route(paths::ALBUM_META, post(album::actions::meta))
         .route(paths::ALBUM_ORDER, post(album::actions::order))

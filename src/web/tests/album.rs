@@ -88,6 +88,16 @@ async fn a_new_album_names_where_its_uploads_go() {
 }
 
 #[tokio::test]
+async fn making_an_album_leads_to_it() {
+    let app = app().await;
+    let made = app.submit("/albums", &[], None).await;
+    assert_eq!(made.status, StatusCode::SEE_OTHER);
+    let page = app.get(made.header("location")).await;
+    assert_eq!(page.status, StatusCode::OK);
+    assert!(page.text().contains("Nothing here yet."));
+}
+
+#[tokio::test]
 async fn deleting_an_album_deletes_its_files() {
     let app = app().await;
     let (album, done) = app.upload(&[&jpeg(40, 30), &jpeg(30, 40)]).await;

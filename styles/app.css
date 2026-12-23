@@ -113,15 +113,7 @@
     @apply grid content-start gap-1;
   }
 
-  .album-cover {
-    @apply mb-1 block aspect-square overflow-hidden bg-surface;
-  }
-
-  .album-cover img {
-    @apply size-full object-cover;
-  }
-
-  .card:hover .album-cover img {
+  .albums > .card:hover .artwork > img {
     @apply opacity-90;
   }
 

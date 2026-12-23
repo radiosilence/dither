@@ -77,7 +77,7 @@ fn cards(c: &Connection, which: &str, params: impl rusqlite::Params) -> Result<V
            (SELECT COUNT(*) FROM images WHERE album = a.id) AS count, \
            (SELECT COALESCE(SUM(bytes + tiff_bytes), 0) FROM images WHERE album = a.id) AS total, \
            {COVER} AS cover_id \
-         FROM albums a WHERE {which} ORDER BY a.created_at DESC"
+         FROM albums a WHERE {which} ORDER BY a.created_at DESC, a.rowid"
     );
     let cards = c
         .prepare_cached(&sql)?
@@ -132,6 +132,13 @@ impl Db {
     pub async fn cards(&self, owner: &str) -> Result<Vec<Card>> {
         let owner = owner.to_string();
         self.run(move |c| cards(c, "a.owner = ?1", [owner])).await
+    }
+
+    /// The first `n` of [`cards`](Self::cards).
+    pub async fn first_cards(&self, owner: &str, n: u32) -> Result<Vec<Card>> {
+        let owner = owner.to_string();
+        let first = "a.id IN (SELECT id FROM albums WHERE owner = ?1 ORDER BY created_at DESC, rowid LIMIT ?2)";
+        self.run(move |c| cards(c, first, params![owner, n])).await
     }
 
     /// Album `id` as its owner's list shows it, if it is `owner`'s.

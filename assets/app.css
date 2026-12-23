@@ -3769,21 +3769,7 @@
     display: grid;
   }
 
-  .album-cover {
-    margin-bottom: var(--spacing);
-    aspect-ratio: 1;
-    background-color: var(--surface);
-    display: block;
-    overflow: hidden;
-  }
-
-  .album-cover img {
-    object-fit: cover;
-    width: 100%;
-    height: 100%;
-  }
-
-  .card:hover .album-cover img {
+  .albums > .card:hover .artwork > img {
     opacity: .9;
   }
 
@@ -4533,6 +4519,10 @@
 
   .mt-16 {
     margin-top: calc(var(--spacing) * 16);
+  }
+
+  .mb-1 {
+    margin-bottom: var(--spacing);
   }
 
   .mb-6 {

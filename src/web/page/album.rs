@@ -32,6 +32,9 @@ use grid::Grid;
 #[get("/albums/{id}")]
 pub(in crate::web) struct Album {
     id: String,
+    /// How many of its images are drawn.
+    #[default(grid::STEP)]
+    shown: u32,
 }
 
 #[view("album/page.html")]
@@ -225,7 +228,7 @@ impl Page for Album {
                 share: paths::absolute(&state.config.public_url, &paths::public_album(&album.id)),
                 takes_videos: state.uploads.max_video_bytes().is_some(),
                 wash: cover.as_ref().and_then(wash_url),
-                grid: Grid::live(album.id.clone(), cx).await?,
+                grid: Grid::live((album.id.clone(), self.shown), cx).await?,
                 summary: summary.into_live(cx),
                 foot: foot.into_live(cx),
                 views: view_counts(state, &album.id).await?,

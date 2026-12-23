@@ -198,11 +198,18 @@ pub(super) fn images_by_id(c: &Connection, ids: &[String]) -> Result<Vec<Image>>
 impl Db {
     /// An album's images in order.
     pub async fn images(&self, album: &str) -> Result<Vec<Image>> {
+        self.first_images(album, u32::MAX).await
+    }
+
+    /// The first `n` of [`images`](Self::images).
+    pub async fn first_images(&self, album: &str, n: u32) -> Result<Vec<Image>> {
         let album = album.to_string();
         self.run(move |c| {
-            c.prepare_cached("SELECT * FROM images WHERE album = ?1 ORDER BY position, created_at")?
-                .query_map([album], Image::from_row)?
-                .collect()
+            c.prepare_cached(
+                "SELECT * FROM images WHERE album = ?1 ORDER BY position, created_at LIMIT ?2",
+            )?
+            .query_map(params![album, n], Image::from_row)?
+            .collect()
         })
         .await
     }
