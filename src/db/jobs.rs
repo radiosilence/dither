@@ -7,6 +7,7 @@
 
 use koan_kit_web::wash::Field;
 
+use super::albums::COVER;
 use super::*;
 
 /// An upload that finished and waits to be processed: what is known of it
@@ -55,7 +56,7 @@ impl Db {
     /// ended another way first (it was cancelled).
     pub async fn begin_job(&self, owner: &str, upload: &str, job: NewJob) -> Result<bool> {
         let (o, upload) = (owner.to_string(), upload.to_string());
-        self.write_as(owner, move |tx| {
+        self.write_as(owner, move |tx, changed| {
             let Some((album, position, name, as_recorded)) = tx
                 .query_row(
                     "SELECT album, position, name, as_recorded FROM uploads \
@@ -97,6 +98,11 @@ impl Db {
                 "UPDATE albums SET updated_at = ?1 WHERE id = ?2 AND owner = ?3",
                 params![now(), album, o],
             )?;
+            changed.extend([
+                Topic::Images(album.clone()),
+                Topic::Holds(album),
+                Topic::Usage(o),
+            ]);
             Ok(true)
         })
         .await
@@ -232,13 +238,14 @@ impl Db {
         made: Made,
     ) -> Result<bool> {
         let (o, worker, id) = (owner.to_string(), worker.to_string(), id.to_string());
-        self.write_as(owner, move |tx| {
-            let n = tx.execute(
+        self.write_as(owner, move |tx, changed| {
+            let album = tx.query_row(
                 "UPDATE images SET state = 'ready', width = ?1, height = ?2, bytes = ?3, animated = ?4, \
                    display = ?5, sha256 = ?6, duration_ms = ?7, audio = ?8, converted_from_recorded = ?12, wash = ?13, \
                    lease_until = NULL, claimed_by = NULL \
                  WHERE id = ?9 AND state = 'processing' AND claimed_by = ?11 \
-                   AND album IN (SELECT id FROM albums WHERE owner = ?10)",
+                   AND album IN (SELECT id FROM albums WHERE owner = ?10) \
+                 RETURNING album",
                 params![
                     made.width,
                     made.height,
@@ -254,11 +261,19 @@ impl Db {
                     made.converted_from_recorded,
                     Field::from_bytes(&made.wash).map(|_| made.wash),
                 ],
-            )?;
-            if n == 0 {
+                |r| r.get::<_, String>(0),
+            );
+            let Some(album) = album.optional()? else {
                 return Ok(false);
-            }
+            };
             tx.execute("DELETE FROM strays WHERE id = ?1", [&id])?;
+            let covers: bool = tx.query_row(
+                &format!("SELECT {COVER} = ?1 FROM albums a WHERE a.id = ?2"),
+                [&id, &album],
+                |r| r.get(0),
+            )?;
+            changed.extend(covers.then(|| Topic::Album(album.clone())));
+            changed.extend([Topic::Image(id), Topic::Holds(album), Topic::Usage(o)]);
             Ok(true)
         })
         .await
@@ -304,14 +319,20 @@ impl Db {
         why: crate::jobs::Failure,
     ) -> Result<bool> {
         let (o, worker, id) = (owner.to_string(), worker.to_string(), id.to_string());
-        self.run_as(owner, move |c| {
-            c.execute(
+        self.run_as(owner, move |c, changed| {
+            let album = c.query_row(
                 "UPDATE images SET state = 'failed', failure = ?1, bytes = 0, lease_until = NULL, claimed_by = NULL \
                  WHERE id = ?2 AND state = 'processing' AND claimed_by = ?4 \
-                   AND album IN (SELECT id FROM albums WHERE owner = ?3)",
+                   AND album IN (SELECT id FROM albums WHERE owner = ?3) \
+                 RETURNING album",
                 params![why, id, o, worker],
-            )
-            .map(|n| n == 1)
+                |r| r.get(0),
+            );
+            let Some(album) = album.optional()? else {
+                return Ok(false);
+            };
+            changed.extend([Topic::Image(id), Topic::Holds(album), Topic::Usage(o)]);
+            Ok(true)
         })
         .await
     }

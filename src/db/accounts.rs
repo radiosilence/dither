@@ -48,7 +48,7 @@ impl Db {
         T: Send + 'static,
         F: FnOnce(&rusqlite::Transaction) -> std::result::Result<T, AccountError> + Send + 'static,
     {
-        self.exec(announce, move |c| {
+        self.exec(announce, move |c, _| {
             let tx = c.transaction_with_behavior(TransactionBehavior::Immediate)?;
             let out = f(&tx);
             if out.is_ok() {

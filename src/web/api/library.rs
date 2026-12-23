@@ -152,14 +152,17 @@ pub async fn albums(
     Extension(session): Extension<Session>,
 ) -> AppResult<Json<Albums>> {
     let cards = state.db.cards(&session.username).await?;
-    let (images, bytes) = state.db.usage(&session.username).await?;
+    let usage = state.db.usage(&session.username).await?;
     let albums: Vec<AlbumOut> = cards
         .into_iter()
         .map(|c| AlbumOut::new(&state, c.album, c.count, c.bytes, c.cover.as_ref()))
         .collect();
     Ok(Json(Albums {
         albums,
-        usage: Usage { images, bytes },
+        usage: Usage {
+            images: usage.images,
+            bytes: usage.bytes,
+        },
     }))
 }
 

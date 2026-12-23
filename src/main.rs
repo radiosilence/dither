@@ -18,6 +18,7 @@ mod sandbox;
 mod sanitize;
 mod snapshot;
 mod store;
+mod topics;
 mod upload;
 mod video;
 mod views;

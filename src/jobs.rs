@@ -26,6 +26,7 @@ use tokio::sync::{Notify, broadcast};
 
 use crate::db::{Db, Made};
 use crate::store::{self, Store};
+use crate::topics::Topic;
 
 /// Why a job failed, as its row records it: keys the pages word.
 pub const FAILED_UNREADABLE: &str = "unreadable";
@@ -207,7 +208,7 @@ pub enum Placed {
     Short(Option<u64>),
 }
 
-/// A job's progress, for the album page showing it.
+/// A job's progress, for the app's feed.
 #[derive(Debug, Clone)]
 pub struct Tick {
     pub owner: Arc<str>,
@@ -454,11 +455,15 @@ impl Hub {
                 owner: owner.clone(),
             },
         );
-        let _ = self.ticks.send(Tick {
-            owner,
-            id: id.to_string(),
-            done: 0,
-        });
+        self.moved(owner, id, 0);
+    }
+
+    /// Job `id` of `owner`'s is `done` thousandths made: tells the pages that
+    /// show it, and the app's feed.
+    fn moved(&self, owner: Arc<str>, id: &str, done: u16) {
+        let id = id.to_string();
+        self.db.topics().changed([Topic::Progress(id.clone())]);
+        let _ = self.ticks.send(Tick { owner, id, done });
     }
 
     /// Worker `name` still makes job `id`: its lease renewed, and `done`
@@ -495,11 +500,7 @@ impl Hub {
                     },
                 );
             }
-            let _ = self.ticks.send(Tick {
-                owner,
-                id: id.to_string(),
-                done,
-            });
+            self.moved(owner, id, done);
         }
         Ok(true)
     }
@@ -727,11 +728,7 @@ impl Hub {
     /// stuck part way.
     fn waits(&self, id: &str, owner: &str) {
         self.progress.lock().remove(id);
-        let _ = self.ticks.send(Tick {
-            owner: owner.into(),
-            id: id.to_string(),
-            done: 0,
-        });
+        self.moved(owner.into(), id, 0);
     }
 
     /// Job `id` has ended, or its image is gone: its upload goes, and its
@@ -816,6 +813,7 @@ impl Hub {
             .map(|r| r.done)
     }
 
+    /// Every job's progress as it moves, for the app's feed.
     pub fn ticks(&self) -> broadcast::Receiver<Tick> {
         self.ticks.subscribe()
     }

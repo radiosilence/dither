@@ -13,8 +13,9 @@
 //! nothing and reads as not found.
 //!
 //! Timestamps are milliseconds since the epoch. Each write bumps a counter
-//! ([`Db::writes`]) that the snapshotter watches, and a write to someone's
-//! albums names them to the live pages showing those ([`Db::changes`]).
+//! ([`Db::writes`]) that the snapshotter watches. A write to someone's albums
+//! says what of them it changed to the open pages that show it
+//! ([`Db::topics`]), and whose they are to the app's feed ([`Db::changes`]).
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -29,6 +30,7 @@ use rusqlite::{Connection, OptionalExtension, Row, TransactionBehavior, params};
 use tokio::sync::{broadcast, watch};
 
 use crate::sanitize::Kind;
+use crate::topics::{Topic, Topics};
 
 pub use rusqlite::Result;
 
@@ -96,6 +98,7 @@ struct Pool {
     path: PathBuf,
     idle: parking_lot::Mutex<Vec<Connection>>,
     writes: watch::Sender<u64>,
+    topics: Topics,
     changes: broadcast::Sender<Arc<str>>,
     /// How many calls have changed each owner's albums or images since the
     /// process started.
@@ -111,7 +114,7 @@ enum Announce {
     Quiet,
     /// The snapshotter.
     Writes,
-    /// The snapshotter, and the pages showing this person's albums.
+    /// The snapshotter, and the app's feed of this person's changes.
     Owner(Arc<str>),
 }
 
@@ -148,6 +151,7 @@ impl Db {
                 path,
                 idle: parking_lot::Mutex::new(vec![conn]),
                 writes: watch::channel(0).0,
+                topics: Topics::default(),
                 changes: broadcast::channel(1024).0,
                 counts: Default::default(),
                 boot: rand::random(),
@@ -200,17 +204,22 @@ impl Db {
         self.0.writes.subscribe()
     }
 
+    /// What the open pages show and follow.
+    pub fn topics(&self) -> &Topics {
+        &self.0.topics
+    }
+
     /// The owner of each album or image a call changed, once per call, for
-    /// the pages showing them. A receiver that falls behind is told it
-    /// lagged, and redraws.
+    /// the app's feed. A receiver that falls behind is told it lagged, and
+    /// takes it that something changed.
     pub fn changes(&self) -> broadcast::Receiver<Arc<str>> {
         self.0.changes.subscribe()
     }
 
     /// How far `owner`'s albums and images have changed: this process's boot
-    /// and how many calls have changed them since. A page notes it before it
-    /// is drawn, and its stream draws again only once it moves, so one noted
-    /// before a restart always differs.
+    /// and how many calls have changed them since. The app keeps the last it
+    /// read, and reads again only once it moves, so one kept from before a
+    /// restart always differs.
     pub fn seen(&self, owner: &str) -> String {
         let count = self.0.counts.lock().get(owner).copied().unwrap_or(0);
         format!("{:016x}.{count}", self.0.boot)
@@ -222,7 +231,7 @@ impl Db {
         T: Send + 'static,
         F: FnOnce(&mut Connection) -> Result<T> + Send + 'static,
     {
-        self.exec(Announce::Writes, f).await
+        self.exec(Announce::Writes, |c, _| f(c)).await
     }
 
     /// [`run`](Self::run) for a write nothing watches: an upload's progress,
@@ -233,14 +242,15 @@ impl Db {
         T: Send + 'static,
         F: FnOnce(&mut Connection) -> Result<T> + Send + 'static,
     {
-        self.exec(Announce::Quiet, f).await
+        self.exec(Announce::Quiet, |c, _| f(c)).await
     }
 
-    /// [`run`](Self::run) for a change to `owner`'s albums or images.
+    /// [`run`](Self::run) for a change to `owner`'s albums or images. `f`
+    /// adds what of them it changed, which is told once `f` has ended well.
     async fn run_as<T, F>(&self, owner: &str, f: F) -> Result<T>
     where
         T: Send + 'static,
-        F: FnOnce(&mut Connection) -> Result<T> + Send + 'static,
+        F: FnOnce(&mut Connection, &mut Vec<Topic>) -> Result<T> + Send + 'static,
     {
         self.exec(Announce::Owner(owner.into()), f).await
     }
@@ -250,11 +260,11 @@ impl Db {
     async fn write_as<T, F>(&self, owner: &str, f: F) -> Result<T>
     where
         T: Send + 'static,
-        F: FnOnce(&rusqlite::Transaction) -> Result<T> + Send + 'static,
+        F: FnOnce(&rusqlite::Transaction, &mut Vec<Topic>) -> Result<T> + Send + 'static,
     {
-        self.run_as(owner, move |c| {
+        self.run_as(owner, move |c, changed| {
             let tx = c.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            let out = f(&tx)?;
+            let out = f(&tx, changed)?;
             tx.commit()?;
             Ok(out)
         })
@@ -264,7 +274,7 @@ impl Db {
     async fn exec<T, F>(&self, announce: Announce, f: F) -> Result<T>
     where
         T: Send + 'static,
-        F: FnOnce(&mut Connection) -> Result<T> + Send + 'static,
+        F: FnOnce(&mut Connection, &mut Vec<Topic>) -> Result<T> + Send + 'static,
     {
         let pool = self.0.clone();
         match tokio::task::spawn_blocking(move || {
@@ -277,7 +287,11 @@ impl Db {
                 }
             };
             let before = conn.total_changes();
-            let out = f(&mut conn);
+            let mut changed = Vec::new();
+            let out = f(&mut conn, &mut changed);
+            if out.is_ok() {
+                pool.topics.changed(changed);
+            }
             if conn.total_changes() != before {
                 match announce {
                     Announce::Quiet => {}

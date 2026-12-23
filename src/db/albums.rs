@@ -190,6 +190,27 @@ pub struct Card {
     pub cover: Option<Image>,
 }
 
+/// How many albums and images a person has, and the bytes their originals
+/// take.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Usage {
+    pub albums: u64,
+    pub images: u64,
+    pub bytes: u64,
+}
+
+/// Where an image falls in its album.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Place {
+    /// From 1.
+    pub at: u64,
+    pub total: u64,
+    pub prev: Option<String>,
+    pub next: Option<String>,
+    /// The album's first image.
+    pub first: String,
+}
+
 /// Fields of an album a person can change, each only when given.
 #[derive(Debug, Clone, Default, serde::Deserialize)]
 pub struct AlbumEdit {
@@ -197,6 +218,64 @@ pub struct AlbumEdit {
     pub description: Option<String>,
     pub private: Option<bool>,
     pub accepts_hearts: Option<bool>,
+}
+
+/// The image an album `a` is shown by: the one chosen, or the first there is
+/// to show.
+pub(super) const COVER: &str = "COALESCE(a.cover, (SELECT id FROM images WHERE album = a.id \
+     AND state = 'ready' ORDER BY position, created_at LIMIT 1))";
+
+/// What has changed of an album that images came to or went from.
+fn contents(album: &str) -> [Topic; 3] {
+    [
+        Topic::Images(album.to_string()),
+        Topic::Holds(album.to_string()),
+        Topic::Album(album.to_string()),
+    ]
+}
+
+/// Which of `owner`'s albums images `ids` are in.
+fn albums_of(tx: &rusqlite::Transaction, owner: &str, ids: &[String]) -> Result<Vec<String>> {
+    let ids = serde_json::to_string(ids).expect("serialisable");
+    tx.prepare_cached(
+        "SELECT DISTINCT album FROM images WHERE id IN (SELECT value FROM json_each(?1)) \
+         AND album IN (SELECT id FROM albums WHERE owner = ?2)",
+    )?
+    .query_map([ids.as_str(), owner], |r| r.get(0))?
+    .collect()
+}
+
+/// The albums `a` that `which` picks, newest first, each with its count, size
+/// and cover.
+fn cards(c: &Connection, which: &str, params: impl rusqlite::Params) -> Result<Vec<Card>> {
+    let sql = format!(
+        "SELECT a.*, \
+           (SELECT COUNT(*) FROM images WHERE album = a.id) AS count, \
+           (SELECT COALESCE(SUM(bytes + tiff_bytes), 0) FROM images WHERE album = a.id) AS total, \
+           {COVER} AS cover_id \
+         FROM albums a WHERE {which} ORDER BY a.created_at DESC"
+    );
+    let cards = c
+        .prepare_cached(&sql)?
+        .query_map(params, |r| {
+            Ok((
+                Album::from_row(r)?,
+                r.get::<_, i64>("count")? as u64,
+                r.get::<_, i64>("total")? as u64,
+                r.get::<_, Option<String>>("cover_id")?,
+            ))
+        })?
+        .collect::<Result<Vec<_>>>()?;
+    let ids: Vec<String> = cards.iter().filter_map(|c| c.3.clone()).collect();
+    let covers = images_by_id(c, &ids)?;
+    let cards = cards.into_iter();
+    let cards = cards.map(|(album, count, bytes, cover)| Card {
+        album,
+        count,
+        bytes,
+        cover: cover.and_then(|id| covers.iter().find(|i| i.id == id).cloned()),
+    });
+    Ok(cards.collect())
 }
 
 fn images_by_id(c: &Connection, ids: &[String]) -> Result<Vec<Image>> {
@@ -229,7 +308,8 @@ impl Db {
             updated_at: now(),
         };
         let a = album.clone();
-        self.run_as(owner, move |c| {
+        self.run_as(owner, move |c, changed| {
+            changed.push(Topic::Albums(a.owner.clone()));
             c.execute(
                 "INSERT INTO albums (id, owner, title, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?4)",
                 params![a.id, a.owner, a.title, a.created_at],
@@ -242,35 +322,38 @@ impl Db {
     /// `owner`'s albums, newest first, each with its count, size and cover.
     pub async fn cards(&self, owner: &str) -> Result<Vec<Card>> {
         let owner = owner.to_string();
+        self.run(move |c| cards(c, "a.owner = ?1", [owner])).await
+    }
+
+    /// Album `id` as its owner's list shows it, if it is `owner`'s.
+    pub async fn card(&self, owner: &str, id: &str) -> Result<Option<Card>> {
+        let key = [id.to_string(), owner.to_string()];
+        self.run(move |c| Ok(cards(c, "a.id = ?1 AND a.owner = ?2", key)?.pop()))
+            .await
+    }
+
+    /// Where image `id` falls in `album`, if it is in it.
+    pub async fn place(&self, album: &str, id: &str) -> Result<Option<Place>> {
+        let key = [album.to_string(), id.to_string()];
         self.run(move |c| {
-            let mut cards = c
-                .prepare_cached(
-                    "SELECT a.*, \
-                       (SELECT COUNT(*) FROM images WHERE album = a.id) AS count, \
-                       (SELECT COALESCE(SUM(bytes + tiff_bytes), 0) FROM images WHERE album = a.id) AS total, \
-                       COALESCE(a.cover, (SELECT id FROM images WHERE album = a.id AND state = 'ready' ORDER BY position, created_at LIMIT 1)) AS cover_id \
-                     FROM albums a WHERE a.owner = ?1 ORDER BY a.created_at DESC",
-                )?
-                .query_map([&owner], |r| {
-                    Ok((
-                        Album::from_row(r)?,
-                        r.get::<_, i64>("count")? as u64,
-                        r.get::<_, i64>("total")? as u64,
-                        r.get::<_, Option<String>>("cover_id")?,
-                    ))
-                })?
-                .collect::<Result<Vec<_>>>()?;
-            let ids: Vec<String> = cards.iter().filter_map(|c| c.3.clone()).collect();
-            let covers = images_by_id(c, &ids)?;
-            Ok(cards
-                .drain(..)
-                .map(|(album, count, bytes, cover)| Card {
-                    album,
-                    count,
-                    bytes,
-                    cover: cover.and_then(|id| covers.iter().find(|i| i.id == id).cloned()),
+            c.prepare_cached(
+                "SELECT at, total, prev, next, first FROM ( \
+                   SELECT id, ROW_NUMBER() OVER shown AS at, COUNT(*) OVER () AS total, \
+                     LAG(id) OVER shown AS prev, LEAD(id) OVER shown AS next, \
+                     FIRST_VALUE(id) OVER shown AS first \
+                   FROM images WHERE album = ?1 WINDOW shown AS (ORDER BY position, created_at) \
+                 ) WHERE id = ?2",
+            )?
+            .query_row(key, |r| {
+                Ok(Place {
+                    at: r.get::<_, i64>("at")? as u64,
+                    total: r.get::<_, i64>("total")? as u64,
+                    prev: r.get("prev")?,
+                    next: r.get("next")?,
+                    first: r.get("first")?,
                 })
-                .collect())
+            })
+            .optional()
         })
         .await
     }
@@ -318,8 +401,8 @@ impl Db {
     /// Whether anything changed: false when `owner` does not own the album.
     pub async fn edit_album(&self, owner: &str, id: &str, edit: AlbumEdit) -> Result<bool> {
         let (o, id) = (owner.to_string(), id.to_string());
-        self.run_as(owner, move |c| {
-            c.execute(
+        self.run_as(owner, move |c, changed| {
+            let edited = c.execute(
                 "UPDATE albums SET title = COALESCE(?1, title), \
                    description = COALESCE(?2, description), \
                    private = COALESCE(?3, private), updated_at = ?4, accepts_hearts = COALESCE(?7, accepts_hearts) \
@@ -333,8 +416,9 @@ impl Db {
                     o,
                     edit.accepts_hearts
                 ],
-            )
-            .map(|n| n == 1)
+            )? == 1;
+            changed.extend(edited.then_some(Topic::Album(id)));
+            Ok(edited)
         })
         .await
     }
@@ -344,7 +428,7 @@ impl Db {
     /// strays until the store confirms them gone.
     pub async fn delete_album(&self, owner: &str, id: &str) -> Result<Option<Vec<String>>> {
         let (o, id) = (owner.to_string(), id.to_string());
-        self.write_as(owner, move |tx| {
+        self.write_as(owner, move |tx, changed| {
             let images = tx
                 .prepare(
                     "SELECT i.id FROM images i JOIN albums a ON a.id = i.album \
@@ -362,6 +446,7 @@ impl Db {
             strays(tx, &images)?;
             forget_views(tx, &images)?;
             forget_views(tx, std::slice::from_ref(&id))?;
+            changed.extend([Topic::Albums(o), Topic::Album(id)]);
             Ok(Some(images))
         })
         .await
@@ -371,13 +456,16 @@ impl Db {
     /// images.
     pub async fn set_cover(&self, owner: &str, album: &str, image: &str) -> Result<bool> {
         let (o, album, image) = (owner.to_string(), album.to_string(), image.to_string());
-        self.run_as(owner, move |c| {
-            c.execute(
+        self.run_as(owner, move |c, changed| {
+            let set = c.execute(
                 "UPDATE albums SET cover = ?1, updated_at = ?2 WHERE id = ?3 AND owner = ?4 \
                  AND EXISTS (SELECT 1 FROM images WHERE id = ?1 AND album = ?3 AND state = 'ready')",
                 params![image, now(), album, o],
-            )
-            .map(|n| n == 1)
+            )? == 1;
+            if set {
+                changed.extend([Topic::Album(album.clone()), Topic::Images(album)]);
+            }
+            Ok(set)
         })
         .await
     }
@@ -391,11 +479,12 @@ impl Db {
                 .query_row(
                     "UPDATE albums SET hearts = hearts + 1
                  WHERE id = ?1 AND private = 0 AND accepts_hearts = 1 RETURNING hearts, owner",
-                    [id],
+                    [&id],
                     |row| Ok((row.get(0)?, row.get::<_, String>(1)?)),
                 )
                 .optional()?;
             Ok(result.map(|(count, owner)| {
+                pool.topics.changed([Topic::Holds(id)]);
                 pool.changed(owner.into());
                 count
             }))
@@ -403,6 +492,8 @@ impl Db {
         .await
     }
 
+    /// No page that is open shows an image's effect but the one it is chosen
+    /// on, so none is told.
     pub async fn set_effect(
         &self,
         owner: &str,
@@ -413,7 +504,7 @@ impl Db {
     ) -> Result<bool> {
         let (o, image) = (owner.to_owned(), image.to_owned());
         let tweaks = tweaks.map(|t| serde_json::to_string(&t).expect("tweaks are plain values"));
-        self.run_as(owner, move |c| {
+        self.run_as(owner, move |c, _| {
             c.execute(
                 "UPDATE images SET effect = ?1, dot_size = COALESCE(?4, dot_size),
                  tweaks = COALESCE(?5, tweaks) WHERE id = ?2 AND animated = 0
@@ -432,13 +523,14 @@ impl Db {
             image.to_string(),
             caption.trim_end().to_string(),
         );
-        self.run_as(owner, move |c| {
-            c.execute(
+        self.run_as(owner, move |c, changed| {
+            let set = c.execute(
                 "UPDATE images SET caption = ?1 WHERE id = ?2 \
                  AND album IN (SELECT id FROM albums WHERE owner = ?3)",
                 params![caption, image, o],
-            )
-            .map(|n| n == 1)
+            )? == 1;
+            changed.extend(set.then_some(Topic::Image(image)));
+            Ok(set)
         })
         .await
     }
@@ -448,7 +540,7 @@ impl Db {
     /// before an upload landed still applies.
     pub async fn reorder(&self, owner: &str, album: &str, ids: Vec<String>) -> Result<bool> {
         let (o, album) = (owner.to_string(), album.to_string());
-        self.write_as(owner, move |tx| {
+        self.write_as(owner, move |tx, changed| {
             if tx.execute(
                 "UPDATE albums SET updated_at = ?1 WHERE id = ?2 AND owner = ?3",
                 params![now(), album, o],
@@ -481,6 +573,7 @@ impl Db {
                 "UPDATE albums SET next_position = MAX(next_position, ?1) WHERE id = ?2 AND owner = ?3",
                 params![order.len() as i64, album, o],
             )?;
+            changed.extend([Topic::Images(album.clone()), Topic::Album(album)]);
             Ok(true)
         })
         .await
@@ -490,10 +583,11 @@ impl Db {
     /// `owner`'s albums move; the count says how many did.
     pub async fn move_images(&self, owner: &str, ids: Vec<String>, to: &str) -> Result<usize> {
         let (o, to) = (owner.to_string(), to.to_string());
-        self.write_as(owner, move |tx| {
+        self.write_as(owner, move |tx, changed| {
             let Some(start) = reserve(tx, &o, &to, ids.len())? else {
                 return Ok(0);
             };
+            let from = albums_of(tx, &o, &ids)?;
             let mut moved = 0;
             for (i, id) in ids.iter().enumerate() {
                 let n = tx.execute(
@@ -510,6 +604,9 @@ impl Db {
                     moved += 1;
                 }
             }
+            if moved > 0 {
+                changed.extend(from.iter().chain([&to]).flat_map(|album| contents(album)));
+            }
             Ok(moved)
         })
         .await
@@ -519,7 +616,8 @@ impl Db {
     /// recorded as strays until the store confirms them gone.
     pub async fn delete_images(&self, owner: &str, ids: Vec<String>) -> Result<Vec<String>> {
         let o = owner.to_string();
-        self.write_as(owner, move |tx| {
+        self.write_as(owner, move |tx, changed| {
+            let from = albums_of(tx, &o, &ids)?;
             let mut deleted = Vec::new();
             for id in &ids {
                 let n = tx.execute(
@@ -536,6 +634,8 @@ impl Db {
             }
             strays(tx, &deleted)?;
             forget_views(tx, &deleted)?;
+            changed.extend(from.iter().flat_map(|album| contents(album)));
+            changed.push(Topic::Usage(o));
             Ok(deleted)
         })
         .await
@@ -552,14 +652,22 @@ impl Db {
         .await
     }
 
-    /// How many images `owner` has and how many bytes their originals take.
-    pub async fn usage(&self, owner: &str) -> Result<(u64, u64)> {
+    /// What `owner`'s albums come to.
+    pub async fn usage(&self, owner: &str) -> Result<Usage> {
         let owner = owner.to_string();
         self.run(move |c| {
             c.query_row(
-                "SELECT COUNT(*), COALESCE(SUM(i.bytes + i.tiff_bytes), 0) FROM images i JOIN albums a ON a.id = i.album WHERE a.owner = ?1",
+                "SELECT (SELECT COUNT(*) FROM albums WHERE owner = ?1), COUNT(*), \
+                   COALESCE(SUM(i.bytes + i.tiff_bytes), 0) \
+                 FROM images i JOIN albums a ON a.id = i.album WHERE a.owner = ?1",
                 [owner],
-                |r| Ok((r.get::<_, i64>(0)? as u64, r.get::<_, i64>(1)? as u64)),
+                |r| {
+                    Ok(Usage {
+                        albums: r.get::<_, i64>(0)? as u64,
+                        images: r.get::<_, i64>(1)? as u64,
+                        bytes: r.get::<_, i64>(2)? as u64,
+                    })
+                },
             )
         })
         .await

@@ -151,4 +151,25 @@ async fn cards_show_counts_and_the_cover_or_the_first_image() {
     let card = cards.iter().find(|c| c.album.id == album.id).unwrap();
     assert_eq!(card.cover.as_ref().unwrap().id, ids[2]);
     assert!(cards.iter().any(|c| c.count == 0 && c.cover.is_none()));
+    // One by itself is as the list has it, and its owner's alone.
+    let alone = db.card("ann", &album.id).await.unwrap().unwrap();
+    assert_eq!(alone.count, card.count);
+    assert_eq!(alone.bytes, card.bytes);
+    assert_eq!(alone.cover.unwrap().id, ids[1]);
+    assert!(db.card("bob", &album.id).await.unwrap().is_none());
+}
+
+#[tokio::test]
+async fn an_image_has_its_place_in_its_album() {
+    let db = Db::temp().await;
+    let (album, ids) = album_with(&db, "ann", 3).await;
+    let place = db.place(&album.id, &ids[1]).await.unwrap().unwrap();
+    assert_eq!((place.at, place.total), (2, 3));
+    assert_eq!(place.prev.as_ref(), Some(&ids[0]));
+    assert_eq!(place.next.as_ref(), Some(&ids[2]));
+    let first = db.place(&album.id, &ids[0]).await.unwrap().unwrap();
+    assert_eq!((first.at, first.prev), (1, None));
+    assert_eq!(first.first, ids[0]);
+    let elsewhere = db.create_album("ann", "").await.unwrap();
+    assert_eq!(db.place(&elsewhere.id, &ids[0]).await.unwrap(), None);
 }
