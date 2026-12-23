@@ -291,11 +291,7 @@ async fn the_selection_sends_the_images_ticked() {
     let two = app
         .submit(&cover, &[("ids", a.as_str()), ("ids", b.as_str())], None)
         .await;
-    assert_eq!(
-        two.status,
-        StatusCode::BAD_REQUEST,
-        "one image is the cover"
-    );
+    assert!(two.text().contains("data: status 400"), "{}", two.text());
     let one = app.submit(&cover, &[("ids", b.as_str())], None).await;
     assert_eq!(one.status, StatusCode::OK, "{}", one.text());
     assert!(one.text().contains("dither-done"), "the choice ends");
@@ -310,7 +306,7 @@ async fn the_selection_sends_the_images_ticked() {
             None,
         )
         .await;
-    assert_eq!(deleted.status, StatusCode::OK, "{}", deleted.text());
+    assert_eq!(deleted.status, StatusCode::NO_CONTENT);
     assert!(app.state.db.images(&album).await.unwrap().is_empty());
 }
 

@@ -155,7 +155,7 @@ async fn cards_show_counts_and_the_cover_or_the_first_image() {
     let alone = db.card("ann", &album.id).await.unwrap().unwrap();
     assert_eq!(alone.count, card.count);
     assert_eq!(alone.bytes, card.bytes);
-    assert_eq!(alone.cover.unwrap().id, ids[1]);
+    assert_eq!(alone.cover.unwrap().id, ids[2]);
     assert!(db.card("bob", &album.id).await.unwrap().is_none());
 }
 

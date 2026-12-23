@@ -56,7 +56,7 @@ msgstr ""
 msgid "%{n} of %{total}"
 msgstr ""
 
-#: templates/album/page.html
+#: templates/album/edited.html
 msgid "%{n} selected"
 msgid_plural "%{n} selected"
 msgstr[0] ""
@@ -96,7 +96,7 @@ msgstr ""
 msgid "Add a caption"
 msgstr ""
 
-#: templates/album/page.html
+#: templates/album/edited.html
 msgid "Add a description"
 msgstr ""
 
@@ -259,7 +259,7 @@ msgstr[1] ""
 msgid "NES"
 msgstr ""
 
-#: templates/albums/list.html
+#: templates/albums/page.html
 msgid "No albums yet. Drop some images in to start one."
 msgstr ""
 
@@ -275,7 +275,7 @@ msgstr ""
 msgid "Only shared pages change. Downloads keep the original."
 msgstr ""
 
-#: templates/album/page.html templates/albums/page.html
+#: templates/album/edited.html templates/albums/page.html
 msgid ""
 "Otherwise a video is converted to H.264 at its own size, which plays "
 "everywhere."
@@ -383,7 +383,7 @@ msgstr ""
 msgid "There is already an account with that name."
 msgstr ""
 
-#: templates/album/deleted.html
+#: templates/album/page.html
 msgid "This album has been deleted."
 msgstr ""
 
@@ -447,7 +447,7 @@ msgstr ""
 msgid "accounts"
 msgstr ""
 
-#: templates/album/page.html
+#: templates/album/edited.html
 msgid "add images"
 msgstr ""
 
@@ -455,7 +455,7 @@ msgstr ""
 msgid "album cover"
 msgstr ""
 
-#: templates/album/deleted.html templates/album/page.html templates/albums/page.html
+#: templates/album/page.html templates/albums/page.html
 msgid "albums"
 msgstr ""
 
@@ -463,7 +463,7 @@ msgstr ""
 msgid "all time"
 msgstr ""
 
-#: templates/album/page.html
+#: templates/album/edited.html
 msgid "allow hearts"
 msgstr ""
 
@@ -519,11 +519,11 @@ msgstr ""
 msgid "contrast"
 msgstr ""
 
-#: templates/accounts/outcome.html templates/album/page.html
+#: templates/accounts/outcome.html templates/album/edited.html
 msgid "copy link"
 msgstr ""
 
-#: templates/album/grid.html
+#: templates/album/tile.html
 msgid "couldn't process"
 msgstr ""
 
@@ -539,7 +539,7 @@ msgstr ""
 msgid "delete album"
 msgstr ""
 
-#: templates/album/page.html
+#: templates/album/edited.html
 msgid "description"
 msgstr ""
 
@@ -579,7 +579,7 @@ msgstr ""
 msgid "full screen"
 msgstr ""
 
-#: templates/album/grid.html
+#: templates/album/tile.html
 msgid "has a caption"
 msgstr ""
 
@@ -603,7 +603,7 @@ msgstr ""
 msgid "join"
 msgstr ""
 
-#: templates/album/page.html templates/albums/page.html
+#: templates/album/edited.html templates/albums/page.html
 msgid "keep videos as recorded"
 msgstr ""
 
@@ -623,7 +623,7 @@ msgstr ""
 msgid "link to the image's page"
 msgstr ""
 
-#: templates/album/page.html
+#: templates/album/edited.html
 msgid "link to this album"
 msgstr ""
 
@@ -655,7 +655,7 @@ msgstr ""
 msgid "mega drive"
 msgstr ""
 
-#: templates/album/page.html
+#: templates/album/edited.html
 msgid "move to"
 msgstr ""
 
@@ -711,7 +711,7 @@ msgstr ""
 msgid "open the album"
 msgstr ""
 
-#: templates/album/page.html
+#: templates/album/edited.html
 msgid "or drop them anywhere, or paste"
 msgstr ""
 
@@ -777,7 +777,7 @@ msgstr ""
 msgid "previous image"
 msgstr ""
 
-#: templates/album/page.html templates/albums/list.html
+#: templates/album/edited.html templates/albums/card.html
 msgid "private"
 msgstr ""
 
@@ -903,11 +903,11 @@ msgstr ""
 msgid "the upload failed"
 msgstr ""
 
-#: templates/album/page.html
+#: templates/album/edited.html
 msgid "title"
 msgstr ""
 
-#: templates/album/deleted.html templates/album/mover.html templates/album/page.html templates/albums/list.html
+#: templates/album/edited.html templates/album/mover.html templates/album/page.html templates/albums/card.html
 msgid "untitled"
 msgstr ""
 
@@ -919,7 +919,7 @@ msgstr ""
 msgid "username"
 msgstr ""
 
-#: templates/album/grid.html
+#: templates/album/tile.html
 msgid "video"
 msgstr ""
 
@@ -952,17 +952,17 @@ msgctxt "A copy button"
 msgid "copy"
 msgstr ""
 
-#: templates/accounts/outcome.html templates/album/page.html templates/album/viewer/body.html
+#: templates/accounts/outcome.html templates/album/edited.html templates/album/viewer/body.html
 msgctxt "A copy button, after copying"
 msgid "copied"
 msgstr ""
 
-#: templates/album/grid.html
+#: templates/album/tile.html
 msgctxt "An upload's state"
 msgid "processing"
 msgstr ""
 
-#: templates/accounts/list.html templates/album/foot.html templates/album/page.html templates/album/viewer/body.html
+#: templates/accounts/list.html templates/album/edited.html templates/album/foot.html templates/album/viewer/body.html
 msgctxt "Button"
 msgid "delete"
 msgstr ""
@@ -972,7 +972,7 @@ msgctxt "Button: close the viewer"
 msgid "close"
 msgstr ""
 
-#: templates/album/page.html templates/layout.html
+#: templates/album/edited.html templates/layout.html
 msgctxt "Button: dismiss a dialog"
 msgid "cancel"
 msgstr ""
@@ -992,17 +992,17 @@ msgctxt "Button: make an invite link"
 msgid "invite"
 msgstr ""
 
-#: templates/album/page.html
+#: templates/album/edited.html
 msgctxt "Button: make the chosen image the album's cover"
 msgid "cover"
 msgstr ""
 
-#: templates/album/page.html templates/album/viewer/body.html
+#: templates/album/edited.html templates/album/viewer/body.html
 msgctxt "Button: move images to another album"
 msgid "move"
 msgstr ""
 
-#: templates/album/page.html
+#: templates/album/edited.html
 msgctxt "Button: open the album's public page"
 msgid "open"
 msgstr ""
@@ -1027,12 +1027,12 @@ msgctxt "Button: start a video"
 msgid "play"
 msgstr ""
 
-#: templates/album/page.html
+#: templates/album/edited.html
 msgctxt "Button: start choosing images"
 msgid "select"
 msgstr ""
 
-#: templates/album/page.html
+#: templates/album/edited.html
 msgctxt "Button: stop choosing images"
 msgid "done"
 msgstr ""
@@ -1047,7 +1047,7 @@ msgctxt "Button: unfold the upload list"
 msgid "details"
 msgstr ""
 
-#: templates/album/page.html
+#: templates/album/edited.html
 msgctxt "Dialog name"
 msgid "image"
 msgstr ""
@@ -1072,12 +1072,12 @@ msgctxt "Group of picture effects: television and the web"
 msgid "on air"
 msgstr ""
 
-#: templates/album/grid.html
+#: templates/album/tile.html
 msgctxt "Mark on an animated image"
 msgid "gif"
 msgstr ""
 
-#: templates/album/grid.html
+#: templates/album/tile.html
 msgctxt "Mark on the album's cover image"
 msgid "cover"
 msgstr ""

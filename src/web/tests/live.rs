@@ -184,7 +184,7 @@ async fn an_open_page_is_told_of_every_change() {
     let cover = format!("{page}/cover/{}", ids[1]);
     assert_eq!(app.post(&cover, json!({})).await.status, StatusCode::OK);
     told(&mut edited, &[&tile(0), &tile(1)]).await;
-    told(&mut listed, &[&format!("/p/{}.jpg", ids[1])]).await;
+    told(&mut listed, &[&format!("/t/{}.webp", ids[1])]).await;
 
     let order = json!({ "ids": [ids[2]] });
     app.post(&format!("{page}/order"), order).await;
