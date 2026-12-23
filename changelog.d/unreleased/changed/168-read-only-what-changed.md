@@ -1,0 +1,1 @@
+- **An open page reads only what changed.** A video that is being made moves its bar without the database being read, and a change to one album or image no longer has every open page of its owner's read and drawn again.

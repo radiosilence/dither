@@ -1,0 +1,1 @@
+- **A changed account ends its open pages at once.** A new role or password, or the account's deletion, reaches a page that is open as it happens.
