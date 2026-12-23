@@ -223,6 +223,11 @@
     @apply block;
   }
 
+  /* It opens at the press, before its image has been read. */
+  .viewer-body:not(:empty) + .spinner {
+    @apply hidden;
+  }
+
   .viewer-bar {
     @apply flex items-center gap-1 px-3 py-1 wide:col-span-2 wide:border-b wide:border-rule;
     padding-top: max(4px, env(safe-area-inset-top));

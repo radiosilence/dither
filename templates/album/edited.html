@@ -46,7 +46,7 @@
 {{ foot }}
 {#- Opened, and read into, by whoever is looking. #}
 <div{{ askamastar::keep(format!("dialogs-{}", self.id)) }}>
-<dialog id="viewer" class="album-viewer" aria-label="{{ __p("Dialog name", "image") }}"><div id="viewer-body" class="viewer-body"></div></dialog>
+<dialog id="viewer" class="album-viewer" aria-label="{{ __p("Dialog name", "image") }}"><div id="viewer-body" class="viewer-body"></div>{{ kit::Spinner::new().large().over() }}</dialog>
 {#- The albums to move images to are read into it as it opens, from the address of the images chosen that the script
     copies from the button opening it; the form they make posts with the sheet's own button. #}
 {{ kit::Sheet::new("mover", __("move to")).loads(mover::Choose::at(&id)).action(kit::Button::quiet(__p("Button: dismiss a dialog", "cancel")).closes("mover")).action(kit::Button::primary(__p("Button: move images to another album", "move")).post(mover::Move::at()).sends("mover-body")) }}

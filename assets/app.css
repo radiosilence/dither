@@ -3992,6 +3992,10 @@
     display: block;
   }
 
+  .viewer-body:not(:empty) + .spinner {
+    display: none;
+  }
+
   .viewer-bar {
     align-items: center;
     gap: var(--spacing);
