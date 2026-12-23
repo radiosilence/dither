@@ -1,0 +1,1 @@
+- **The first image of an empty album keeps the size of a tile.** It took the shape of the words it replaced, across the whole grid, until the page was loaded again.
