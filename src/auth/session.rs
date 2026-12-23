@@ -8,8 +8,10 @@
 
 use std::time::Duration;
 
-use axum::http::{HeaderMap, header};
+use axum::http::{HeaderMap, StatusCode, header};
+use futures_util::{FutureExt as _, Stream, stream};
 use koan_auth::Role;
+use koan_auth::changes::account_changed_since;
 use koan_auth::users::UserRow;
 
 /// How long a sign-in lasts.
@@ -49,6 +51,23 @@ impl Session {
             username: user.username,
             role: user.role,
             mark,
+        }
+    }
+
+    /// Says so once this account changes: a new role or password, or its
+    /// deletion. An open page follows it, and is then refused by
+    /// [`stands`](Self::stands).
+    pub fn changed(&self) -> impl Stream<Item = ()> + Send + 'static {
+        stream::once(account_changed_since(self.user_id, self.mark))
+    }
+
+    /// Refuses a session whose account has changed since it was read. A page
+    /// that is open is ended by that, and its browser asks for it again,
+    /// authenticated as things stand.
+    pub fn stands(&self) -> Result<(), StatusCode> {
+        match account_changed_since(self.user_id, self.mark).now_or_never() {
+            Some(()) => Err(StatusCode::UNAUTHORIZED),
+            None => Ok(()),
         }
     }
 

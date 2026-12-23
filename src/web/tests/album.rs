@@ -68,7 +68,7 @@ async fn nobody_reaches_someone_elses_album() {
             Some(&bob),
         )
         .await;
-    assert_eq!(deleted.status, StatusCode::OK);
+    assert_eq!(deleted.status, StatusCode::NO_CONTENT);
     // Everything is still where it was.
     assert_eq!(app.get(&format!("/{id}.jpg")).await.status, StatusCode::OK);
     assert_eq!(

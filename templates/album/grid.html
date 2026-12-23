@@ -1,21 +1,6 @@
-{% import "macros.html" as m %}
-<div id="grid" class="tiles"{% if let Some(wash) = wash %} data-wash="{{ wash }}"{% endif %}>
-{% for t in tiles %}
-  {#- A tile opens the image in the viewer, and holds the selection's box for it, which shows while choosing. #}
-  <div id="tile-{{ t.id }}" class="tile" data-preserve-attr="class style" data-id="{{ t.id }}"{% if let Some(wash) = t.wash.as_ref() %} data-wash-item="{{ wash }}"{% endif %}>
-  <button type="button" class="tile-open" aria-label="{{ t.label }}"
-    data-url="{{ t.view }}" data-on:click="dither.show('viewer'); @get(el.dataset.url)">
-    {% if let Some(done) = t.progress %}
-    <span class="tile-wait"><span>{{ kit::Spinner::new() }} {{ __p("An upload's state", "processing") }}</span>{{ self.meter(t.id, done) }}</span>
-    {% else if let Some(why) = t.failure %}
-    <span class="tile-wait bad" title="{% call m::failure(why) %}{% endcall %}">{{ kit::icon::WARNING.svg(18) }}<span>{{ __("couldn't process") }}</span></span>
-    {% else %}
-    {{ kit::Artwork::new(t.thumb.as_str()).lazy(true) }}
-    {% endif %}
-    <span class="marks">{% if t.id == cover %}<span class="tile-mark">{{ __p("Mark on the album's cover image", "cover") }}</span>{% endif %}{% if t.animated %}<span class="tile-mark">{{ __p("Mark on an animated image", "gif") }}</span>{% endif %}{% if let Some(length) = t.length.as_ref() %}<span class="tile-mark" title="{{ __("video") }}">{{ length }}</span>{% endif %}{% if t.captioned %}<span class="tile-mark" title="{{ __("has a caption") }}">¶</span>{% endif %}</span>
-  </button>
-  {{ kit::Check::new("ids", t.label.as_str()).value(t.id.as_str()).bare().class("tile-box") }}
-  </div>
+<div id="grid" class="tiles">
+{% for tile in tiles %}
+  {{ tile }}
 {% endfor %}
 {% if tiles.is_empty() %}
   {{ kit::Empty::new(__("Nothing here yet.")).class("col-span-full") }}

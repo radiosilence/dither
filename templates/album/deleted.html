@@ -1,6 +1,0 @@
-{% extends "layout.html" %}
-{% block title %}{{ __("untitled") }} · dïther{% endblock %}
-{% block main %}
-{{ kit::Button::link(__("albums")).icon(kit::icon::CHEVRON_LEFT).href(Albums::at().to_string()) }}
-{{ kit::Empty::new(__("This album has been deleted.")).id("grid") }}
-{% endblock %}

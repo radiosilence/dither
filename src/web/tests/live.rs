@@ -89,6 +89,187 @@ async fn an_image_that_lands_is_sent_alone() {
     assert!(!sent.contains(&there), "{sent}");
 }
 
+/// Of an album's images, the one that changed is the one read and sent, and a
+/// video's progress is sent by itself. What else has changed was not told of,
+/// so it would show only if it were read.
+#[tokio::test]
+async fn a_change_to_one_image_reads_and_sends_that_one() {
+    let app = app().await;
+    let (album, images) = app
+        .upload(&[&jpeg(40, 30), &jpeg(30, 40), &jpeg(40, 40)])
+        .await;
+    let video = held(&app, &album, Kind::Mp4, 1).await.remove(0);
+    let mut stream = open(&app, &format!("/albums/{album}"), "another").await;
+    sent(&mut stream).await.unwrap();
+    let path = app.state.config.state_dir.join("dither.db");
+    let database = rusqlite::Connection::open(path).unwrap();
+    database
+        .execute_batch("UPDATE images SET name = 'unread'; UPDATE albums SET hearts = 9")
+        .unwrap();
+
+    let second = image_id(&images[1]);
+    let caption = json!({ "caption": "a caption" });
+    app.post(&format!("/images/{second}/caption"), caption)
+        .await;
+    let change = sent(&mut stream).await.unwrap();
+    assert!(change.contains("a caption"), "{change}");
+    assert_eq!(change.matches("id=\"tile-").count(), 1, "{change}");
+    assert!(
+        !change.contains("unread") && !change.contains('♥'),
+        "{change}"
+    );
+
+    let jobs = &app.state.uploads.jobs;
+    assert!(jobs.renew("w", &video, Some(400)).await.unwrap());
+    let change = sent(&mut stream).await.unwrap();
+    assert!(change.contains(&format!("id=\"vp-{video}\"")), "{change}");
+    assert!(change.contains("value=\"400\""), "{change}");
+    assert!(!change.contains("tile"), "{change}");
+}
+
+/// Of a person's albums, the one that changed is the one read and sent.
+#[tokio::test]
+async fn a_change_to_one_album_reads_and_sends_that_one() {
+    let app = app().await;
+    let db = &app.state.db;
+    let first = db.create_album("dev", "first").await.unwrap().id;
+    db.create_album("dev", "second").await.unwrap();
+    let mut stream = open(&app, "/", "another").await;
+    sent(&mut stream).await.unwrap();
+    let database = rusqlite::Connection::open(app.state.config.state_dir.join("dither.db"));
+    database
+        .unwrap()
+        .execute(
+            "UPDATE albums SET title = 'unread' WHERE id != ?1",
+            [&first],
+        )
+        .unwrap();
+    let title = json!({ "title": "renamed" });
+    app.post(&format!("/albums/{first}/meta"), title).await;
+    let change = sent(&mut stream).await.unwrap();
+    assert!(change.contains("renamed"), "{change}");
+    assert_eq!(change.matches("id=\"album-").count(), 1, "{change}");
+    assert!(!change.contains("unread"), "{change}");
+}
+
+/// Whatever changes an album is seen on its page and in the list of albums,
+/// where either shows it.
+#[tokio::test]
+async fn an_open_page_is_told_of_every_change() {
+    let app = app().await;
+    let db = &app.state.db;
+    let (album, images) = app
+        .upload(&[&jpeg(40, 30), &jpeg(30, 40), &jpeg(40, 40)])
+        .await;
+    let ids: Vec<String> = images.iter().map(image_id).collect();
+    let other = db.create_album("dev", "").await.unwrap().id;
+    let page = format!("/albums/{album}");
+    let hearts = json!({ "private": false, "accepts_hearts": true });
+    app.post(&format!("{page}/meta"), hearts).await;
+    let mut edited = open(&app, &page, "another").await;
+    let mut listed = open(&app, "/", "another").await;
+    sent(&mut edited).await.unwrap();
+    sent(&mut listed).await.unwrap();
+    let told = async |stream: &mut Body, of: &[&str]| {
+        let next = tokio::time::timeout(Duration::from_secs(5), sent(stream)).await;
+        let change = next
+            .unwrap_or_else(|_| panic!("not told of {of:?}"))
+            .unwrap();
+        for words in of {
+            assert!(change.contains(words), "{words:?} in {change}");
+        }
+    };
+    let tile = |n: usize| format!("id=\"tile-{}\"", ids[n]);
+
+    let cover = app.post(&format!("{page}/cover/{}", ids[1]), json!({}));
+    assert_eq!(cover.await.status, StatusCode::OK);
+    told(&mut edited, &[&tile(0), &tile(1)]).await;
+    told(&mut listed, &[&format!("/p/{}.jpg", ids[1])]).await;
+
+    let order = json!({ "ids": [ids[2]] });
+    app.post(&format!("{page}/order"), order).await;
+    told(&mut edited, &[&ids[2]]).await;
+
+    assert_eq!(db.heart(&album).await.unwrap(), Some(1));
+    told(&mut edited, &["♥ 1"]).await;
+
+    let title = json!({ "title": "renamed" });
+    app.post(&format!("{page}/meta"), title).await;
+    told(&mut edited, &["renamed"]).await;
+    told(&mut listed, &["renamed"]).await;
+
+    let moved = db.move_images("dev", vec![ids[0].clone()], &other).await;
+    assert_eq!(moved.unwrap(), 1);
+    told(&mut edited, &["2 images", &ids[0]]).await;
+    told(&mut listed, &["2 images", &format!("id=\"album-{other}\"")]).await;
+
+    let deleted = app.post(&format!("/images/{}/delete", ids[1]), json!({}));
+    assert!(deleted.await.status.is_success());
+    told(&mut edited, &["1 image", &ids[1]]).await;
+    told(&mut listed, &["1 image", "id=\"usage\""]).await;
+
+    let video = held(&app, &album, Kind::Mp4, 1).await.remove(0);
+    told(&mut edited, &["2 images", &format!("id=\"vp-{video}\"")]).await;
+    told(&mut listed, &["2 images"]).await;
+    let why = crate::jobs::Failure::TooLong;
+    assert!(db.fail_job("dev", "w", &video, why).await.unwrap());
+    told(&mut edited, &["couldn", "longer than this server takes"]).await;
+
+    let made = db.create_album("dev", "made").await.unwrap().id;
+    told(&mut listed, &[&format!("id=\"album-{made}\""), "3 albums"]).await;
+
+    app.post(&format!("{page}/delete"), json!({})).await;
+    told(&mut edited, &["This album has been deleted."]).await;
+    told(&mut listed, &["2 albums", &format!("album-{album}")]).await;
+}
+
+/// A page is ended as its account changes, rather than when its stream would
+/// have been, and is then answered as things stand.
+#[tokio::test]
+async fn an_account_that_changes_ends_its_pages_at_once() {
+    let mut app = app().await;
+    let admin = app.cookie.clone();
+    app.cookie = app.session("bob").await;
+    let album = app.state.db.create_album("bob", "").await.unwrap().id;
+    let album = format!("/albums/{album}");
+    let bob = app.state.db.account_named("bob").await.unwrap().unwrap().id;
+    let changes = [
+        (format!("/accounts/{bob}/role"), &[("role", "readonly")][..]),
+        (format!("/accounts/{bob}/delete"), &[]),
+    ];
+    for (change, form) in changes {
+        let mut streams = Vec::new();
+        for uri in ["/", &album] {
+            let mut stream = open(&app, uri, "another").await;
+            sent(&mut stream).await.unwrap();
+            streams.push(stream);
+        }
+        let changed = app.submit(&change, form, Some(&admin)).await;
+        assert!(
+            changed.status.as_u16() < 400,
+            "{change}: {}",
+            changed.status
+        );
+        for mut stream in streams {
+            let next = tokio::time::timeout(Duration::from_secs(5), sent(&mut stream)).await;
+            assert_eq!(next.expect("the stream ends"), None, "{change}");
+        }
+    }
+    let refused = app.get("/").await;
+    assert_eq!(refused.status, StatusCode::SEE_OTHER);
+}
+
+/// A page's stream does not hold the service open as it stops.
+#[tokio::test]
+async fn the_streams_of_pages_end_as_the_service_stops() {
+    let app = app().await;
+    let mut stream = open(&app, "/", "another").await;
+    sent(&mut stream).await.unwrap();
+    app.stop.send(true).unwrap();
+    let next = tokio::time::timeout(Duration::from_secs(5), sent(&mut stream)).await;
+    assert_eq!(next.expect("the stream ends"), None);
+}
+
 /// An album deleted elsewhere leaves its page saying so, whether its stream
 /// was open or opens again after.
 #[tokio::test]

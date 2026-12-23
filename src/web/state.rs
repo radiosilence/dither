@@ -26,7 +26,8 @@ pub struct Inner {
     pub uploads: Arc<Uploads>,
     /// What the public routes served, counted anonymously.
     pub views: crate::views::Views,
-    /// Becomes true when the server begins to stop: live streams end on it.
+    /// Becomes true when the server begins to stop: the streams of open pages
+    /// and of the app's feed end on it.
     pub stopping: tokio::sync::watch::Receiver<bool>,
 }
 

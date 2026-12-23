@@ -26,6 +26,8 @@ pub(super) struct App {
     /// The session of `dev`, an admin, which requests carry unless they name
     /// another.
     pub(super) cookie: String,
+    /// Set to true, the service begins to stop.
+    pub(super) stop: tokio::sync::watch::Sender<bool>,
     pub(super) _dir: tempfile::TempDir,
 }
 
@@ -83,8 +85,6 @@ pub(super) async fn app_with(edit: impl Fn(&mut Config)) -> App {
     .await
     .expect("the test's worker connects");
     let (stop, stopping) = tokio::sync::watch::channel(false);
-    // Kept for the life of the test: a dropped sender reads as stopping.
-    std::mem::forget(stop);
     let state = AppState::new(Inner {
         verifier: koan_auth::password::Verifier::new(),
         reactions: koan_auth::limit::RateLimiter::new(60, 20),
@@ -102,6 +102,7 @@ pub(super) async fn app_with(edit: impl Fn(&mut Config)) -> App {
         router: super::router(state.clone()),
         state,
         cookie,
+        stop,
         _dir: dir,
     }
 }

@@ -1,8 +1,7 @@
 //! The album page's move dialog: the person's other albums, or a new one, to
 //! move the chosen images to. Its body is read into the dialog as it opens,
 //! with the images it moves in its form; the move answers with a flash
-//! leading to the album they went to, and the page is drawn again without
-//! them.
+//! leading to the album they went to, and the page they left follows.
 
 use askama::Template;
 use askamastar::{get, post};
@@ -11,7 +10,8 @@ use axum::extract::State;
 use axum::response::Response;
 use koan_kit_web as kit;
 
-use super::{Album, listed};
+use super::Album;
+use super::actions::done;
 use crate::auth::session::Session;
 use crate::db::{TITLE_MAX, cut};
 use crate::error::{AppError, AppResult};
@@ -65,6 +65,15 @@ struct Moved {
 
 crate::i18n::translated!(Mover, Moved);
 
+/// The images named in `ids`, comma-separated, as the sheet's address and form
+/// carry them.
+fn listed(ids: &str) -> Vec<String> {
+    ids.split(',')
+        .filter(|id| !id.is_empty())
+        .map(str::to_string)
+        .collect()
+}
+
 /// Every other album of the person's.
 pub(in crate::web) async fn mover(
     State(state): State<AppState>,
@@ -79,7 +88,7 @@ pub(in crate::web) async fn mover(
     let mover = Mover {
         ids: ids.join(","),
         albums: cards
-            .iter()
+            .into_iter()
             .filter(|c| c.album.id != id)
             .map(CardView::new)
             .collect(),
@@ -125,6 +134,6 @@ pub(in crate::web) async fn move_images(
     Ok(askama_datastar::events([
         kit::Sheet::dismiss("mover").into(),
         moved.draw().patch().into(),
-        super::done().into(),
+        done().into(),
     ]))
 }
