@@ -1,0 +1,1 @@
+- **askamastar 0.3.1.** It keeps what somebody is typing in a form as another window's change of the same thing arrives. An album's title and description and an image's caption are saved as they are typed, and an open page never wrote over them, so nothing looks different.
