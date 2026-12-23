@@ -36,6 +36,7 @@ pub use rusqlite::Result;
 
 mod accounts;
 mod albums;
+mod images;
 mod jobs;
 mod strays;
 #[cfg(test)]
@@ -44,6 +45,7 @@ mod uploads;
 mod views;
 
 pub use albums::*;
+pub use images::*;
 pub use jobs::*;
 pub use uploads::*;
 
