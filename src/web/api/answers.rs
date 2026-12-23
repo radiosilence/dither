@@ -192,7 +192,7 @@ pub struct ImageOut {
     /// A video being made: thousandths done.
     pub progress: Option<u16>,
     /// Why it could not be made: `unreadable`, `too-long`, `too-large`,
-    /// `unsupported` or `failed`.
+    /// `unsupported`, `unattended` or `failed`.
     pub failure: Option<String>,
     /// This image as JSON, where its caption is edited.
     pub href: String,

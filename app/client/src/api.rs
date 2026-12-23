@@ -291,6 +291,7 @@ pub fn failure(key: &str) -> &'static str {
         "too-long" => "it's longer than this server takes",
         "too-large" => "it's larger than this server takes",
         "unsupported" => "this server can't process videos",
+        "unattended" => "the server had nothing running to process it; try again later",
         _ => "it couldn't be processed",
     }
 }
