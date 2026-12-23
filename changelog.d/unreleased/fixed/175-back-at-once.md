@@ -1,0 +1,1 @@
+- **Going back shows the page at once.** Going back from an album showed the album until the server had answered, and then the list with its covers still to be drawn. The list is there straight away now, where it was left and with its covers, and what has changed on it follows.

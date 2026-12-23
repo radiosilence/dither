@@ -223,7 +223,18 @@
     @apply block;
   }
 
-  /* It opens at the press, before its image has been read. */
+  /* It opens at the press, before its image has been read, and shows a wait only once that has taken a quarter of a
+   * second, as the kit's links do. */
+  .viewer-body + .spinner {
+    animation: viewer-waits 1ms 250ms backwards;
+  }
+
+  @keyframes viewer-waits {
+    from {
+      opacity: 0%;
+    }
+  }
+
   .viewer-body:not(:empty) + .spinner {
     @apply hidden;
   }

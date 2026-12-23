@@ -1,7 +1,7 @@
 {% extends "layout.html" %}
 {% block title %}{% if self.title().is_empty() %}{{ __("untitled") }}{% else %}{{ self.title() }}{% endif %} · dïther{% endblock %}
 {% block main %}
-{{ kit::Button::link(__("albums")).icon(kit::icon::CHEVRON_LEFT).href(Albums::at()) }}
+<div class="waits">{{ kit::Button::link(__("albums")).icon(kit::icon::CHEVRON_LEFT).href(Albums::at()) }}</div>
 {% if let Some(album) = album %}
 {{ album }}
 {% else %}
