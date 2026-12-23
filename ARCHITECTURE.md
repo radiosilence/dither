@@ -297,16 +297,13 @@ An action changes something and answers with as little as it can:
 - When the page is live and draws what changed, the action answers with a flash
   (moving images), or tells the script that the choice is over (setting the
   cover from the selection, deleting it) or which image was deleted (in the
-  viewer). Either closes the page's question. It leads to no address: the page
-  may have grown since it was asked, and would be drawn short again.
+  viewer). Either closes the page's question.
 - When the page is not live, or the change is in what is kept (the accounts
   page, a password change, the viewer), the action answers with the region it
   changed.
 - When the action makes a page (a new album) or removes the one it is on
   (deleting the album), it redirects. So does
-  deleting an account, which leaves nothing to say that the list does not. One
-  that makes something is a form's, which is sent once: a button that posts
-  sends again when its answer is lost.
+  deleting an account, which leaves nothing to say that the list does not.
 - When it fails, it answers with a status and why, in words, which the page's
   question says if it was asked there, and a flash if not.
 - Fields saved as they are typed (a title, a caption) answer with nothing.

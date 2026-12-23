@@ -272,8 +272,7 @@ pub(in crate::web) async fn delete_chosen(
     Ok(askama_datastar::events([done().into()]))
 }
 
-/// The page loses them as they go, and may have grown before the last of their files has: so the answer leads to no
-/// address, which would be that of the page as it was asked on.
+/// The page loses them as they go, before the last of their files has gone.
 async fn delete_images(
     state: &AppState,
     session: &Session,

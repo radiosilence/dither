@@ -4,8 +4,7 @@
 <div class="flex items-baseline justify-between gap-4">
   <h1>{{ __("albums") }}</h1>
   {% if broadcasts %}{{ kit::Button::quiet(__("live broadcast")).href(crate::web::paths::BROADCAST).attr("rel", "external") }}{% endif %}
-  {#- A form is sent once, where a button that posts sends again after an answer that was lost, and would make two. #}
-  <form{{ New::at().form() }} class="contents">{{ kit::Button::quiet(__("new album")).icon(kit::icon::PLUS).submit() }}</form>
+  {{ kit::Button::quiet(__("new album")).icon(kit::icon::PLUS).post(New::at()) }}
 </div>
 {#- The box ticked is remembered by the browser. #}
 <div class="dropzone"{{ askamastar::keep("dropzone") }} data-dropzone>
