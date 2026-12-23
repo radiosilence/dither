@@ -34,6 +34,8 @@ pub const FAILED_TOO_LONG: &str = "too-long";
 pub const FAILED_TOO_LARGE: &str = "too-large";
 /// A video, and no worker that can make videos.
 pub const FAILED_UNSUPPORTED: &str = "unsupported";
+/// No worker was there to make it.
+pub const FAILED_UNATTENDED: &str = "unattended";
 pub const FAILED: &str = "failed";
 
 /// Why a job failed, as its row holds it (by its key) and the pages word it.
@@ -45,6 +47,8 @@ pub enum Failure {
     TooLong,
     TooLarge,
     Unsupported,
+    /// No worker that makes its kind came for it.
+    Unattended,
     /// Anything else: the worker failed, not the file.
     Other,
 }
@@ -57,6 +61,7 @@ impl Failure {
             FAILED_TOO_LONG => Failure::TooLong,
             FAILED_TOO_LARGE => Failure::TooLarge,
             FAILED_UNSUPPORTED => Failure::Unsupported,
+            FAILED_UNATTENDED => Failure::Unattended,
             _ => Failure::Other,
         }
     }
@@ -68,6 +73,7 @@ impl Failure {
             Failure::TooLong => FAILED_TOO_LONG,
             Failure::TooLarge => FAILED_TOO_LARGE,
             Failure::Unsupported => FAILED_UNSUPPORTED,
+            Failure::Unattended => FAILED_UNATTENDED,
             Failure::Other => FAILED,
         }
     }
@@ -82,13 +88,14 @@ impl Failure {
             Failure::TooLong => "it's longer than this server takes",
             Failure::TooLarge => "it's larger than this server takes",
             Failure::Unsupported => "this server can't process videos",
+            Failure::Unattended => "the server had nothing running to process it; try again later",
             Failure::Other => "it couldn't be processed",
         }
     }
 
     /// The file was at fault, rather than this side.
     pub fn refused(self) -> bool {
-        self != Failure::Other
+        !matches!(self, Failure::Other | Failure::Unattended)
     }
 }
 
@@ -113,6 +120,9 @@ const ATTEMPTS: u32 = 3;
 /// How long a worker counts as there since it last asked for anything:
 /// longer than it is ever held waiting for a job.
 const ALIVE: Duration = Duration::from_secs(60);
+/// How long jobs wait with no worker there to make them before they fail:
+/// longer than a worker takes to restart, or its machine to.
+pub const UNATTENDED: Duration = Duration::from_secs(600);
 /// How long a job's progress stands with no word of it: longer than any step
 /// of a transcode between reports.
 const STALE: Duration = Duration::from_secs(300);
@@ -251,6 +261,9 @@ pub struct Hub {
     adopted: tokio::sync::watch::Sender<bool>,
     /// Each worker heard from: when, and what it makes.
     workers: parking_lot::Mutex<HashMap<String, Seen>>,
+    /// When a worker that makes pictures, and one that makes videos, was last
+    /// heard from, or this process started.
+    attended: parking_lot::Mutex<[Instant; 2]>,
 }
 
 fn now() -> i64 {
@@ -274,6 +287,7 @@ impl Hub {
             waiting: Notify::new(),
             adopted: tokio::sync::watch::Sender::new(true),
             workers: Default::default(),
+            attended: parking_lot::Mutex::new([Instant::now(); 2]),
         })
     }
 
@@ -295,8 +309,15 @@ impl Hub {
         let Some((pictures, videos)) =
             makes.or_else(|| workers.get(name).map(|s| (s.pictures, s.videos)))
         else {
+            // What it makes is not known, so nothing is failed for want of it.
+            *self.attended.lock() = [Instant::now(); 2];
             return;
         };
+        for (at, makes) in self.attended.lock().iter_mut().zip([pictures, videos]) {
+            if makes {
+                *at = Instant::now();
+            }
+        }
         workers.insert(
             name.to_string(),
             Seen {
@@ -738,6 +759,39 @@ impl Hub {
         if !kept {
             store::discard(&self.store, &self.db, vec![id.to_string()]).await;
         }
+    }
+
+    /// Fail the jobs that have waited `limit` with no worker heard from in that
+    /// time that makes their kind, so their owner is told rather than left
+    /// watching them wait. A job behind others in a working queue is not one.
+    pub async fn fail_unattended(&self, limit: Duration) -> crate::db::Result<()> {
+        let before = now() - limit.as_millis() as i64;
+        for video in [false, true] {
+            let attended = || self.attended.lock()[usize::from(video)].elapsed() < limit;
+            if attended() {
+                continue;
+            }
+            for (id, owner) in self.db.waiting(video, before).await? {
+                // A worker that came back since makes the rest.
+                if attended() {
+                    break;
+                }
+                // Or it has come for this one already.
+                if !self
+                    .db
+                    .fail_waiting(&owner, &id, Failure::Unattended)
+                    .await?
+                {
+                    continue;
+                }
+                tracing::error!(job = %id, video, "a job failed: no worker came for it");
+                self.progress.lock().remove(&id);
+                crate::metrics::processed(false, false, video, Duration::ZERO, 0);
+                self.gone(&id, false).await;
+                let _ = self.ended.send((id, false));
+            }
+        }
+        Ok(())
     }
 
     /// Give back every claim worker `name` holds, for the next to take up at

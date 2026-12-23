@@ -216,6 +216,14 @@ async fn an_open_page_is_told_of_every_change() {
     assert!(db.fail_job("dev", "w", &video, why).await.unwrap());
     told(&mut edited, &["couldn", "longer than this server takes"]).await;
 
+    let waiting = held(&app, &album, Kind::Mp4, 1).await.remove(0);
+    told(&mut edited, &["3 images", &format!("id=\"vp-{waiting}\"")]).await;
+    told(&mut listed, &["3 images"]).await;
+    assert!(db.release("w", &waiting, 0).await.unwrap());
+    let why = crate::jobs::Failure::Unattended;
+    assert!(db.fail_waiting("dev", &waiting, why).await.unwrap());
+    told(&mut edited, &["nothing running to process it"]).await;
+
     let made = db.create_album("dev", "made").await.unwrap().id;
     told(&mut listed, &[&format!("id=\"album-{made}\""), "3 albums"]).await;
 

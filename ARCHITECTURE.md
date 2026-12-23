@@ -22,7 +22,9 @@ The database is the queue. A worker asks the worker API (`web::work`, on
 one-minute lease, which each progress report renews, so a worker that dies leaves
 its job to the next. A refused renewal means the image was deleted or another
 worker has the job, and stops the work. A job that fails through no fault of its
-file is tried three times.
+file is tried three times. When no worker that makes a job's kind has been heard
+from for ten minutes, the jobs waiting for one fail and their owner is told why; a
+job behind others in a working queue waits as long as it takes.
 
 A worker holds no bucket keys. It reads the upload and writes its copies at URLs
 the web process signs for that job alone, valid for an hour. Copies land under

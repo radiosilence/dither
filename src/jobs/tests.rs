@@ -101,6 +101,45 @@ async fn a_copy_put_straight_into_the_store_is_checked_and_placed() {
     );
 }
 
+#[tokio::test]
+async fn jobs_fail_only_once_no_worker_makes_their_kind() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = Db::temp().await;
+    let hub = Hub::new(
+        db.clone(),
+        Store::memory(),
+        &crate::config::Config::test(dir.path().to_path_buf()),
+    )
+    .unwrap();
+    let (picture, video) = crate::db::tests::queued(&db).await;
+    let failure = async |id: &str| db.image(id).await.unwrap().unwrap().0.failure;
+
+    // Just started: a worker may yet ask.
+    hub.fail_unattended(UNATTENDED).await.unwrap();
+    assert_eq!(failure(&picture).await, None);
+    assert_eq!(failure(&video).await, None);
+
+    // A worker that makes pictures alone is there, so only the video has
+    // nothing coming for it.
+    let limit = Duration::from_millis(200);
+    tokio::time::sleep(limit * 2).await;
+    hub.heard("w", Some((true, false)));
+    let mut ends = hub.ends();
+    hub.fail_unattended(limit).await.unwrap();
+    assert_eq!(failure(&picture).await, None);
+    assert_eq!(failure(&video).await, Some(Failure::Unattended));
+    assert_eq!(ends.try_recv().unwrap(), (video, false));
+
+    // One a worker holds is its own to end, however long it was silent.
+    db.claim("w", false, until(), &[]).await.unwrap().unwrap();
+    tokio::time::sleep(limit * 2).await;
+    hub.fail_unattended(limit).await.unwrap();
+    assert_eq!(failure(&picture).await, None);
+    db.release("w", &picture, 0).await.unwrap();
+    hub.fail_unattended(limit).await.unwrap();
+    assert_eq!(failure(&picture).await, Some(Failure::Unattended));
+}
+
 #[test]
 fn outcomes_are_tagged_json() {
     let refused = Outcome::Refused {

@@ -124,6 +124,17 @@ async fn serve() -> anyhow::Result<()> {
             }
         });
     }
+    {
+        let jobs = jobs.clone();
+        tokio::spawn(async move {
+            loop {
+                tokio::time::sleep(Duration::from_secs(60)).await;
+                if let Err(e) = jobs.fail_unattended(jobs::UNATTENDED).await {
+                    tracing::error!(error = %e, "failing the jobs no worker came for failed");
+                }
+            }
+        });
+    }
     let uploads = Arc::new(Uploads::new(db.clone(), store.clone(), &config, jobs)?);
 
     let (snapshot_stop, snapshot_rx) = watch::channel(false);
