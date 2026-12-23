@@ -3992,6 +3992,16 @@
     display: block;
   }
 
+  .viewer-body + .spinner {
+    animation: 1ms .25s backwards viewer-waits;
+  }
+
+  @keyframes viewer-waits {
+    from {
+      opacity: 0;
+    }
+  }
+
   .viewer-body:not(:empty) + .spinner {
     display: none;
   }
