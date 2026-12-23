@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.28.0
+
+### Changed
+
+- **A changed account ends its open pages at once.** A new role or password, or the account's deletion, reaches a page that is open as it happens.
+- **An open page reads only what changed.** A video that is being made moves its bar without the database being read, and a change to one album or image no longer has every open page of its owner's read and drawn again.
+
+### Fixed
+
+- **An upload no worker comes for fails, and says so.** It stayed in "processing" for good when no worker was running. After ten minutes with none there to make it, its album now says so, and that it can be uploaded again later.
+- **The first image of an empty album keeps the size of a tile.** It took the shape of the words it replaced, across the whole grid, until the page was loaded again.
+
 ## 0.27.0
 
 ### Changed
