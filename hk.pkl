@@ -1,0 +1,15 @@
+// The git hooks every Rust repository here shares: hk/rust.pkl in
+// radiosilence/repo-tools. `mise run setup:hooks` installs them.
+amends "hk:/git/github.com/radiosilence/repo-tools@~main/hk/rust.pkl"
+
+hooks {
+  ["pre-push"] {
+    steps {
+      // app/ is a workspace of its own.
+      ["lockfile-app"] {
+        glob = List("app/**/Cargo.toml", "app/Cargo.lock")
+        check = "cargo metadata --manifest-path app/Cargo.toml --locked --format-version 1 > /dev/null"
+      }
+    }
+  }
+}
