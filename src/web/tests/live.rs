@@ -181,8 +181,8 @@ async fn an_open_page_is_told_of_every_change() {
     };
     let tile = |n: usize| format!("id=\"tile-{}\"", ids[n]);
 
-    let cover = app.post(&format!("{page}/cover/{}", ids[1]), json!({}));
-    assert_eq!(cover.await.status, StatusCode::OK);
+    let cover = format!("{page}/cover/{}", ids[1]);
+    assert_eq!(app.post(&cover, json!({})).await.status, StatusCode::OK);
     told(&mut edited, &[&tile(0), &tile(1)]).await;
     told(&mut listed, &[&format!("/p/{}.jpg", ids[1])]).await;
 
@@ -203,8 +203,9 @@ async fn an_open_page_is_told_of_every_change() {
     told(&mut edited, &["2 images", &ids[0]]).await;
     told(&mut listed, &["2 images", &format!("id=\"album-{other}\"")]).await;
 
-    let deleted = app.post(&format!("/images/{}/delete", ids[1]), json!({}));
-    assert!(deleted.await.status.is_success());
+    let delete = format!("/images/{}/delete", ids[1]);
+    let deleted = app.post(&delete, json!({})).await;
+    assert_eq!(deleted.status, StatusCode::NO_CONTENT);
     told(&mut edited, &["1 image", &ids[1]]).await;
     told(&mut listed, &["1 image", "id=\"usage\""]).await;
 
