@@ -40,7 +40,8 @@ async fn a_deleted_account_takes_its_albums_and_sessions() {
     let gone = app
         .write("POST", &format!("/accounts/{id}/delete"), json!({}), None)
         .await;
-    assert_eq!(gone.status, StatusCode::OK);
+    assert_eq!(gone.status, StatusCode::SEE_OTHER);
+    assert_eq!(gone.header("location"), "/accounts");
     assert!(app.state.db.album(&album).await.unwrap().is_none());
     assert_eq!(app.get_as("/", &bob).await.status, StatusCode::SEE_OTHER);
     // An admin does not delete themselves here.
@@ -48,6 +49,7 @@ async fn a_deleted_account_takes_its_albums_and_sessions() {
     let mine = app
         .write("POST", &format!("/accounts/{dev}/delete"), json!({}), None)
         .await;
+    assert_eq!(mine.status, StatusCode::UNPROCESSABLE_ENTITY);
     assert!(mine.text().contains("your own account"), "{}", mine.text());
     // Nor resets their own password, which would sign them out.
     let reset = app

@@ -290,7 +290,8 @@ An action changes something and answers with as little as it can:
 - When the page is not live, or the change is in what is kept (the accounts
   page, a password change, the viewer), the action answers with the region it
   changed.
-- When the action removes the page (deleting the album), it redirects.
+- When the action removes the page (deleting the album), it redirects. So does
+  deleting an account, which leaves nothing to say that the list does not.
 - When it fails, it answers with a status and why, in words, which the page's
   question says if it was asked there, and a flash if not.
 - Fields saved as they are typed (a title, a caption) answer with nothing.
