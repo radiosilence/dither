@@ -5,7 +5,7 @@
 //! the question says and stays open.
 
 use askama::Template;
-use askamastar::{Address as _, Back, post};
+use askamastar::{Address as _, post};
 use axum::extract::rejection::JsonRejection;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
@@ -235,9 +235,20 @@ pub(in crate::web) async fn caption(
 #[template(path = "album/done.html")]
 struct Done;
 
+/// What tells the page that image `id` was deleted, so a viewer still showing it moves on.
+#[derive(Template)]
+#[template(path = "album/deleted.html")]
+struct Deleted {
+    id: String,
+}
+
 /// [`Done`], as an event that appends it to the page.
 pub(in crate::web) fn done() -> askama_datastar::PatchElements {
-    Done.draw()
+    tell(&Done)
+}
+
+fn tell(what: &impl Template) -> askama_datastar::PatchElements {
+    what.draw()
         .patch()
         .selector("body")
         .mode(askama_datastar::ElementPatchMode::Append)
@@ -246,25 +257,23 @@ pub(in crate::web) fn done() -> askama_datastar::PatchElements {
 pub(in crate::web) async fn delete_image(
     State(state): State<AppState>,
     Extension(session): Extension<Session>,
-    back: Back,
     DeleteImage { id }: DeleteImage,
-) -> Result<Back, Failed> {
-    delete_images(&state, &session, vec![id]).await?;
-    Ok(back)
+) -> Result<Response, Failed> {
+    delete_images(&state, &session, vec![id.clone()]).await?;
+    Ok(askama_datastar::events([tell(&Deleted { id }).into()]))
 }
 
 pub(in crate::web) async fn delete_chosen(
     State(state): State<AppState>,
     Extension(session): Extension<Session>,
-    back: Back,
     DeleteChosen { ids }: DeleteChosen,
-) -> Result<Back, Failed> {
+) -> Result<Response, Failed> {
     delete_images(&state, &session, ids).await?;
-    Ok(back)
+    Ok(askama_datastar::events([done().into()]))
 }
 
-/// The page's script follows as the page loses them: a choice whose images are
-/// gone ends, and a viewer showing one moves on.
+/// The page loses them as they go, and may have grown before the last of their files has: so the answer leads to no
+/// address, which would be that of the page as it was asked on.
 async fn delete_images(
     state: &AppState,
     session: &Session,

@@ -253,7 +253,8 @@ async fn an_open_page_is_told_of_every_change() {
 
     let delete = format!("/images/{}/delete", ids[1]);
     let deleted = app.post(&delete, json!({})).await;
-    assert_eq!(deleted.status, StatusCode::NO_CONTENT);
+    assert_eq!(deleted.status, StatusCode::OK);
+    assert!(deleted.text().contains("dither-deleted") && deleted.text().contains(&ids[1]));
     told(&mut edited, &["1 image", &ids[1]]).await;
     told(&mut listed, &["1 image", "id=\"usage\""]).await;
 

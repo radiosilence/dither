@@ -365,34 +365,54 @@ document.addEventListener(
   // A video the viewer shows while it is made is drawn again once it is
   // made, or failed: its tile has lost its waiting state. An image the viewer
   // shows that was deleted, here or on another device, gives way to its
-  // neighbour, or closes the viewer when it was the last. One further on than
-  // the grid goes has no tile yet: the grid's link to more is followed for it.
-  let seen = "";
+  // neighbour, or closes the viewer when it was the last.
+  const inViewer = () => {
+    const viewer = $<HTMLDialogElement>("#viewer[open]");
+    const image = viewer?.querySelector<HTMLElement>("[data-image]");
+    const id = image?.dataset["image"];
+    if (!viewer || !image || !id) return null;
+    const waiting = viewer.querySelector("[data-progress-of]") !== null;
+    return { viewer, image, id, waiting, tile: $<HTMLElement>(`#grid .tile[data-id="${CSS.escape(id)}"]`) };
+  };
+  const leave = ({ viewer, waiting }: { viewer: HTMLDialogElement; waiting: boolean }) => {
+    // Refused once made, it left the album: so does the viewer.
+    const next = waiting
+      ? null
+      : (viewer.querySelector<HTMLElement>(".nav.next") ?? viewer.querySelector<HTMLElement>(".nav.prev"));
+    if (next) next.click();
+    else viewer.close();
+  };
+  // Where the grid holds the first of an album, an image without a tile may
+  // be further on, so the server is asked. The grid's link to more is followed
+  // for one that is, no further than its place in the album.
+  let asking = false;
+  const beyond = async (id: string, url: string) => {
+    if (asking) return;
+    asking = true;
+    const res = await api("GET", url).catch(() => null);
+    const album = res?.ok ? text(fields((await answer(res))["image"]), "album") : null;
+    asking = false;
+    const now = inViewer();
+    if (!now || now.tile || now.id !== id) return;
+    if (res?.status === 404 || (album && album !== albumId())) return leave(now);
+    const more = $<HTMLAnchorElement>("#grid a[data-visit=more]");
+    if (more && more.ariaBusy !== "true" && $$("#grid .tile").length < Number(now.image.dataset["place"])) more.click();
+  };
   if (grid)
     new MutationObserver(() => {
-      const viewer = $<HTMLDialogElement>("#viewer[open]");
-      const shown = viewer?.querySelector<HTMLElement>("[data-image]")?.dataset["image"];
-      if (!viewer || !shown) return;
-      const waiting = viewer.querySelector("[data-progress-of]") !== null;
-      const tile = $<HTMLElement>(`#grid .tile[data-id="${CSS.escape(shown)}"]`);
-      if (tile) {
-        seen = shown;
-        if (waiting && !tile.querySelector("progress") && !body.classList.contains("selecting"))
-          tile.querySelector<HTMLElement>(".tile-open")?.click();
-        return;
-      }
-      const more = $<HTMLAnchorElement>("#grid a[data-visit=more]");
-      if (more && seen !== shown) {
-        if (more.ariaBusy !== "true") more.click();
-        return;
-      }
-      // Refused once made, it left the album: so does the viewer.
-      const next = waiting
-        ? null
-        : (viewer.querySelector<HTMLElement>(".nav.next") ?? viewer.querySelector<HTMLElement>(".nav.prev"));
-      if (next) next.click();
-      else viewer.close();
+      const now = inViewer();
+      if (!now) return;
+      if (now.tile) {
+        if (now.waiting && !now.tile.querySelector("progress") && !body.classList.contains("selecting"))
+          now.tile.querySelector<HTMLElement>(".tile-open")?.click();
+      } else if ($("#grid a[data-visit=more]")) void beyond(now.id, now.image.dataset["url"] ?? "");
+      else leave(now);
     }).observe(grid, { childList: true, subtree: true });
+  // Deleted in the viewer, perhaps before the grid had a tile of it.
+  addEventListener("dither-deleted", (ev) => {
+    const now = inViewer();
+    if (now && ev instanceof CustomEvent && ev.detail === now.id) leave(now);
+  });
   // A video's bar in the viewer follows its tile's, which the live stream moves.
   if (grid)
     new MutationObserver((records) => {
@@ -465,6 +485,8 @@ interface Drag {
   armed: boolean;
   live: boolean;
   order: string;
+  /** What the tile stands after, where the drag has put it. */
+  after: Element | null;
   timer?: ReturnType<typeof setTimeout>;
 }
 
@@ -508,17 +530,34 @@ interface Drag {
     const tiles = $$(".tile", g);
     const after = tiles.indexOf(under) > tiles.indexOf(tile);
     flip(tiles, () => (after ? under.after(tile) : under.before(tile)));
-    // Moving an element releases its pointer capture; take it back so the
-    // release still arrives if the pointer leaves the window.
+    d.after = tile.previousElementSibling;
+    capture(d);
+  };
+
+  // Moving an element releases its pointer capture; it is taken back so the
+  // release still arrives if the pointer leaves the window.
+  const capture = (d: Drag) => {
     try {
-      tile.setPointerCapture(d.pointer);
+      d.tile.setPointerCapture(d.pointer);
     } catch {}
+  };
+
+  // What comes while a tile is held, as more of the list does near its end,
+  // has the tile where the server does: it goes back to where it is held.
+  const hold = (d: Drag) => {
+    if (!d.tile.isConnected || d.tile.previousElementSibling === d.after) return;
+    if (d.after) d.after.after(d.tile);
+    else d.tile.parentElement?.prepend(d.tile);
+    d.after = d.tile.previousElementSibling;
+    capture(d);
+    follow(d);
   };
 
   const autoscroll = () => {
     cancelAnimationFrame(scrollFrame);
     const d = drag;
     if (!d?.live) return;
+    hold(d);
     const edge = 70;
     const v = d.py < edge ? -(edge - d.py) / 3 : d.py > innerHeight - edge ? (d.py - innerHeight + edge) / 3 : 0;
     if (v) {
@@ -538,9 +577,8 @@ interface Drag {
 
   const start = (d: Drag) => {
     d.live = true;
-    try {
-      d.tile.setPointerCapture(d.pointer);
-    } catch {}
+    d.after = d.tile.previousElementSibling;
+    capture(d);
     const g = grid();
     d.order = g ? $$(".tile", g).map((t) => t.dataset["id"]).join() : "";
     const r = d.tile.getBoundingClientRect();
@@ -559,6 +597,7 @@ interface Drag {
     d.tile.classList.remove("lifted", "dragging");
     const g = grid();
     if (d.live) {
+      hold(d);
       d.tile.animate([{ transform: d.tile.style.transform || "none" }, { transform: "none" }], {
         duration: 140,
         easing: "cubic-bezier(.2,.8,.2,1)",
@@ -568,7 +607,8 @@ interface Drag {
       setTimeout(() => (suppressClick = false), 0);
       const ids = g ? $$(".tile", g).map((t) => t.dataset["id"] ?? "") : [];
       const order = g?.closest<HTMLElement>("[data-order]")?.dataset["order"];
-      if (commit && order && ids.join() !== d.order) {
+      // The list may have grown since, behind an order that is as it was.
+      if (commit && order && !ids.join().startsWith(d.order)) {
         const res = await api("POST", order, { ids });
         if (!res.ok) flash(say("order failed"), true);
       }
@@ -598,6 +638,7 @@ interface Drag {
       armed: !touch,
       live: false,
       order: "",
+      after: null,
     };
     if (touch) drag.timer = setTimeout(lift, 380);
   });

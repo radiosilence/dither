@@ -1,6 +1,6 @@
 {% import "player.html" as player %}
 {% import "macros.html" as m %}
-<div id="viewer-body" class="viewer-body" data-image="{{ id }}"{% if let Some(wash) = wash %} data-wash="{{ wash }}"{% endif %}>
+<div id="viewer-body" class="viewer-body" data-image="{{ id }}" data-place="{{ place.at }}" data-url="{{ self.image_url() }}"{% if let Some(wash) = wash %} data-wash="{{ wash }}"{% endif %}>
   <div class="viewer-bar">
     <span class="text-meta text-muted">{{ __("%{n} of %{total}").with("n", &place.at).with("total", &place.total) }}</span>
     <span class="flex-1"></span>

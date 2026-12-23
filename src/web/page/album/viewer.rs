@@ -98,6 +98,11 @@ impl Viewer {
         Cover::at(&self.album, &self.id)
     }
 
+    /// Where the script asks whether the image is still in the album.
+    fn image_url(&self) -> String {
+        paths::api_image(&self.id)
+    }
+
     fn mover_url(&self) -> String {
         mover::Choose::at(&self.album).ids(&self.id).to_string()
     }

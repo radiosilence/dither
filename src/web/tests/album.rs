@@ -316,7 +316,8 @@ async fn the_selection_sends_the_images_ticked() {
             None,
         )
         .await;
-    assert_eq!(deleted.status, StatusCode::NO_CONTENT);
+    assert_eq!(deleted.status, StatusCode::OK);
+    assert!(deleted.text().contains("dither-done"), "the choice ends");
     assert!(app.state.db.images(&album).await.unwrap().is_empty());
 }
 

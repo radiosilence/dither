@@ -277,9 +277,9 @@ many are shown (`shown`). A link at the end leads to the same page with more
 (askamastar's `more`), which is followed as it comes near, and going back is to
 the same length and place. A phone given thousands at once hears no tap until it
 has laid them out. An order dragged names the images shown, and the rest keep
-theirs after them. The viewer goes on past the last tile, so the script follows
-the link for an image that has none yet, and takes one whose tile has gone for
-deleted. The move sheet lists every album.
+theirs after them. The viewer goes on past the last tile. An image without one is
+further on or was deleted, so the script asks the API, and follows the link for
+one that is further on. The move sheet lists every album.
 
 A page that reconnects having missed a change is sent whole, so what the
 browser alone knows is marked. `askamastar::keep` leaves an element as it is
@@ -294,16 +294,19 @@ dragged.
 
 An action changes something and answers with as little as it can:
 
-- When the page is live and draws what changed, the action leads back to it
-  (`askamastar::Back`, for deleting images), which closes the page's question,
-  or answers with a flash (moving images) or that the choice is over (setting
-  the cover from the selection).
+- When the page is live and draws what changed, the action answers with a flash
+  (moving images), or tells the script that the choice is over (setting the
+  cover from the selection, deleting it) or which image was deleted (in the
+  viewer). Either closes the page's question. It leads to no address: the page
+  may have grown since it was asked, and would be drawn short again.
 - When the page is not live, or the change is in what is kept (the accounts
   page, a password change, the viewer), the action answers with the region it
   changed.
 - When the action makes a page (a new album) or removes the one it is on
   (deleting the album), it redirects. So does
-  deleting an account, which leaves nothing to say that the list does not.
+  deleting an account, which leaves nothing to say that the list does not. One
+  that makes something is a form's, which is sent once: a button that posts
+  sends again when its answer is lost.
 - When it fails, it answers with a status and why, in words, which the page's
   question says if it was asked there, and a flash if not.
 - Fields saved as they are typed (a title, a caption) answer with nothing.
@@ -351,7 +354,9 @@ viewer's one); the kit closes it with a flash if the read fails. Its handler
 answers `kit::Sheet::fill`; a move made
 answers `kit::Sheet::dismiss` and `dither-done` (`album::actions::done`), which the
 script hears to end the viewer and the choice, so a cancel or a failed read
-ends neither. A cover set from the selection answers `dither-done` too.
+ends neither. A cover set from the selection answers `dither-done` too, and so
+does deleting it. Deleting in the viewer answers `dither-deleted`, at which a
+viewer that still shows the image moves on.
 
 Two ids are the morph's identity rather than targets: a caption's
 `caption-<id>`, so text typed into one image's caption is not carried into
