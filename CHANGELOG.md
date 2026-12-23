@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.28.2
+
+### Fixed
+
+- **Going back shows the page at once.** Going back from an album showed the album until the server had answered, and then the list with its covers still to be drawn. The list is there straight away now, where it was left and with its covers, and what has changed on it follows.
+- **Only a real wait is shown.** Every pressed link had the ensō over it at once, also where its page came straight away, which drew a quick page twice and made it look slower. The links in the top bar, and the way back to the albums, have it now where a page takes longer than a quarter of a second, and so does an image that is opened. Everything else shows just the press. Takes askamastar 0.3.5 and koan-kit-web 0.30.0.
+
 ## 0.28.1
 
 ### Fixed
