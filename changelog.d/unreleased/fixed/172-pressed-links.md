@@ -1,0 +1,1 @@
+- **A pressed link shows that its page is on its way.** It fades under the finger, and the ensō turns over it until the page has come. On a slow connection nothing showed that a press had been taken. Takes askamastar 0.3.2 and koan-kit-web 0.29.0.
