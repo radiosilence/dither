@@ -209,16 +209,17 @@
 
   /* ── The viewer ────────────────────────────────────────────────────── */
 
-  /* With no ground of its own, so the picture's wash is behind it, and the page it covers stands aside. */
-  .viewer {
+  /* With no ground of its own, so the picture's wash is behind it, and the page it covers stands aside. The kit's own
+   * viewer is `dialog.viewer`. */
+  .album-viewer {
     @apply m-0 h-dvh max-h-none w-screen max-w-none border-0 bg-transparent p-0 backdrop:bg-transparent;
   }
 
-  body:has(> main .viewer[open]) > :not(.wash, dialog, #kept) {
+  body:has(> main .album-viewer[open]) > :not(.wash, dialog, #kept) {
     @apply invisible;
   }
 
-  body:has(> main .viewer[open]) dialog {
+  body:has(> main .album-viewer[open]) dialog {
     @apply visible;
   }
 

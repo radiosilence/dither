@@ -3930,7 +3930,7 @@
     inset: 0;
   }
 
-  .viewer {
+  .album-viewer {
     border-style: var(--tw-border-style);
     background-color: #0000;
     border-width: 0;
@@ -3942,15 +3942,15 @@
     padding: 0;
   }
 
-  .viewer::backdrop {
+  .album-viewer::backdrop {
     background-color: #0000;
   }
 
-  body:has( > main .viewer[open]) > :not(.wash, dialog, #kept) {
+  body:has( > main .album-viewer[open]) > :not(.wash, dialog, #kept) {
     visibility: hidden;
   }
 
-  body:has( > main .viewer[open]) dialog {
+  body:has( > main .album-viewer[open]) dialog {
     visibility: visible;
   }
 
