@@ -385,13 +385,13 @@ document.addEventListener(
   // Where the grid holds the first of an album, an image without a tile may
   // be further on, so the server is asked. The grid's link to more is followed
   // for one that is, no further than its place in the album.
-  let asking = false;
+  let asking = "";
   const beyond = async (id: string, url: string) => {
-    if (asking) return;
-    asking = true;
+    if (asking === id) return;
+    asking = id;
     const res = await api("GET", url).catch(() => null);
     const album = res?.ok ? text(fields((await answer(res))["image"]), "album") : null;
-    asking = false;
+    if (asking === id) asking = "";
     const now = inViewer();
     if (!now || now.tile || now.id !== id) return;
     if (res?.status === 404 || (album && album !== albumId())) return leave(now);
