@@ -1,0 +1,6 @@
+{% import "macros.html" as m -%}
+{% filter kit::wrap(kit::Link::to(Album::at(id)).id(format!("album-{}", self.id))) %}
+  <span class="album-cover">{% if let Some(src) = cover.as_ref() %}<img src="{{ src }}" alt="" loading="lazy" decoding="async">{% endif %}</span>
+  <span class="album-name{% if title.is_empty() %} untitled{% endif %}">{% if title.is_empty() %}{{ __("untitled") }}{% else %}{{ title }}{% endif %}</span>
+  <span class="text-fine text-muted">{% call m::images(count, size) %}{% endcall %}{% if private %} · {{ __("private") }}{% endif %}</span>
+{% endfilter %}

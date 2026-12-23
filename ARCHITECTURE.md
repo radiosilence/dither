@@ -178,10 +178,9 @@ src/web/state.rs            the state every handler shares
 src/web/layers.rs           counting, preview logging, marked writes, hardening, app-host only
 src/web/client.rs           the host asked for, the client's address, link preview fetchers
 src/web/layout.rs           what every page's layout needs, and the templates' helpers
-src/web/changes.rs          what an open page and the app wait on
 src/web/page.rs             the pages
 src/web/page/<page>.rs      one module per signed-in page
-src/web/page/album/         the album page's viewer and move dialog
+src/web/page/album/         the album page's grid, actions, viewer and move dialog
 src/web/sign.rs             signing in, setting up and joining
 src/web/public/             the public pages, the files, and a video as the player draws it
 src/web/api.rs              the uploader's JSON
@@ -193,8 +192,9 @@ templates/<page>/<part>.html        its parts, and what its actions answer with
 ```
 
 A page's module and its templates carry the name the header and the title give
-it: Albums is `page/albums.rs` and `templates/albums/`. What belongs to a page lives with it: the album page's
-viewer is `page/album/viewer.rs` and `templates/album/viewer/`.
+it: Albums is `page/albums.rs` and `templates/albums/`. What belongs to a page
+lives with it: the album page's viewer is `page/album/viewer.rs` and
+`templates/album/viewer/`.
 
 ### The route table
 
@@ -226,25 +226,48 @@ impl Page for Albums {
     type Cx = Home;          // what it needs of the request, or the answer when it has not that
     type View = AlbumsPage;  // its template, which extends layout.html
     async fn load(&self, cx: &Home) -> Result<AlbumsPage> { … }
-    fn changes(&self, cx: &Home) -> Option<Changes> { … } // for a live page
+    fn changes(&self, cx: &Home) -> Changes { … } // for a live page
 }
 ```
 
 One drawing of it answers a browser loading the address, a link followed in
-place, and an open page whose data changed. Links load in place by themselves;
+place, and an open page that has missed something. Links load in place by themselves;
 one that leads to anything but a page (sign out, the broadcast studio) says
 `rel="external"`. What a page needs of its request is an extractor, and its
 refusal is the answer: `albums::Home` sends someone not signed in to do so, and
 `album::Editor` sends anyone but an album's owner to the page it shares.
 
-A live page waits on a change to its owner's albums or images (`Db::changes`)
-and, for an album, on videos' progress (`jobs::Hub::ticks`). It is loaded and
-drawn again, at most every 250 ms, and compared with what the browser was last
-sent; what differs is sent. The element sent is the smallest one with an `id`
-that holds the difference, so each tile, each album's card and each video's bar
-has one. The wait ends when the server begins to stop or the account changes,
-and the page opens it again, authenticated as things stand. A page never starts
-work: everything it draws is read from the database and the job hub.
+What can change on an open page is a `Topic` (`src/topics.rs`). Each write to
+the database adds the topics it changed as it makes the change, and `Db::exec`
+tells them once the write is done, so no handler has to; `jobs::Hub` tells of a
+job's progress, which is held in memory. What shows something follows its topic
+and is alone in being read, drawn and sent when that changes, at most every
+250 ms:
+
+| Page   | Part       | Element         | Follows                                                | Reads           |
+| ------ | ---------- | --------------- | ------------------------------------------------------ | --------------- |
+| Albums | the page   |                 | `Albums`: which albums there are                       | every card      |
+|        | `CardView` | `album-<album>` | `Album`, `Holds`                                       | its album       |
+|        | `Usage`    | `usage`         | `Albums`, `Usage`                                      | the usage       |
+| Album  | the page   |                 | `Album`: the title, settings and cover                 | the album       |
+|        | `Summary`  | `summary`       | `Holds`: how many images, what they take, hearts       | the album       |
+|        | `Foot`     | `foot`          | `Holds`                                                | the album       |
+|        | `Grid`     | `grid`          | `Images`: which images, their order, which is the cover | every image    |
+|        | `Tile`     | `tile-<image>`  | `Image`: its caption, what came of making it           | its image       |
+|        | `Progress` | `vp-<image>`    | `Progress`                                             | the hub, in memory |
+
+A part is reached without the page around it, so it checks for itself what the
+page checked: that the session still stands (`Session::stands`) and that the
+album is the person's. An open page also follows its account
+(`Session::changed`). When the role or password changes or the account is
+deleted, the page is refused, which ends its stream, and the browser asks for it
+again, authenticated as things stand. Streams end as the server begins to stop
+(`open_until` in `web::router`). A page never starts work: everything it draws
+is read from the database and the job hub.
+
+The app's feed (`api::changes`) says that something of the owner's changed and
+not what, so it waits on `Db::changes`, which names the owner of each write, and
+on `jobs::Hub::ticks`.
 
 An album deleted elsewhere while its page is open is drawn as deleted; asking
 for its address is not found.
@@ -262,14 +285,17 @@ dragged.
 
 An action changes something and answers with as little as it can:
 
-- When the page is live and draws what changed (deleting or moving images,
-  setting the cover's mark), the action answers with nothing, a flash, or the
-  page's question closed (`kit::Confirm::close`).
+- When the page is live and draws what changed, the action leads back to it
+  (`askamastar::Back`, for deleting images), which closes the page's question,
+  or answers with a flash (moving images) or that the choice is over (setting
+  the cover from the selection).
 - When the page is not live, or the change is in what is kept (the accounts
   page, a password change, the viewer), the action answers with the region it
   changed.
-- When the action removes the page (deleting the album), it sends the browser
-  elsewhere (`askama_datastar::go`).
+- When the action removes the page (deleting the album), it redirects. So does
+  deleting an account, which leaves nothing to say that the list does not.
+- When it fails, it answers with a status and why, in words, which the page's
+  question says if it was asked there, and a flash if not.
 - Fields saved as they are typed (a title, a caption) answer with nothing.
 
 A button posts no form, so the image it acts on is in its address, as the
@@ -281,8 +307,9 @@ address, which the script writes from the boxes ticked.
 ### Templates and markup
 
 A page's view is a struct under `#[askamastar::view]`, and any other a struct
-deriving `Template`, each with a file under `templates/`. A view embeds another as `askama_datastar::Html` (rendered with `Draw::draw`),
-which askama writes as markup, and escapes every other value. Nothing builds
+deriving `Template`, each with a file under `templates/`. A view embeds another view or part as it is, and one of the others as
+`askama_datastar::Html` (rendered with `Draw::draw`); askama writes these as
+markup, and escapes every other value. Nothing builds
 markup with `format!`, the one `Html::trusted` is `markdown::html`, a
 sanitiser with its tests, and no template uses `|safe`. A share snippet is a
 template too (`album/viewer/share.html`, `.md`, `.bbcode`), so a caption in
@@ -312,7 +339,7 @@ Dialogs carry ids the buttons that open and close them name (`viewer`,
 script sets its `data-url` from that button's (the images chosen, or the
 viewer's one); the kit closes it with a flash if the read fails. Its handler
 answers `kit::Sheet::fill`; a move made
-answers `kit::Sheet::dismiss` and `dither-done` (`album::done`), which the
+answers `kit::Sheet::dismiss` and `dither-done` (`album::actions::done`), which the
 script hears to end the viewer and the choice, so a cancel or a failed read
 ends neither. A cover set from the selection answers `dither-done` too.
 

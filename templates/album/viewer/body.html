@@ -2,7 +2,7 @@
 {% import "macros.html" as m %}
 <div id="viewer-body" class="viewer-body" data-image="{{ id }}"{% if let Some(wash) = wash %} data-wash="{{ wash }}"{% endif %}>
   <div class="viewer-bar">
-    <span class="text-meta text-muted">{{ __("%{n} of %{total}").with("n", position).with("total", total) }}</span>
+    <span class="text-meta text-muted">{{ __("%{n} of %{total}").with("n", &place.at).with("total", &place.total) }}</span>
     <span class="flex-1"></span>
     {% if progress.is_none() && failure.is_none() %}{{ kit::Button::quiet(__("download")).icon_only(kit::icon::DOWNLOAD).href(file).attr("download", download) }}{% endif %}
     {{ kit::Button::quiet(__p("Button: close the viewer", "close")).icon_only(kit::icon::CLOSE).closes("viewer") }}
@@ -17,8 +17,8 @@
     {% else %}
     <img data-look="{{ look_data(look) }}" src="{{ src }}" width="{{ width }}" height="{{ height }}" alt="{{ alt }}" decoding="async" draggable="false">
     {% endif %}
-    {% if let Some(p) = prev.as_ref() %}{{ kit::Button::over(__("previous image")).icon_only(kit::icon::CHEVRON_LEFT).get(self.view_url(p)).class("nav prev").data("key", "ArrowLeft") }}{% endif %}
-    {% if let Some(n) = next.as_ref() %}{{ kit::Button::over(__("next image")).icon_only(kit::icon::CHEVRON_RIGHT).get(self.view_url(n)).class("nav next").data("key", "ArrowRight") }}{% endif %}
+    {% if let Some(prev) = &place.prev %}{{ kit::Button::over(__("previous image")).icon_only(kit::icon::CHEVRON_LEFT).get(Open::at(prev)).class("nav prev").data("key", "ArrowLeft") }}{% endif %}
+    {% if let Some(next) = &place.next %}{{ kit::Button::over(__("next image")).icon_only(kit::icon::CHEVRON_RIGHT).get(Open::at(next)).class("nav next").data("key", "ArrowRight") }}{% endif %}
   </div>
   <div class="viewer-panel">
     {#- Its own id per image: morphed into the next image's, a textarea that
@@ -36,10 +36,10 @@
     {%- endif %}
     {% endif %}
     <div class="compact flex flex-wrap gap-2">
-      {% if is_cover %}{{ kit::Button::bordered(__("album cover")).disabled(true) }}{% else %}{{ kit::Button::bordered(__("make cover")).post(self.make_cover().to_string()) }}{% endif %}
+      {% if is_cover %}{{ kit::Button::bordered(__("album cover")).disabled(true) }}{% else %}{{ kit::Button::bordered(__("make cover")).post(self.make_cover()) }}{% endif %}
       {{ kit::Button::bordered(__p("Button: move images to another album", "move")).icon(kit::icon::ALBUM).opens("mover").data("mover", self.mover_url()) }}
       {% if tiff %}{{ kit::Button::bordered(__("download TIFF")).icon(kit::icon::DOWNLOAD).href(self.tiff_url()).attr("download", "") }}{% endif %}
-      {{ kit::Button::bordered(__p("Button", "delete")).bad().icon(kit::icon::TRASH).post(self.delete().to_string()).confirm(__n("Delete this image? Links to it stop working. This can't be undone.", "Delete these %{n} images? Links to them stop working. This can't be undone.", 1), __p("Button", "delete")) }}
+      {{ kit::Button::bordered(__p("Button", "delete")).bad().icon(kit::icon::TRASH).post(self.delete()).confirm(__n("Delete this image? Links to it stop working. This can't be undone.", "Delete these %{n} images? Links to them stop working. This can't be undone.", 1), __p("Button", "delete")) }}
     </div>
     {% if !video && !animated && progress.is_none() && failure.is_none() %}
     <div class="effects compact" data-effects="{{ crate::web::paths::effect(id) }}" data-saved="{{ look_data(look) }}" data-error="{{ __("Could not save the effect. Try again.") }}" data-done="{{ __("effect saved") }}">

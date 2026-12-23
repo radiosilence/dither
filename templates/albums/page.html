@@ -17,6 +17,13 @@
   <p class="m-0 text-fine text-muted">{{ __("JPEG, PNG, GIF, WebP or TIFF, up to %{max} each. Where a photo was taken and what took it are removed before anything is stored, except in a TIFF itself, which only you can download.").with("max", self.max_label()) }}</p>
   {% endif %}
 </div>
-{{ list }}
+<div id="albums" class="albums">
+{% for card in cards %}
+  {{ card }}
+{% endfor %}
+{% if cards.is_empty() %}
+  {{ kit::Empty::new(__("No albums yet. Drop some images in to start one.")).class("col-span-full") }}
+{% endif %}
+</div>
 {{ usage }}
 {% endblock %}

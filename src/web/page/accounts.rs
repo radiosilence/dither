@@ -10,15 +10,17 @@
 //! nor deleted (koan-auth's rules), and an admin does not delete themselves
 //! here.
 //!
-//! This page is not live, so every action answers with the regions it
-//! changed: the outcome, and the list when an account changed.
+//! This page is not live. An action whose answer is nowhere else, an invite
+//! link or why a name was refused, draws the outcome and the list if an account
+//! changed. Deleting an account leads to the page.
 
 use askama::Template;
 use askama_datastar::{Html, PatchSignals};
-use askamastar::{Page, get, post, view};
+use askamastar::{Address as _, Page, get, post, view};
 use axum::Extension;
 use axum::extract::State;
-use axum::response::Response;
+use axum::http::StatusCode;
+use axum::response::{Redirect, Response, Result};
 use koan_auth::Role;
 use koan_auth::accounts::AccountError;
 use koan_kit_web as kit;
@@ -133,9 +135,9 @@ struct Outcome {
     shown: Shown,
 }
 
-/// A [`Problem`] in words, as markup for `kit::Confirm::error`.
+/// A [`Problem`] in words, for the page's question.
 #[derive(Template)]
-#[template(path = "accounts/refused.html")]
+#[template(path = "accounts/refused.html", escape = "none")]
 struct Refused {
     problem: Problem,
 }
@@ -175,10 +177,7 @@ impl Page for Accounts {
     type Cx = SignedIn;
     type View = AccountsPage;
 
-    async fn load(
-        &self,
-        (State(state), Extension(session)): &SignedIn,
-    ) -> axum::response::Result<AccountsPage> {
+    async fn load(&self, (State(state), Extension(session)): &SignedIn) -> Result<AccountsPage> {
         Ok(AccountsPage {
             frame: Frame::new(state, session, Name::Accounts),
             outcome: Outcome {
@@ -197,19 +196,11 @@ fn answer(shown: Shown, list: Option<Html>) -> Response {
     askama_datastar::events(events)
 }
 
-/// The answer to a change the page's question asked for: `shown`, and the
-/// accounts with `list`, once the question is closed; a refusal inside the
-/// question, which stays open.
-fn asked(shown: Shown, list: Option<Html>) -> Response {
-    if let Shown::Problem(problem) = shown {
-        return askama_datastar::events([kit::Confirm::error(Refused { problem }.markup()).into()]);
-    }
-    let mut events = vec![
-        kit::Confirm::close().into(),
-        Outcome { shown }.draw().patch().into(),
-    ];
-    events.extend(list.map(|l| l.patch().into()));
-    askama_datastar::events(events)
+/// The answer to a change that was not made, as the question which asked for it
+/// says it.
+fn refused(problem: Problem) -> (StatusCode, String) {
+    let words = Refused { problem }.draw();
+    (StatusCode::UNPROCESSABLE_ENTITY, words.into())
 }
 
 async fn invited(state: &AppState, id: i64, reset: bool) -> AppResult<Shown> {
@@ -263,19 +254,17 @@ pub(in crate::web) async fn reset(
     State(state): State<AppState>,
     Extension(session): Extension<Session>,
     Reset { id }: Reset,
-) -> AppResult<Response> {
+) -> Result<Response> {
     // It would sign them out, with the link shown once the only way back in.
     if id == session.user_id {
-        return Ok(asked(Shown::Problem(Problem::Yourself), None));
+        return Err(refused(Problem::Yourself).into());
     }
-    let shown = match state.db.reset_password(id).await {
-        Ok(user) => {
-            tracing::info!(username = %user.username, by = %session.username, "password reset");
-            invited(&state, id, true).await?
-        }
-        Err(e) => Shown::Problem(problem(e)?),
+    let user = match state.db.reset_password(id).await {
+        Ok(user) => user,
+        Err(e) => return Err(refused(problem(e)?).into()),
     };
-    Ok(asked(shown, None))
+    tracing::info!(username = %user.username, by = %session.username, "password reset");
+    Ok(answer(invited(&state, id, true).await?, None))
 }
 
 pub(in crate::web) async fn set_role(
@@ -298,19 +287,17 @@ pub(in crate::web) async fn delete(
     State(state): State<AppState>,
     Extension(session): Extension<Session>,
     Delete { id }: Delete,
-) -> AppResult<Response> {
+) -> Result<Redirect> {
     if id == session.user_id {
-        return Ok(asked(Shown::Problem(Problem::Yourself), None));
+        return Err(refused(Problem::Yourself).into());
     }
-    let shown = match state.db.delete_account(id).await {
-        Ok(images) => {
-            let count = images.len();
-            state.uploads.jobs.forget(&images).await;
-            crate::store::discard(&state.store, &state.db, images).await;
-            tracing::info!(account = id, images = count, by = %session.username, "account deleted");
-            Shown::Nothing
-        }
-        Err(e) => Shown::Problem(problem(e)?),
+    let images = match state.db.delete_account(id).await {
+        Ok(images) => images,
+        Err(e) => return Err(refused(problem(e)?).into()),
     };
-    Ok(asked(shown, Some(list(&state, &session).await?)))
+    let count = images.len();
+    state.uploads.jobs.forget(&images).await;
+    crate::store::discard(&state.store, &state.db, images).await;
+    tracing::info!(account = id, images = count, by = %session.username, "account deleted");
+    Ok(Accounts::at().redirect())
 }

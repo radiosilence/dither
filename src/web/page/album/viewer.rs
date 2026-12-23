@@ -7,7 +7,7 @@
 //! as an HTML attribute, or as Markdown's link text.
 
 use askama::Template;
-use askamastar::{Action, get};
+use askamastar::{Action, get, view};
 use axum::Extension;
 use axum::body::Body;
 use axum::extract::State;
@@ -15,9 +15,10 @@ use axum::http::header;
 use axum::response::{IntoResponse, Response};
 use koan_kit_web as kit;
 
-use super::{Cover, DeleteImage, mover, view_counts};
+use super::actions::{Cover, DeleteImage};
+use super::{ViewCounts, mover, view_counts};
 use crate::auth::session::Session;
-use crate::db::Status;
+use crate::db::{Place, Status};
 use crate::error::{AppError, AppResult};
 use crate::jobs::Failure;
 use crate::media::{DISPLAY_MAX, fit};
@@ -38,8 +39,7 @@ pub(in crate::web) struct Tiff {
     id: String,
 }
 
-#[derive(Template)]
-#[template(path = "album/viewer/body.html")]
+#[view("album/viewer/body.html")]
 pub(in crate::web) struct Viewer {
     id: String,
     wash: Option<String>,
@@ -51,11 +51,7 @@ pub(in crate::web) struct Viewer {
     look: dither_effects::Look,
     /// The caption's words without its Markdown.
     alt: String,
-    /// Where it falls in the album, from 1.
-    position: usize,
-    total: usize,
-    prev: Option<String>,
-    next: Option<String>,
+    place: Place,
     is_cover: bool,
     links: Links,
     /// The original, to download, and the name it downloads as.
@@ -80,14 +76,10 @@ pub(in crate::web) struct Viewer {
     /// A video asked to be kept as recorded and converted instead, since the
     /// original could not be kept (MP4 cannot hold it, or it did not decode cleanly).
     converted: bool,
-    views: askama_datastar::Html,
+    views: ViewCounts,
 }
 
 impl Viewer {
-    fn view_url(&self, id: &str) -> String {
-        Open::at(id).to_string()
-    }
-
     /// Its own id per image: morphed into the next image's, a textarea that
     /// has been typed in keeps what was typed, whatever the new one holds.
     fn caption_id(&self) -> String {
@@ -217,11 +209,11 @@ fn text(view: &impl Template) -> String {
 }
 
 /// Image `id` in the viewer, if `session`'s.
-pub(in crate::web) async fn region(
+pub(in crate::web) async fn viewer(
     state: &AppState,
     session: &Session,
     id: &str,
-) -> AppResult<askama_datastar::Html> {
+) -> AppResult<Viewer> {
     if !crate::id::valid(id) {
         return Err(AppError::NotFound);
     }
@@ -229,8 +221,8 @@ pub(in crate::web) async fn region(
     if album.owner != session.username {
         return Err(AppError::NotFound);
     }
-    let images = state.db.images(&album.id).await?;
-    let at = images.iter().position(|i| i.id == id).unwrap_or_default();
+    let place = state.db.place(&album.id, id).await?;
+    let place = place.ok_or(AppError::NotFound)?;
     let ext = image.kind.ext();
     let file = paths::original(&image.id, ext);
     let (src, width, height) = if image.display && !image.is_video() {
@@ -242,27 +234,18 @@ pub(in crate::web) async fn region(
     let video = image.is_video();
     let player = (video && image.ready()).then(|| clip(&image));
     let links = links(&state.config.public_url, &image);
-    let cover = album
-        .cover
-        .as_deref()
-        .or(images.first().map(|i| i.id.as_str()));
+    let is_cover = album.cover.as_ref().unwrap_or(&place.first) == id;
     let download = format!("{}.{ext}", image.id);
-    let viewer = Viewer {
-        album: album.id.clone(),
+    Ok(Viewer {
+        album: album.id,
         src,
         width,
         height,
         caption: image.caption.clone(),
         look: image.look,
         alt: crate::markdown::plain(&image.caption),
-        position: at + 1,
-        total: images.len(),
-        prev: at
-            .checked_sub(1)
-            .and_then(|p| images.get(p))
-            .map(|i| i.id.clone()),
-        next: images.get(at + 1).map(|i| i.id.clone()),
-        is_cover: cover == Some(image.id.as_str()),
+        place,
+        is_cover,
         links,
         name: if image.name.is_empty() {
             download.clone()
@@ -283,11 +266,10 @@ pub(in crate::web) async fn region(
             .then(|| state.uploads.jobs.progress(&image.id).unwrap_or(0)),
         failure: image.failure,
         converted: image.converted_from_recorded,
-        views: view_counts(state, &image.id).await?.draw(),
+        views: view_counts(state, &image.id).await?,
         wash: wash_url(&image),
         id: image.id,
-    };
-    Ok(viewer.draw())
+    })
 }
 
 /// The viewer's body, morphed into its dialog.
@@ -295,8 +277,8 @@ pub(in crate::web) async fn view(
     State(state): State<AppState>,
     Extension(session): Extension<Session>,
     Open { id }: Open,
-) -> AppResult<askama_datastar::Html> {
-    region(&state, &session, &id).await
+) -> AppResult<Viewer> {
+    viewer(&state, &session, &id).await
 }
 
 /// The TIFF, its metadata still in it, for the album's owner alone whether or not the album is private.

@@ -53,7 +53,7 @@ impl Db {
         as_recorded: bool,
     ) -> Result<Option<Vec<Upload>>> {
         let (o, album) = (owner.to_string(), album.to_string());
-        self.write_as(owner, move |tx| {
+        self.write_as(owner, move |tx, _| {
             let Some(start) = reserve(tx, &o, &album, files.len())? else {
                 return Ok(None);
             };

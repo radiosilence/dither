@@ -14,7 +14,6 @@
 
 pub mod api;
 pub mod assets;
-mod changes;
 pub mod client;
 mod layers;
 pub mod layout;
@@ -54,23 +53,26 @@ fn app_policy() -> Csp {
 pub fn router(state: AppState) -> Router {
     use page::{account, accounts, album, albums};
 
+    let mut stopping = state.stopping.clone();
+    let stopping = async move { drop(stopping.wait_for(|stopping| *stopping).await) };
+
     // Behind sign-in: the pages and their actions. Albums and an album are
     // outside the session layer, below, since each reads the session itself.
     let actions = Router::new()
         // An album
-        .route(paths::ALBUM_META, post(album::meta))
-        .route(paths::ALBUM_ORDER, post(album::order))
-        .handle(album::cover)
-        .handle(album::cover_chosen)
-        .handle(album::delete)
+        .route(paths::ALBUM_META, post(album::actions::meta))
+        .route(paths::ALBUM_ORDER, post(album::actions::order))
+        .handle(album::actions::cover)
+        .handle(album::actions::cover_chosen)
+        .handle(album::actions::delete)
         .handle(album::mover::mover)
         .handle(album::viewer::view)
         .handle(album::viewer::tiff)
-        .route(paths::EFFECT, post(album::effect))
-        .route(paths::CAPTION, post(album::caption))
+        .route(paths::EFFECT, post(album::actions::effect))
+        .route(paths::CAPTION, post(album::actions::caption))
         .handle(album::mover::move_images)
-        .handle(album::delete_image)
-        .handle(album::delete_chosen)
+        .handle(album::actions::delete_image)
+        .handle(album::actions::delete_chosen)
         // The uploader's JSON
         .route(paths::API_UPLOADS, post(api::begin))
         .route(
@@ -189,5 +191,6 @@ pub fn router(state: AppState) -> Router {
             ),
         )
         .layer(middleware::from_fn_with_state(state.clone(), layers::count))
+        .open_until(stopping)
         .with_state(state)
 }
