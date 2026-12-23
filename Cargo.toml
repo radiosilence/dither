@@ -8,7 +8,7 @@ anyhow = "1.0.104"
 askama = "0.16.1"
 askama_datastar = "0.3.2"
 # The pages: typed addresses, and one drawing for a load, a link followed in place and a live update.
-askamastar = "0.2"
+askamastar = { git = "https://github.com/radiosilence/askamastar", rev = "7ac8552" }
 askama_gettext = { git = "https://github.com/radiosilence/blit", rev = "e59c04abc9d81d6922028974f233f9c408443f99", version = "0.1.0" }
 # Arc rather than Rc in the plural rules' data, so the catalogues can be shared
 # between the server's threads.
@@ -26,8 +26,8 @@ httpdate = "1.0.3"
 # Accounts and signing in, shared with kōan (crates/koan-auth there).
 koan-auth = "0.75.2"
 # The kōan web kit's components and the stylesheet they are drawn with. Its slots take askama_datastar's `Html`, so the
-# two move together: kit 0.24 is askama_datastar 0.3.2.
-koan-kit-web = { version = "0.24.2", features = ["wash"] }
+# two move together: kit 0.28 is askama_datastar 0.3.2.
+koan-kit-web = { git = "https://github.com/radiosilence/koan", rev = "4ad47df60", features = ["wash"] }
 ipnet = "2.12.2"
 image = { version = "0.25.10", default-features = false, features = ["jpeg", "png", "gif", "webp", "tiff"] }
 object_store = { version = "0.14.2", features = ["aws"] }

@@ -1213,6 +1213,7 @@
     padding-left: calc(var(--spacing) * 3);
     font-size: var(--text-control);
     line-height: var(--tw-leading, var(--text-control--line-height));
+    overflow-wrap: anywhere;
     display: block;
   }
 
@@ -1345,7 +1346,7 @@
     --enso-still: url("data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%2279.9 76.6 352.4 352.4%22%3E%3Cpath d=%22M230.3 401.8L222.0 399.7L213.9 397.3L205.8 394.6L198.0 391.4L190.3 387.7L182.8 383.8L175.2 380.0L167.3 376.2L159.4 372.4L151.7 367.8L145.0 362.1L139.7 355.0L135.7 347.0L132.6 338.6L129.7 330.4L126.3 322.6L123.0 314.9L120.2 307.1L118.3 298.9L117.2 290.6L116.3 282.4L114.8 274.3L112.2 266.3L108.8 258.1L105.7 249.4L103.9 240.6L104.0 231.7L106.1 223.0L109.3 214.8L113.0 206.8L116.6 198.8L120.4 191.0L124.8 183.6L130.3 176.8L136.9 171.1L144.2 166.1L151.1 161.2L157.2 155.8L162.4 149.5L167.2 142.4L172.4 135.3L178.4 128.8L185.3 123.6L192.9 119.4L200.8 115.8L208.7 112.1L216.8 108.5L225.1 105.4L233.8 103.8L242.7 104.1L251.6 106.4L260.1 109.7L268.3 112.9L276.3 115.2L284.4 116.6L292.6 117.4L300.9 118.6L309.0 120.8L316.8 123.8L324.5 127.2L332.4 130.4L340.6 133.3L349.2 136.2L357.5 140.0L364.8 145.2L370.6 152.1L374.7 160.2L377.8 168.8L380.7 177.2L383.8 185.2L387.2 192.8L390.4 200.6L392.8 208.6L394.3 216.9L395.1 225.2L396.2 233.3L398.3 241.3L401.3 249.4L404.7 257.8L407.4 266.6L408.3 275.5L407.2 284.3L404.5 292.8L401.0 300.9L397.3 308.8L393.7 316.7L389.6 324.4L384.7 331.5L378.9 337.9L372.5 343.8L366.2 349.4L360.3 355.3L354.8 361.6L349.3 368.0L343.5 374.2L337.0 379.8L329.9 384.6L322.4 388.6L314.6 392.1L306.6 395.1%22 fill=%22none%22 stroke=%22%23000%22 stroke-width=%2248%22 stroke-linejoin=%22round%22%3E%3C/path%3E%3C/svg%3E");
   }
 
-  .busy:is(button, .button, a):after, .spinner, .status.busy:before, details.disclosure > div[aria-busy="true"]:before, .skeleton:after, dialog.sheet > section[aria-busy="true"]:empty:before {
+  .busy:is(button, .button, a):after, form[aria-busy="true"]:not([data-kit-selection]) button[type="submit"]:is(:focus, :not(:has( ~ button[type="submit"]), button[type="submit"] ~ *)):after, .spinner, .status.busy:before, details.disclosure > div[aria-busy="true"]:before, .skeleton:after, dialog.sheet > section[aria-busy="true"]:empty:before {
     vertical-align: -.12em;
     width: .9em;
     height: .9em;
@@ -1358,19 +1359,19 @@
   }
 
   @media (prefers-reduced-motion: reduce) {
-    .busy:is(button, .button, a):after, .spinner, .status.busy:before, details.disclosure > div[aria-busy="true"]:before, .skeleton:after, dialog.sheet > section[aria-busy="true"]:empty:before {
+    .busy:is(button, .button, a):after, form[aria-busy="true"]:not([data-kit-selection]) button[type="submit"]:is(:focus, :not(:has( ~ button[type="submit"]), button[type="submit"] ~ *)):after, .spinner, .status.busy:before, details.disclosure > div[aria-busy="true"]:before, .skeleton:after, dialog.sheet > section[aria-busy="true"]:empty:before {
       -webkit-mask-image: var(--enso-still);
       -webkit-mask-image: var(--enso-still);
       mask-image: var(--enso-still);
     }
   }
 
-  .busy:is(button, .button, a):after {
+  .busy:is(button, .button, a):after, form[aria-busy="true"]:not([data-kit-selection]) button[type="submit"]:is(:focus, :not(:has( ~ button[type="submit"]), button[type="submit"] ~ *)):after {
     content: "";
     margin-inline-start: .45em;
   }
 
-  .busy:is(button, .button) {
+  .busy:is(button, .button), form[aria-busy="true"]:not([data-kit-selection]) button[type="submit"]:is(:focus, :not(:has( ~ button[type="submit"]), button[type="submit"] ~ *)) {
     cursor: progress;
   }
 
@@ -2224,7 +2225,7 @@
     margin: 0;
   }
 
-  #kit-confirm-error {
+  dialog.sheet > .notice {
     margin-inline: calc(var(--spacing) * 4);
     margin-top: 0;
   }
@@ -2466,6 +2467,263 @@
     line-height: var(--tw-leading, var(--text-meta--line-height));
   }
 
+  .strip {
+    container-type: inline-size;
+  }
+
+  .strip > header {
+    justify-content: space-between;
+    align-items: center;
+    gap: calc(var(--spacing) * 3);
+    display: flex;
+  }
+
+  .strip > header > .turns {
+    gap: var(--spacing);
+    flex: none;
+    display: flex;
+  }
+
+  .strip > header > .turns[hidden] {
+    display: none;
+  }
+
+  @media (pointer: coarse) {
+    .strip > header > .turns {
+      display: none;
+    }
+  }
+
+  .strip > ul {
+    --strip-tile: 100cqw;
+    overscroll-behavior-x: contain;
+    margin: 0 calc(-1 * var(--strip-gutter, 16px));
+    padding: 0 var(--strip-gutter, 16px);
+    scroll-padding-inline: var(--strip-gutter, 16px);
+    scroll-snap-type: x proximity;
+    scrollbar-width: none;
+    gap: 18px;
+    list-style-type: none;
+    display: flex;
+    overflow-x: auto;
+  }
+
+  @container (min-width: 338px) {
+    .strip > ul {
+      --strip-tile: calc((100cqw - 18px) / 2);
+    }
+  }
+
+  @container (min-width: 516px) {
+    .strip > ul {
+      --strip-tile: calc((100cqw - 36px) / 3);
+    }
+  }
+
+  @container (min-width: 694px) {
+    .strip > ul {
+      --strip-tile: calc((100cqw - 54px) / 4);
+    }
+  }
+
+  @container (min-width: 872px) {
+    .strip > ul {
+      --strip-tile: calc((100cqw - 72px) / 5);
+    }
+  }
+
+  @container (min-width: 1050px) {
+    .strip > ul {
+      --strip-tile: calc((100cqw - 90px) / 6);
+    }
+  }
+
+  @container (min-width: 1228px) {
+    .strip > ul {
+      --strip-tile: calc((100cqw - 108px) / 7);
+    }
+  }
+
+  @container (min-width: 1406px) {
+    .strip > ul {
+      --strip-tile: calc((100cqw - 126px) / 8);
+    }
+  }
+
+  @container (min-width: 1584px) {
+    .strip > ul {
+      --strip-tile: calc((100cqw - 144px) / 9);
+    }
+  }
+
+  @container (min-width: 1762px) {
+    .strip > ul {
+      --strip-tile: calc((100cqw - 162px) / 10);
+    }
+  }
+
+  @container (min-width: 1940px) {
+    .strip > ul {
+      --strip-tile: calc((100cqw - 180px) / 11);
+    }
+  }
+
+  @container (min-width: 2118px) {
+    .strip > ul {
+      --strip-tile: calc((100cqw - 198px) / 12);
+    }
+  }
+
+  .strip > ul > li {
+    width: var(--strip-tile);
+    scroll-snap-align: start;
+    flex: none;
+  }
+
+  .strip > ul > li > button {
+    border-style: var(--tw-border-style);
+    background-color: #0000;
+    border-width: 0;
+    width: 100%;
+    height: auto;
+    padding: 0;
+  }
+
+  .strip > ul > li :is(img, .artwork) {
+    aspect-ratio: 1;
+    object-fit: cover;
+    width: 100%;
+  }
+
+  dialog.viewer {
+    border-style: var(--tw-border-style);
+    background-color: var(--bg);
+    border-width: 0;
+    width: 100%;
+    max-width: none;
+    height: 100%;
+    max-height: none;
+    margin: 0;
+    position: fixed;
+    inset: 0;
+    overflow: hidden;
+  }
+
+  @supports (color: color-mix(in lab, red, red)) {
+    dialog.viewer {
+      background-color: color-mix(in oklab, var(--bg) 95%, transparent);
+    }
+  }
+
+  dialog.viewer {
+    padding: 0;
+  }
+
+  dialog.viewer > ul {
+    overscroll-behavior: contain;
+    scroll-snap-type: x mandatory;
+    scrollbar-width: none;
+    width: 100%;
+    height: 100%;
+    margin: 0;
+    padding: 0;
+    list-style-type: none;
+    display: flex;
+    overflow-x: auto;
+  }
+
+  dialog.viewer > ul > li {
+    scroll-snap-align: start;
+    scroll-snap-stop: always;
+    flex: none;
+    place-items: center;
+    width: 100%;
+    height: 100%;
+    display: grid;
+    position: relative;
+  }
+
+  dialog.viewer li[data-shown] > .spinner {
+    display: none;
+  }
+
+  dialog.viewer li:not([data-shown]) figcaption {
+    visibility: hidden;
+  }
+
+  dialog.viewer > .said {
+    clip-path: inset(50%);
+    white-space: nowrap;
+    border-width: 0;
+    width: 1px;
+    height: 1px;
+    margin: -1px;
+    padding: 0;
+    position: absolute;
+    overflow: hidden;
+  }
+
+  dialog.viewer figure {
+    justify-items: center;
+    gap: calc(var(--spacing) * 3);
+    max-width: 100%;
+    padding-inline: calc(var(--spacing) * 12);
+    margin: 0;
+    display: grid;
+  }
+
+  @media not all and (min-width: 40rem) {
+    dialog.viewer figure {
+      padding-inline: 0;
+    }
+  }
+
+  dialog.viewer img {
+    object-fit: contain;
+    max-width: 100%;
+    height: auto;
+    max-height: calc(100dvh - 9rem);
+  }
+
+  dialog.viewer figcaption {
+    max-width: 100%;
+    padding-inline: calc(var(--spacing) * 4);
+    text-align: center;
+    font-size: var(--text-meta);
+    line-height: var(--tw-leading, var(--text-meta--line-height));
+    overflow-wrap: anywhere;
+    color: var(--muted);
+  }
+
+  dialog.viewer > button {
+    position: absolute;
+  }
+
+  dialog.viewer > .close {
+    top: max(.5rem, env(safe-area-inset-top));
+    right: .5rem;
+  }
+
+  dialog.viewer > :is(.back, .on) {
+    --tw-translate-y: calc(calc(1 / 2 * 100%) * -1);
+    translate: var(--tw-translate-x) var(--tw-translate-y);
+    top: 50%;
+  }
+
+  @media (pointer: coarse) {
+    dialog.viewer > :is(.back, .on) {
+      display: none;
+    }
+  }
+
+  dialog.viewer > .back {
+    left: .25rem;
+  }
+
+  dialog.viewer > .on {
+    right: .25rem;
+  }
+
   .section-title {
     margin-top: calc(var(--spacing) * 4);
     margin-bottom: calc(var(--spacing) * 3);
@@ -2551,6 +2809,14 @@
 
   .badge.over.accent {
     background-color: var(--bg);
+  }
+
+  .stars {
+    vertical-align: middle;
+    color: var(--strong);
+    flex: none;
+    align-items: center;
+    display: inline-flex;
   }
 
   .artwork {

@@ -321,8 +321,8 @@ impl Page for Album {
         })))
     }
 
-    fn changes(&self, Editor { state, session }: &Editor) -> Option<Changes> {
-        Some(changes::pages(state, session, true))
+    fn changes(&self, Editor { state, session }: &Editor) -> Changes {
+        changes::pages(state, session, true)
     }
 }
 

@@ -139,7 +139,7 @@ impl Page for Albums {
         })
     }
 
-    fn changes(&self, Home { state, session }: &Home) -> Option<Changes> {
-        Some(changes::pages(state, session, false))
+    fn changes(&self, Home { state, session }: &Home) -> Changes {
+        changes::pages(state, session, false)
     }
 }

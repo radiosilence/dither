@@ -7,9 +7,8 @@
 <script type="module" src="{{ player_js_url() }}"></script>
 {% endblock %}
 {% block body %}
-{#- `selecting` is the script's, and stays as a page is drawn again. `data-reopen-url` is how the flash knows the page's own
-    stream, which reopens by itself, from what somebody pressed. #}
-<body class="app"{{ askamastar::body() }} data-preserve-attr="class" data-reopen-url="/" data-albums-api="{{ crate::web::paths::API_ALBUMS }}" data-max-upload="{{ frame.shell.max_upload }}"{% if let Some(max) = frame.shell.max_video %} data-max-video="{{ max }}"{% endif %} data-chunk="{{ frame.shell.chunk }}">
+{#- `selecting` is the script's, and stays as a page is drawn again. #}
+<body class="app"{{ askamastar::body() }} data-preserve-attr="class" data-albums-api="{{ crate::web::paths::API_ALBUMS }}" data-max-upload="{{ frame.shell.max_upload }}"{% if let Some(max) = frame.shell.max_video %} data-max-video="{{ max }}"{% endif %} data-chunk="{{ frame.shell.chunk }}">
 {{ frame.wash }}
 {{ kit::SkipLink::new(__("skip to content"), "main") }}
 {% filter kit::wrap(kit::TopBar::new("dïther", crate::web::page::albums::Albums::at().to_string()).home_label(__("dïther: your albums")).id("header").release(kit::Release::new("dïther", frame.version(), "https://github.com/radiosilence/dither"))) %}

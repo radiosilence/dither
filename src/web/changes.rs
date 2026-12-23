@@ -58,7 +58,7 @@ pub(super) fn pages(s: &AppState, session: &Session, progress: bool) -> askamast
         sources.next().await?;
         Some(((), sources))
     })
-    .boxed()
+    .into()
 }
 
 impl Sources {
