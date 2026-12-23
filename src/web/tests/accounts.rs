@@ -209,4 +209,6 @@ async fn a_readonly_account_sees_and_changes_nothing() {
         .write("POST", "/api/albums", json!({}), Some(&ann))
         .await;
     assert_eq!(write.status, StatusCode::FORBIDDEN);
+    let made = app.submit("/albums", &[], Some(&ann)).await;
+    assert_eq!(made.status, StatusCode::FORBIDDEN);
 }

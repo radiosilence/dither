@@ -113,15 +113,7 @@
     @apply grid content-start gap-1;
   }
 
-  .album-cover {
-    @apply mb-1 block aspect-square overflow-hidden bg-surface;
-  }
-
-  .album-cover img {
-    @apply size-full object-cover;
-  }
-
-  .card:hover .album-cover img {
+  .albums > .card:hover .artwork > img {
     @apply opacity-90;
   }
 
@@ -229,6 +221,11 @@
 
   .viewer-body:empty {
     @apply block;
+  }
+
+  /* It opens at the press, before its image has been read. */
+  .viewer-body:not(:empty) + .spinner {
+    @apply hidden;
   }
 
   .viewer-bar {

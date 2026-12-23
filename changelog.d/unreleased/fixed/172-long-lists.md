@@ -1,0 +1,1 @@
+- **Albums and an album's page answer at once on a phone, however long the list.** Both drew everything there was, and a phone heard no tap for a second or more while it laid out thousands. They open on the first 60 albums or 120 images and grow as they are scrolled, and going back is to the same place.

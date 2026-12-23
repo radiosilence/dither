@@ -68,7 +68,7 @@ async fn nobody_reaches_someone_elses_album() {
             Some(&bob),
         )
         .await;
-    assert_eq!(deleted.status, StatusCode::NO_CONTENT);
+    assert_eq!(deleted.status, StatusCode::OK);
     // Everything is still where it was.
     assert_eq!(app.get(&format!("/{id}.jpg")).await.status, StatusCode::OK);
     assert_eq!(
@@ -85,6 +85,16 @@ async fn a_new_album_names_where_its_uploads_go() {
     let answer = made.json();
     let id = answer["id"].as_str().unwrap();
     assert_eq!(answer["uploads"], format!("/api/albums/{id}/uploads"));
+}
+
+#[tokio::test]
+async fn making_an_album_leads_to_it() {
+    let app = app().await;
+    let made = app.post("/albums", json!({})).await;
+    assert_eq!(made.status, StatusCode::SEE_OTHER);
+    let page = app.get(made.header("location")).await;
+    assert_eq!(page.status, StatusCode::OK);
+    assert!(page.text().contains("Nothing here yet."));
 }
 
 #[tokio::test]
@@ -306,7 +316,8 @@ async fn the_selection_sends_the_images_ticked() {
             None,
         )
         .await;
-    assert_eq!(deleted.status, StatusCode::NO_CONTENT);
+    assert_eq!(deleted.status, StatusCode::OK);
+    assert!(deleted.text().contains("dither-done"), "the choice ends");
     assert!(app.state.db.images(&album).await.unwrap().is_empty());
 }
 

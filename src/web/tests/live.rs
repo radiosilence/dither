@@ -127,6 +127,54 @@ async fn a_change_to_one_image_reads_and_sends_that_one() {
     assert!(!change.contains("tile"), "{change}");
 }
 
+/// A page has the first of a long list, says how long the whole is, and leads to more of it.
+#[tokio::test]
+async fn a_long_list_is_drawn_from_its_start() {
+    let app = app().await;
+    let db = &app.state.db;
+    let mut album = String::new();
+    for _ in 0..61 {
+        album = db.create_album("dev", "").await.unwrap().id;
+    }
+    let images = held(&app, &album, Kind::Jpeg, 120).await;
+    let drawn = async |uri: &str, each: &str| {
+        let page = app.get(uri).await.text();
+        let more = page.split_once("\" data-visit=\"more\"").map(|(to, _)| {
+            let (_, href) = to.rsplit_once("href=\"").unwrap();
+            href.to_owned()
+        });
+        (page.matches(each).count(), more, page)
+    };
+    let (cards, more, page) = drawn("/", "id=\"album-").await;
+    assert_eq!((cards, more.as_deref()), (60, Some("/?shown=120")));
+    assert!(page.contains("61 albums · 120 images"), "{page}");
+    let (cards, more, _) = drawn("/?shown=120", "id=\"album-").await;
+    assert_eq!((cards, more), (61, None));
+
+    let uri = format!("/albums/{album}");
+    let tile = "<div id=\"tile-";
+    let (tiles, more, _) = drawn(&uri, tile).await;
+    assert_eq!((tiles, more), (120, None));
+    // One that comes after the last drawn has the page lead to it.
+    let mut stream = open(&app, &uri, "another").await;
+    sent(&mut stream).await.unwrap();
+    let last = held(&app, &album, Kind::Jpeg, 1).await.remove(0);
+    let mut change = String::new();
+    while !change.contains("more-images") {
+        change.push_str(&sent(&mut stream).await.unwrap());
+    }
+    assert!(
+        !change.contains(&last) && !change.contains(&images[0]),
+        "{change}"
+    );
+    let further = format!("{uri}?shown=240");
+    let (tiles, more, _) = drawn(&uri, tile).await;
+    assert_eq!((tiles, more.as_ref()), (120, Some(&further)));
+    let (tiles, more, page) = drawn(&further, tile).await;
+    assert_eq!((tiles, more), (121, None));
+    assert!(page.contains(&last));
+}
+
 /// Of a person's albums, the one that changed is the one read and sent.
 #[tokio::test]
 async fn a_change_to_one_album_reads_and_sends_that_one() {
@@ -205,7 +253,8 @@ async fn an_open_page_is_told_of_every_change() {
 
     let delete = format!("/images/{}/delete", ids[1]);
     let deleted = app.post(&delete, json!({})).await;
-    assert_eq!(deleted.status, StatusCode::NO_CONTENT);
+    assert_eq!(deleted.status, StatusCode::OK);
+    assert!(deleted.text().contains("dither-deleted") && deleted.text().contains(&ids[1]));
     told(&mut edited, &["1 image", &ids[1]]).await;
     told(&mut listed, &["1 image", "id=\"usage\""]).await;
 

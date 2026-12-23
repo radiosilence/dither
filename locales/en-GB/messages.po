@@ -1078,6 +1078,11 @@ msgctxt "Group of picture effects: television and the web"
 msgid "on air"
 msgstr ""
 
+#: templates/album/grid.html templates/albums/page.html
+msgctxt "Link: more of the list"
+msgid "more"
+msgstr ""
+
 #: templates/album/tile.html
 msgctxt "Mark on an animated image"
 msgid "gif"
