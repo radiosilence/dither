@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.28.1
+
+### Fixed
+
+- **Albums and an album's page answer at once on a phone, however long the list.** Both drew everything there was, and a phone heard no tap for a second or more while it laid out thousands. They open on the first 60 albums or 120 images and grow as they are scrolled, and going back is to the same place.
+- **A pressed link shows that its page is on its way.** It fades under the finger, and the ensō turns over it until the page has come, on an album's cover as on a tab. So does *new album*, and an album's image opens on the ensō where the screen was blank until it came. On a slow connection nothing showed that a press had been taken. An album without a cover now has the ensō standing in its place, where it had an empty square, as the tiles of an album have it. Takes askamastar 0.3.2 and koan-kit-web 0.29.0.
+- **A press that nothing answers says so, and is sent once.** Where the connection failed as an account was made or a password changed, the form stopped turning and the page said nothing. Any other button was sent again and again, and a change could be made twice. The first failure is said at once now, inside the question if that is where it was pressed. Takes askamastar 0.3.3 and koan-kit-web 0.29.1.
+
+### Internal
+
+- **askamastar 0.3.1.** It keeps what somebody is typing in a form as another window's change of the same thing arrives. An album's title and description and an image's caption are saved as they are typed, and an open page never wrote over them, so nothing looks different.
+- **Git hooks shared from repo-tools.** `hk.pkl` replaces `lefthook.yml` and amends the hooks every Rust repository uses, so a fix to them reaches this one without a pull request. Commits now set unstaged changes aside while formatting, and check staged workflows and scripts with actionlint and shellcheck. Run `mise run setup:hooks` to install them.
+
 ## 0.28.0
 
 ### Changed
