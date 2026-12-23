@@ -16,7 +16,7 @@
 
 use askama::Template;
 use askama_datastar::{Html, PatchSignals};
-use askamastar::{Page, get, post, view};
+use askamastar::{Address as _, Page, get, post, view};
 use axum::Extension;
 use axum::extract::State;
 use axum::http::StatusCode;
