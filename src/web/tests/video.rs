@@ -273,7 +273,7 @@ async fn a_video_deleted_while_it_is_made_stops_and_leaves_nothing() {
         "transcoding, and not yet done"
     );
     let gone = app.post(&format!("/images/{id}/delete"), json!({})).await;
-    assert_eq!(gone.status, StatusCode::NO_CONTENT, "{}", gone.text());
+    assert_eq!(gone.status, StatusCode::OK, "{}", gone.text());
     assert!(videos.progress(&id).is_none());
     // The worker stops, and tidies what it was working in, and the upload
     // goes from the store.
