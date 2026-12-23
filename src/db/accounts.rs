@@ -39,20 +39,28 @@ impl Db {
     /// Run `f` in a transaction that takes the write lock up front, committed
     /// only if `f` succeeds, so an account's change and dither's own land
     /// together or not at all.
+    ///
+    /// `changes` is the account that has been there already, whose open pages
+    /// are to end. koan-auth announces that as the row is written, when a page
+    /// that loads still finds the account as it was, so it is announced again
+    /// after the commit.
     async fn account_write<T, F>(
         &self,
-        announce: Announce,
+        changes: Option<i64>,
         f: F,
     ) -> std::result::Result<T, AccountError>
     where
         T: Send + 'static,
         F: FnOnce(&rusqlite::Transaction) -> std::result::Result<T, AccountError> + Send + 'static,
     {
-        self.exec(announce, move |c, _| {
+        self.exec(Announce::Writes, move |c, _| {
             let tx = c.transaction_with_behavior(TransactionBehavior::Immediate)?;
             let out = f(&tx);
             if out.is_ok() {
                 tx.commit()?;
+                if let Some(id) = changes {
+                    koan_auth::changes::account_changed(id);
+                }
             }
             Ok(out)
         })
@@ -131,7 +139,7 @@ impl Db {
         ttl: Duration,
     ) -> std::result::Result<(UserRow, String), AccountError> {
         let (username, password) = (username.to_string(), password.to_string());
-        self.account_write(Announce::Writes, move |tx| {
+        self.account_write(None, move |tx| {
             let id = accounts::create_first_admin(tx, &username, &password)?;
             let secret = open_session(tx, id, ttl)?;
             Ok((existing(tx, id)?, secret))
@@ -147,7 +155,7 @@ impl Db {
         role: Role,
     ) -> std::result::Result<UserRow, AccountError> {
         let username = username.to_string();
-        self.account_write(Announce::Writes, move |tx| {
+        self.account_write(None, move |tx| {
             let made = accounts::create_account(tx, &username, role)?;
             existing(tx, made.id)
         })
@@ -196,8 +204,9 @@ impl Db {
         password: &str,
         ttl: Duration,
     ) -> std::result::Result<(UserRow, String), AccountError> {
+        let id = self.invited(token, public_pem.clone()).await?.id;
         let (token, password) = (token.to_string(), password.to_string());
-        self.account_write(Announce::Writes, move |tx| {
+        self.account_write(Some(id), move |tx| {
             let user = koan_auth::invite::invited(tx, &public_pem, &token)?;
             // A new password ends every session the account had.
             accounts::set_password(tx, &user.username, Some(&password))?;
@@ -228,7 +237,7 @@ impl Db {
             secret.to_string(),
             password.to_string(),
         );
-        self.account_write(Announce::Writes, move |tx| {
+        self.account_write(Some(id), move |tx| {
             let user = existing(tx, id)?;
             let holder = koan_auth::sessions::holder(tx, &secret)?;
             if user.password_hash != checked_hash || holder.is_none_or(|h| h.id != id) {
@@ -243,7 +252,7 @@ impl Db {
     /// Give the account `id` a password nobody is told, which signs it out
     /// everywhere and withdraws its invites: its next invite sets one.
     pub async fn reset_password(&self, id: i64) -> std::result::Result<UserRow, AccountError> {
-        self.account_write(Announce::Writes, move |tx| {
+        self.account_write(Some(id), move |tx| {
             let user = existing(tx, id)?;
             accounts::set_password(tx, &user.username, None)?;
             Ok(user)
@@ -257,7 +266,7 @@ impl Db {
         id: i64,
         role: Role,
     ) -> std::result::Result<UserRow, AccountError> {
-        self.account_write(Announce::Writes, move |tx| {
+        self.account_write(Some(id), move |tx| {
             let user = existing(tx, id)?;
             accounts::set_role(tx, &user.username, role)?;
             Ok(user)
@@ -271,7 +280,7 @@ impl Db {
     pub async fn delete_account(&self, id: i64) -> std::result::Result<Vec<String>, AccountError> {
         // Its own pages end with its sessions (koan-auth's account changes),
         // so no one's are told to redraw.
-        self.account_write(Announce::Writes, move |tx| {
+        self.account_write(Some(id), move |tx| {
             let o = existing(tx, id)?.username;
             let images = tx
                 .prepare(
@@ -312,6 +321,22 @@ mod tests {
         assert!(db.holder(&secret).await.unwrap().is_none());
         let lapsed = db.open_session(ann.id, Duration::ZERO).await.unwrap();
         assert!(db.holder(&lapsed).await.unwrap().is_none());
+    }
+
+    /// A page that loads between a change and its commit reads the account as it
+    /// was, so it has to be told once more.
+    #[tokio::test]
+    async fn a_change_is_announced_once_it_can_be_read() {
+        use futures_util::FutureExt as _;
+        use koan_auth::changes::{account_changed_since, account_mark};
+        let db = Db::temp().await;
+        let bob = db.create_account("bob", Role::User).await.unwrap().id;
+        let demoted = db.account_write(Some(bob), |tx| {
+            accounts::set_role(tx, "bob", Role::Readonly)?;
+            Ok(account_mark())
+        });
+        let loaded = demoted.await.unwrap();
+        assert!(account_changed_since(bob, loaded).now_or_never().is_some());
     }
 
     #[tokio::test]
