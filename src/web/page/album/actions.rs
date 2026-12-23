@@ -24,7 +24,6 @@ use crate::web::layout::Draw;
 #[post("/albums/{id}/cover")]
 pub(in crate::web) struct CoverChosen {
     id: String,
-    #[default(Vec::new())]
     ids: Vec<String>,
 }
 
@@ -43,7 +42,6 @@ pub(in crate::web) struct Delete {
 /// Deleting the images ticked in the selection.
 #[post("/images/delete")]
 pub(in crate::web) struct DeleteChosen {
-    #[default(Vec::new())]
     ids: Vec<String>,
 }
 
