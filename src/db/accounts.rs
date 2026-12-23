@@ -330,7 +330,7 @@ mod tests {
         use futures_util::FutureExt as _;
         use koan_auth::changes::{account_changed_since, account_mark};
         let db = Db::temp().await;
-        let bob = db.create_account("bob", Role::User).await.unwrap().id;
+        let bob = db.account_named("bob").await.unwrap().unwrap().id;
         let demoted = db.account_write(Some(bob), |tx| {
             accounts::set_role(tx, "bob", Role::Readonly)?;
             Ok(account_mark())
