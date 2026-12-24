@@ -3,7 +3,11 @@
 {% block main %}
 <div class="flex items-baseline justify-between gap-4">
   <h1>{{ __("albums") }}</h1>
-  {% if broadcasts %}{{ kit::Button::quiet(__("live broadcast")).href(crate::web::paths::BROADCAST).attr("rel", "external") }}{% endif %}
+  {% if broadcasts %}{{
+      kit::Button::quiet(__("live broadcast"))
+          .href(crate::web::paths::BROADCAST)
+          .attr("rel", "external")
+  }}{% endif %}
   {{ kit::Button::quiet(__("new album")).icon(kit::icon::PLUS).post(New::at()) }}
 </div>
 {#- The box ticked is remembered by the browser. #}
@@ -11,10 +15,32 @@
   {{ kit::Button::primary(__("choose images")).data("pick", "") }}
   <p class="m-0 text-meta text-muted">{{ __("or drop them anywhere, or paste. Each batch becomes an album.") }}</p>
   {% if frame.shell.max_video.is_some() %}
-  <p class="m-0 text-fine text-muted">{{ __("JPEG, PNG, GIF, WebP or TIFF up to %{max} each, and videos up to %{video}. Where a photo or video was taken and what took it are removed before anything is stored, except in a TIFF itself, which only you can download.").with("max", self.max_label()).with("video", self.max_video_label()) }}</p>
-  {{ kit::Check::new("as-recorded", __("keep videos as recorded")).class("text-fine").attr("title", __("Otherwise a video is converted to H.264 at its own size, which plays everywhere.")).data("as-recorded", "").datastar("init", "window.dither?.remember(el)") }}
+  <p class="m-0 text-fine text-muted">{{
+      __(
+          "JPEG, PNG, GIF, WebP or TIFF up to %{max} each, and videos up to %{video}. Where a photo or video was taken and what took it are removed before anything is stored, except in a TIFF itself, which only you can download.",
+      )
+      .with("max", self.max_label())
+      .with("video", self.max_video_label())
+  }}</p>
+  {{
+      kit::Check::new("as-recorded", __("keep videos as recorded"))
+          .class("text-fine")
+          .attr(
+              "title",
+              __(
+                  "Otherwise a video is converted to H.264 at its own size, which plays everywhere.",
+              ),
+          )
+          .data("as-recorded", "")
+          .datastar("init", "window.dither?.remember(el)")
+  }}
   {% else %}
-  <p class="m-0 text-fine text-muted">{{ __("JPEG, PNG, GIF, WebP or TIFF, up to %{max} each. Where a photo was taken and what took it are removed before anything is stored, except in a TIFF itself, which only you can download.").with("max", self.max_label()) }}</p>
+  <p class="m-0 text-fine text-muted">{{
+      __(
+          "JPEG, PNG, GIF, WebP or TIFF, up to %{max} each. Where a photo was taken and what took it are removed before anything is stored, except in a TIFF itself, which only you can download.",
+      )
+      .with("max", self.max_label())
+  }}</p>
   {% endif %}
 </div>
 <div id="albums" class="@container">
@@ -23,7 +49,9 @@
   {{ card }}
 {% endfor %}
 {% if first.is_empty() %}
-  {{ kit::Empty::new(__("No albums yet. Drop some images in to start one.")).class("col-span-full") }}
+  {{
+      kit::Empty::new(__("No albums yet. Drop some images in to start one.")).class("col-span-full")
+  }}
 {% endif %}
 </div>
 <div{{ askamastar::rest("rest") }}>{% for cards in rest.chunks(PIECE) %}<div class="albums{% if loop.last %} last{% endif %}">{% for card in cards %}{{ card }}{% endfor %}</div>{% endfor %}</div>

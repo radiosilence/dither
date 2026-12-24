@@ -2,17 +2,72 @@
 {#- What is typed or ticked here is saved as it changes, and is the browser's until the page is left. It is named for the
     album, or what is typed for one would be in the next one's field. #}
 <div{{ askamastar::keep(format!("edit-{}", self.id)) }}>
-<div class="album-head" data-album="{{ id }}" data-uploads="{{ self.uploads_url() }}">
-  {{ kit::Input::text("title").value(title).placeholder(__("untitled")).label(__("title")).autocomplete("off").attr("maxlength", title_max()).attr("spellcheck", "false").heading().data("url", self.meta_url()).datastar("on:input__debounce.500ms", "@post(el.dataset.url, {payload: {title: el.value}})") }}
-  {{ kit::Textarea::new("description").value(description).rows(1).placeholder(__("Add a description")).label(__("description")).attr("maxlength", text_max()).inline().data("url", self.meta_url()).datastar("on:input__debounce.700ms", "@post(el.dataset.url, {payload: {description: el.value}})") }}
-</div>
-<div class="controls mt-5 items-center">
-  {{ kit::CopyField::new(__("link to this album"), share, __("copy link")).copied(__p("A copy button, after copying", "copied")).name("share").grows() }}
-  {{ kit::Button::bordered(__p("Button: open the album's public page", "open")).icon(kit::icon::OPEN_EXTERNAL).href(share).attr("target", "_blank").attr("rel", "noopener") }}
-  {#- A change bubbles from the box to its label, where the kit puts the attributes. #}
-  {{ kit::Check::new("private", __("private")).checked(private).class("ml-2").data("url", self.meta_url()).datastar("on:change", "@post(el.dataset.url, {payload: {private: evt.target.checked}})") }}
-  {{ kit::Check::new("accepts-hearts", __("allow hearts")).checked(accepts_hearts).data("url", self.meta_url()).datastar("on:change", "@post(el.dataset.url, {payload: {accepts_hearts: evt.target.checked}})") }}
-</div>
+  <div class="album-head" data-album="{{ id }}" data-uploads="{{ self.uploads_url() }}">
+    {{
+        kit::Input::text("title")
+            .value(title)
+            .placeholder(__("untitled"))
+            .label(__("title"))
+            .autocomplete("off")
+            .attr("maxlength", title_max())
+            .attr("spellcheck", "false")
+            .heading()
+            .data("url", self.meta_url())
+            .datastar(
+                "on:input__debounce.500ms",
+                "@post(el.dataset.url, {payload: {title: el.value}})",
+            )
+    }}
+    {{
+        kit::Textarea::new("description")
+            .value(description)
+            .rows(1)
+            .placeholder(__("Add a description"))
+            .label(__("description"))
+            .attr("maxlength", text_max())
+            .inline()
+            .data("url", self.meta_url())
+            .datastar(
+                "on:input__debounce.700ms",
+                "@post(el.dataset.url, {payload: {description: el.value}})",
+            )
+    }}
+  </div>
+  <div class="controls mt-5 items-center">
+    {{
+        kit::CopyField::new(__("link to this album"), share, __("copy link"))
+            .copied(__p("A copy button, after copying", "copied"))
+            .name("share")
+            .grows()
+    }}
+    {{
+        kit::Button::bordered(__p("Button: open the album's public page", "open"))
+            .icon(kit::icon::OPEN_EXTERNAL)
+            .href(share)
+            .attr("target", "_blank")
+            .attr("rel", "noopener")
+    }}
+    {#- A change bubbles from the box to its label, where the kit puts the attributes. #}
+    {{
+        kit::Check::new("private", __("private"))
+            .checked(private)
+            .class("ml-2")
+            .data("url", self.meta_url())
+            .datastar(
+                "on:change",
+                "@post(el.dataset.url, {payload: {private: evt.target.checked}})",
+            )
+    }}
+    {{
+        kit::Check::new("accepts-hearts", __("allow hearts"))
+            .checked(accepts_hearts)
+            .data("url", self.meta_url())
+            .datastar(
+                "on:change",
+                "@post(el.dataset.url, {payload: {accepts_hearts: evt.target.checked}})",
+            )
+    }}
+  </div>
 </div>
 {#- The counts as the page was opened. They are written each minute without a change being told of, so compared they would
     have a page that is being looked at sent whole each time its stream reopens. #}
@@ -21,13 +76,34 @@
 <div class="dropzone short"{{ askamastar::keep("dropzone") }} data-dropzone>
   {{ kit::Button::primary(__("add images")).data("pick", "") }}
   <p class="m-0 text-meta text-muted">{{ __("or drop them anywhere, or paste") }}</p>
-  {% if takes_videos %}{{ kit::Check::new("as-recorded", __("keep videos as recorded")).class("text-fine").attr("title", __("Otherwise a video is converted to H.264 at its own size, which plays everywhere.")).data("as-recorded", "").datastar("init", "window.dither?.remember(el)") }}{% endif %}
+  {% if takes_videos %}
+    {{
+        kit::Check::new("as-recorded", __("keep videos as recorded"))
+            .class("text-fine")
+            .attr(
+                "title",
+                __(
+                    "Otherwise a video is converted to H.264 at its own size, which plays everywhere.",
+                ),
+            )
+            .data("as-recorded", "")
+            .datastar("init", "window.dither?.remember(el)")
+    }}
+  {% endif %}
 </div>
 {#- The page's wash is its cover's, until a tile in view has its own. #}
-<div id="tools" class="toolbar compact"{% if let Some(wash) = wash %} data-wash="{{ wash }}"{% endif %}>
+<div
+  id="tools"
+  class="toolbar compact"{% if let Some(wash) = wash %} data-wash="{{ wash }}"{% endif %}
+>
   {{ summary }}
   <span class="flex-1"></span>
-  {{ kit::Button::quiet(__p("Button: start choosing images", "select")).icon(kit::icon::SELECT).data("select-mode", "").datastar("preserve-attr", "aria-pressed") }}
+  {{
+      kit::Button::quiet(__p("Button: start choosing images", "select"))
+          .icon(kit::icon::SELECT)
+          .data("select-mode", "")
+          .datastar("preserve-attr", "aria-pressed")
+  }}
 </div>
 {#- The images chosen are the boxes ticked in the grid, which the bar's actions send. Moving reads the sheet's body from
     an address the script writes from them as the sheet opens, and the script writes their count into the delete's
@@ -35,19 +111,55 @@
     ticks the script does not know of, and refuses Enter in a box, which would submit it through the cover. #}
 {% filter kit::wrap(kit::Selection::new("chosen", "ids")) %}
 <div data-order="{{ self.order_url() }}">{{ grid }}</div>
-{% filter kit::wrap(kit::SelectionBar::new(kit::SelectionCount::new(__n("%{n} selected", "%{n} selected", 1).with("n", "{}"), __n("%{n} selected", "%{n} selected", 2).with("n", "{}"))).class("compact")) %}
+{%
+    filter kit::wrap(kit::SelectionBar::new(kit::SelectionCount::new(
+        __n("%{n} selected", "%{n} selected", 1).with("n", "{}"),
+        __n("%{n} selected", "%{n} selected", 2).with("n", "{}"),
+    ))
+    .class("compact"))
+%}
   <span class="flex-1"></span>
-  {{ kit::Button::standard(__p("Button: move images to another album", "move")).icon(kit::icon::ALBUM).opens("mover").data("base", mover::Choose::at(&id).to_string()).data("move", "") }}
-  {{ kit::Button::standard(__p("Button: make the chosen image the album's cover", "cover")).post(CoverChosen::at(&id)).sends("chosen").data("cover", "") }}
-  {{ kit::Button::standard(__p("Button", "delete")).bad().icon(kit::icon::TRASH).post(DeleteChosen::at()).sends("chosen").confirm("", __p("Button", "delete")).data("delete", "") }}
+  {{
+      kit::Button::standard(__p("Button: move images to another album", "move"))
+          .icon(kit::icon::ALBUM)
+          .opens("mover")
+          .data("base", mover::Choose::at(&id).to_string())
+          .data("move", "")
+  }}
+  {{
+      kit::Button::standard(__p("Button: make the chosen image the album's cover", "cover"))
+          .post(CoverChosen::at(&id))
+          .sends("chosen")
+          .data("cover", "")
+  }}
+  {{
+      kit::Button::standard(__p("Button", "delete"))
+          .bad()
+          .icon(kit::icon::TRASH)
+          .post(DeleteChosen::at())
+          .sends("chosen")
+          .confirm("", __p("Button", "delete"))
+          .data("delete", "")
+  }}
   {{ kit::Button::standard(__p("Button: stop choosing images", "done")).data("select-done", "") }}
 {% endfilter %}
 {% endfilter %}
 {{ foot }}
 {#- Opened, and read into, by whoever is looking. #}
 <div{{ askamastar::keep(format!("dialogs-{}", self.id)) }}>
-<dialog id="viewer" class="album-viewer" aria-label="{{ __p("Dialog name", "image") }}"><div id="viewer-body" class="viewer-body"></div>{{ kit::Spinner::new().large().over() }}</dialog>
+<dialog id="viewer" class="album-viewer" aria-label="{{ __p("Dialog name", "image") }}">
+<div id="viewer-body" class="viewer-body"></div>
+{{ kit::Spinner::new().large().over() }}</dialog>
 {#- The albums to move images to are read into it as it opens, from the address of the images chosen that the script
     copies from the button opening it; the form they make posts with the sheet's own button. #}
-{{ kit::Sheet::new("mover", __("move to")).loads(mover::Choose::at(&id)).action(kit::Button::quiet(__p("Button: dismiss a dialog", "cancel")).closes("mover")).action(kit::Button::primary(__p("Button: move images to another album", "move")).post(mover::Move::at()).sends("mover-body")) }}
+{{
+    kit::Sheet::new("mover", __("move to"))
+        .loads(mover::Choose::at(&id))
+        .action(kit::Button::quiet(__p("Button: dismiss a dialog", "cancel")).closes("mover"))
+        .action(
+            kit::Button::primary(__p("Button: move images to another album", "move"))
+                .post(mover::Move::at())
+                .sends("mover-body"),
+        )
+}}
 </div>
