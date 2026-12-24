@@ -85,7 +85,7 @@ async fn an_image_that_lands_is_sent_alone() {
     })
     .await;
     assert!(sent.contains(&format!("id=\"tile-{second}\"")), "{sent}");
-    let there = format!("<div id=\"tile-{}\"", image_id(&first[0]));
+    let there = format!("data-id=\"{}\"", image_id(&first[0]));
     assert!(!sent.contains(&there), "{sent}");
 }
 
@@ -143,7 +143,7 @@ async fn a_long_list_is_drawn_from_its_start() {
         (page.matches(each).count(), more, page)
     };
     let uri = format!("/albums/{album}");
-    let tile = "<div id=\"tile-";
+    let tile = "id=\"tile-";
     let (tiles, more, _) = drawn(&uri, tile).await;
     assert_eq!((tiles, more), (120, None));
     // One that comes after the last drawn has the page lead to it.

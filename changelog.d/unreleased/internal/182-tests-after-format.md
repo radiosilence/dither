@@ -1,0 +1,1 @@
+- **Tests no longer depend on where a template's lines break.** Formatting split two tags the tests matched whole, and a check that a tile is absent could not fail.
