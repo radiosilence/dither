@@ -150,7 +150,8 @@ impl Config {
     fn read(worker: bool) -> Result<Self> {
         // On Linux this heeds a container's CPU limit, not only the machine.
         let cores = std::thread::available_parallelism().map_or(1, usize::from);
-        let bind_addr = or("BIND_ADDR", "127.0.0.1:8080");
+        // `sdo dev` says where to listen, behind its proxy.
+        let bind_addr = var("SANDO_ADDR").unwrap_or_else(|| or("BIND_ADDR", "127.0.0.1:8080"));
         let signing_key = match var("SIGNING_KEY") {
             Some(key) => {
                 let private = signing_pem(&key)?;
