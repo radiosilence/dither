@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.29.0
+
+### Changed
+
+- **Albums has all of them again.** Of more than 60, the others came only as the end of the list came near, so the browser's own search could not find them and there was no going straight to the oldest. The first 60 are there at once, as before, and the others follow by themselves, a piece at a time, so that a phone still hears a tap meanwhile. An album's images keep coming as they are scrolled. Takes askamastar 0.5.0 and koan-kit-web 0.31.0.
+
 ## 0.28.2
 
 ### Fixed
