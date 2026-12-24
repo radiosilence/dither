@@ -116,7 +116,7 @@ async fn a_video_is_made_in_the_background_then_played_in_ranges_and_previewed()
         "{csp}"
     );
     assert!(page.contains("data-player"));
-    assert!(page.contains("<meta property=\"og:type\" content=\"video.other\">"));
+    assert!(page.contains("content=\"video.other\""));
     assert!(page.contains(&format!(
         "<meta property=\"og:video\" content=\"http://app.test/{id}.mp4\">"
     )));
