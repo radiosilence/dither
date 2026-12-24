@@ -1,0 +1,1 @@
+- **`mise run dev` shows each change in the open page.** It runs the web process under `sdo dev`, with its images in a directory for the run, which a debug build takes as `STORAGE=file:///path`, so that they outlast a restart.
