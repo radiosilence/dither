@@ -2,21 +2,42 @@
 {% block title %}{{ __("live broadcast") }} · dïther{% endblock %}
 {% block script %}<script type="module" src="{{ crate::web::assets::live_js_url() }}"></script>{% endblock %}
 {% block main %}
-<h1>{{ __("live broadcast") }}</h1>
-{% if let Some(links) = stream %}
-<p>{{ __("In OBS, select Custom and use H.264 video with AAC audio. Keep the key private.") }}</p>
-{{ kit::Field::new(__("server"), kit::Input::text("server").value(server).attr("readonly", "")) }}
-{{ kit::Field::new(__("stream key"), kit::Input::text("key").value(links.key).attr("readonly", "").autocomplete("off")) }}
-<p>{{ __("Start streaming in OBS, then open the player to check the picture. Anyone with this link can watch.") }}</p>
-{{ kit::Field::new(__("viewer link"), kit::Input::text("watch").value(links.watch).attr("readonly", "")) }}
-{{ kit::Button::bordered(__("open player")).href(links.watch).attr("target", "_blank").attr("rel", "noreferrer") }}
-<p>{{ __("Stop streaming in OBS before ending the broadcast. Ending it invalidates both links.") }}</p>
-{{ kit::Button::bordered(__("end broadcast")).data("broadcast", links.id) }}
-{% else if busy %}
-<p>{{ __("Another broadcast is using this server.") }}</p>
-{% else %}
-<p>{{ __("Create an unlisted stream for up to two hours. The server keeps no recording.") }}</p>
-{{ kit::Button::primary(__("create broadcast")).data("broadcast", "") }}
-{% endif %}
-<p role="alert" hidden>{{ __("Could not update this broadcast. Reload and try again.") }}</p>
+  <h1>{{ __("live broadcast") }}</h1>
+  {% if let Some(links) = stream %}
+    <p>{{ __("In OBS, select Custom and use H.264 video with AAC audio. Keep the key private.") }}</p>
+    {{
+        kit::Field::new(__("server"), kit::Input::text("server").value(server).attr("readonly", ""))
+    }}
+    {{
+        kit::Field::new(
+            __("stream key"),
+            kit::Input::text("key").value(links.key).attr("readonly", "").autocomplete("off"),
+        )
+    }}
+    <p>{{
+        __(
+            "Start streaming in OBS, then open the player to check the picture. Anyone with this link can watch.",
+        )
+    }}</p>
+    {{
+        kit::Field::new(
+            __("viewer link"),
+            kit::Input::text("watch").value(links.watch).attr("readonly", ""),
+        )
+    }}
+    {{
+        kit::Button::bordered(__("open player"))
+            .href(links.watch)
+            .attr("target", "_blank")
+            .attr("rel", "noreferrer")
+    }}
+    <p>{{ __("Stop streaming in OBS before ending the broadcast. Ending it invalidates both links.") }}</p>
+    {{ kit::Button::bordered(__("end broadcast")).data("broadcast", links.id) }}
+  {% else if busy %}
+    <p>{{ __("Another broadcast is using this server.") }}</p>
+  {% else %}
+    <p>{{ __("Create an unlisted stream for up to two hours. The server keeps no recording.") }}</p>
+    {{ kit::Button::primary(__("create broadcast")).data("broadcast", "") }}
+  {% endif %}
+  <p role="alert" hidden>{{ __("Could not update this broadcast. Reload and try again.") }}</p>
 {% endblock %}
