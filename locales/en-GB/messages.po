@@ -465,6 +465,12 @@ msgstr ""
 msgid "albums"
 msgstr ""
 
+#: templates/albums/all.html
+msgid "all %{count} album"
+msgid_plural "all %{count} albums"
+msgstr[0] ""
+msgstr[1] ""
+
 #: templates/album/views.html
 msgid "all time"
 msgstr ""
@@ -1078,7 +1084,7 @@ msgctxt "Group of picture effects: television and the web"
 msgid "on air"
 msgstr ""
 
-#: templates/album/grid.html templates/albums/page.html
+#: templates/album/grid.html
 msgctxt "Link: more of the list"
 msgid "more"
 msgstr ""
