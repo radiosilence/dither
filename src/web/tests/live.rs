@@ -85,7 +85,7 @@ async fn an_image_that_lands_is_sent_alone() {
     })
     .await;
     assert!(sent.contains(&format!("id=\"tile-{second}\"")), "{sent}");
-    let there = format!("id=\"tile-{}\"", image_id(&first[0]));
+    let there = format!("data-id=\"{}\"", image_id(&first[0]));
     assert!(!sent.contains(&there), "{sent}");
 }
 
