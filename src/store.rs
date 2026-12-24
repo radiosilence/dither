@@ -138,7 +138,9 @@ pub enum Body {
 impl Store {
     /// `s3://bucket[/prefix]`, or `memory:///`. An S3 store reads its
     /// endpoint, region and keys from the `AWS_*` variables (`AWS_ENDPOINT`,
-    /// `AWS_REGION`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`).
+    /// `AWS_REGION`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`). A debug
+    /// build also takes a directory, `file:///abs/path`, whose images outlast
+    /// the restarts of `sdo dev`.
     pub fn open(url: &str, cache_bytes: u64) -> Result<Self> {
         let parsed =
             url::Url::parse(url).with_context(|| format!("STORAGE is not a URL: {url}"))?;
@@ -165,6 +167,7 @@ impl Store {
                 (store, Some((signer, prefix)))
             }
             "memory" => (Arc::new(object_store::memory::InMemory::new()) as _, None),
+            "file" if cfg!(debug_assertions) => (directory(&parsed)?, None),
             other => anyhow::bail!("STORAGE must be s3:// or memory://, not {other}://"),
         };
         let mut store = Self::with(inner, cache_bytes, redact(&parsed));
@@ -489,11 +492,7 @@ impl Store {
         if parsed.scheme() != "file" {
             return Self::open(url, 0);
         }
-        let dir = parsed
-            .to_file_path()
-            .map_err(|()| anyhow::anyhow!("{url} must be an absolute file:// path"))?;
-        let fs = object_store::local::LocalFileSystem::new_with_prefix(&dir)?;
-        Ok(Self::with(Arc::new(fs), 0, redact(&parsed)))
+        Ok(Self::with(directory(&parsed)?, 0, redact(&parsed)))
     }
 
     /// Whether it is a bucket, which signs URLs, rather than memory.
@@ -531,6 +530,16 @@ impl Store {
         }
         Ok(found)
     }
+}
+
+/// The directory a `file:///abs/path` names, as a store.
+fn directory(url: &url::Url) -> Result<Arc<dyn ObjectStore>> {
+    let dir = url
+        .to_file_path()
+        .map_err(|()| anyhow::anyhow!("{url} must be an absolute file:// path"))?;
+    let fs = object_store::local::LocalFileSystem::new_with_prefix(&dir)
+        .with_context(|| format!("opening {}", dir.display()))?;
+    Ok(Arc::new(fs))
 }
 
 /// What a ranged read found.
