@@ -1,3 +1,5 @@
+<img alt="" src="assets/icon.svg" width="96">
+
 # dïther
 
 A self-hosted image and video host. Upload to albums behind a sign-in, and share

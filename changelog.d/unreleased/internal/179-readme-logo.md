@@ -1,0 +1,1 @@
+- **The README begins with the logo.** It is the application's own icon, so the repository can be told by it on GitHub.
