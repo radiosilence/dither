@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #MISE description="Run it on http://127.0.0.1:8080 with a state directory of its own, showing each change in the open page"
-#MISE tools={"github:radiosilence/sando"="0.6.0"}
+#MISE tools={"github:radiosilence/sando"="0.6.1"}
 #
 # Run it on http://127.0.0.1:8080 with a state directory of its own, so each
 # run starts empty: its first page makes the admin, with the setup code it
@@ -10,6 +10,7 @@
 # built again as the sources change.
 set -euo pipefail
 STATE_DIR=$(mktemp -d "${TMPDIR:-/tmp}/dither-dev.XXXXXX")
+trap 'kill %1 2>/dev/null || true; rm -rf "$STATE_DIR"' EXIT
 mkdir "$STATE_DIR/images"
 export STATE_DIR
 export MIN_FREE_BYTES=1000000000 STORAGE="file://$STATE_DIR/images"
@@ -17,7 +18,6 @@ export MIN_FREE_BYTES=1000000000 STORAGE="file://$STATE_DIR/images"
 export APP_URL=http://127.0.0.1:8080
 SIGNING_KEY=$(openssl rand -base64 32)
 export SIGNING_KEY
-trap 'kill %1 2>/dev/null || true; rm -rf "$STATE_DIR"' EXIT
 cargo build
 # A copy, since the one cargo writes is replaced at every change.
 cp "${CARGO_TARGET_DIR:-target}/debug/dither" "$STATE_DIR/worker"
