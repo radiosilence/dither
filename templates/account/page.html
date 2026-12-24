@@ -7,10 +7,41 @@
 <p class="text-meta text-muted">{{ __("Changing it signs you out everywhere but here.") }}</p>
 {#- The username is there for a password manager to save the new one under. -#}
 <form{{ NewPassword::at().form() }} class="grid max-w-form gap-3">
-  {{ kit::Field::text("username", __("username")).value(frame.login.as_str()).autocomplete("username").readonly() }}
-  {{ kit::Field::new(__("current password"), kit::Input::password("current").autocomplete("current-password").required().bind(crate::web::page::account::CURRENT)) }}
-  {{ kit::Field::new(__("new password"), kit::Input::password("password").autocomplete("new-password").attr("minlength", "8").required().bind(crate::web::page::account::PASSWORD)) }}
-  {{ kit::Field::new(__("new password again"), kit::Input::password("confirm").autocomplete("new-password").attr("minlength", "8").required().bind(crate::web::page::account::CONFIRM)) }}
+  {{
+      kit::Field::text("username", __("username"))
+          .value(frame.login.as_str())
+          .autocomplete("username")
+          .readonly()
+  }}
+  {{
+      kit::Field::new(
+          __("current password"),
+          kit::Input::password("current")
+              .autocomplete("current-password")
+              .required()
+              .bind(crate::web::page::account::CURRENT),
+      )
+  }}
+  {{
+      kit::Field::new(
+          __("new password"),
+          kit::Input::password("password")
+              .autocomplete("new-password")
+              .attr("minlength", "8")
+              .required()
+              .bind(crate::web::page::account::PASSWORD),
+      )
+  }}
+  {{
+      kit::Field::new(
+          __("new password again"),
+          kit::Input::password("confirm")
+              .autocomplete("new-password")
+              .attr("minlength", "8")
+              .required()
+              .bind(crate::web::page::account::CONFIRM),
+      )
+  }}
   {{ kit::Button::primary(__("change password")).submit() }}
 </form>
 {{ outcome }}
