@@ -132,10 +132,7 @@ async fn a_change_to_one_image_reads_and_sends_that_one() {
 async fn a_long_list_is_drawn_from_its_start() {
     let app = app().await;
     let db = &app.state.db;
-    let mut album = String::new();
-    for _ in 0..61 {
-        album = db.create_album("dev", "").await.unwrap().id;
-    }
+    let album = db.create_album("dev", "").await.unwrap().id;
     let images = held(&app, &album, Kind::Jpeg, 120).await;
     let drawn = async |uri: &str, each: &str| {
         let page = app.get(uri).await.text();
@@ -145,12 +142,6 @@ async fn a_long_list_is_drawn_from_its_start() {
         });
         (page.matches(each).count(), more, page)
     };
-    let (cards, more, page) = drawn("/", "id=\"album-").await;
-    assert_eq!((cards, more.as_deref()), (60, Some("/?shown=120")));
-    assert!(page.contains("61 albums · 120 images"), "{page}");
-    let (cards, more, _) = drawn("/?shown=120", "id=\"album-").await;
-    assert_eq!((cards, more), (61, None));
-
     let uri = format!("/albums/{album}");
     let tile = "<div id=\"tile-";
     let (tiles, more, _) = drawn(&uri, tile).await;
@@ -173,6 +164,41 @@ async fn a_long_list_is_drawn_from_its_start() {
     let (tiles, more, page) = drawn(&further, tile).await;
     assert_eq!((tiles, more), (121, None));
     assert!(page.contains(&last));
+}
+
+/// Albums opens on the first of them and brings the rest by itself. What is
+/// in the rest follows nothing, so the link to it is sent whenever any album
+/// changes, and is another once it is.
+#[tokio::test]
+async fn the_rest_of_the_albums_comes_by_itself() {
+    let app = app().await;
+    let db = &app.state.db;
+    let oldest = db.create_album("dev", "oldest").await.unwrap().id;
+    for _ in 0..60 {
+        db.create_album("dev", "").await.unwrap();
+    }
+    let card = format!("id=\"album-{oldest}\"");
+    let page = app.get("/").await.text();
+    assert_eq!(page.matches("id=\"album-").count(), 60);
+    assert!(page.contains("href=\"/?whole=true\""), "{page}");
+    assert!(page.contains("all 61 albums"), "{page}");
+    assert!(!page.contains(&card), "{page}");
+
+    let whole = app.get("/?whole=true").await.text();
+    assert_eq!(whole.matches("id=\"album-").count(), 61);
+    let (_, rest) = whole.split_once("id=\"rest\"").unwrap();
+    assert_eq!(rest.matches("id=\"album-").count(), 1);
+    assert!(rest.contains(&card), "{rest}");
+    assert!(!whole.contains("all-albums"), "{whole}");
+
+    let mut stream = open(&app, "/", "another").await;
+    sent(&mut stream).await.unwrap();
+    let title = json!({ "title": "renamed" });
+    app.post(&format!("/albums/{oldest}/meta"), title).await;
+    let change = sent(&mut stream).await.unwrap();
+    assert!(change.contains("id=\"all-albums\""), "{change}");
+    assert!(change.contains(&db.seen("dev")), "{change}");
+    assert!(!change.contains("id=\"album-"), "{change}");
 }
 
 /// Of a person's albums, the one that changed is the one read and sent.

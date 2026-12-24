@@ -246,8 +246,9 @@ and is alone in being read, drawn and sent when that changes, at most every
 
 | Page   | Part       | Element         | Follows                                                | Reads           |
 | ------ | ---------- | --------------- | ------------------------------------------------------ | --------------- |
-| Albums | the page   |                 | `Albums`: which albums there are                       | the cards shown |
+| Albums | the page   |                 | `Albums`: which albums there are                       | the first cards |
 |        | `CardView` | `album-<album>` | `Album`, `Holds`                                       | its album       |
+|        | `All`      | `all-albums`    | `Cards`: `Albums`, or any album's `Album` or `Holds`   | the usage       |
 |        | `Usage`    | `usage`         | `Albums`, `Usage`                                      | the usage       |
 | Album  | the page   |                 | `Album`: the title, settings and cover                 | the album       |
 |        | `Summary`  | `summary`       | `Holds`: how many images, what they take, hearts       | the album       |
@@ -272,12 +273,23 @@ on `jobs::Hub::ticks`.
 An album deleted elsewhere while its page is open is drawn as deleted; asking
 for its address is not found.
 
-Albums and an album open on the first of their list, and their address says how
-many are shown (`shown`). A link at the end leads to the same page with more
-(askamastar's `more`), which is followed as it comes near, and going back is to
-the same length and place. A phone given thousands at once hears no tap until it
-has laid them out. An order dragged names the images shown, and the rest keep
-theirs after them. The viewer goes on past the last tile. An image without one is
+A phone given thousands of cards or tiles at once hears no tap until it has laid
+them out, so both lists open on their first.
+
+Albums then has all of them. The link to the whole list (askamastar's `rest`)
+brings the others by itself, in pieces of 60, and the browser passes over those
+that are out of sight (`.albums` in the stylesheet). The cards it brings follow
+nothing. The link follows every album of the person and carries `Db::seen` as its
+version, so a change to any has the browser ask again, and it is sent the pieces
+that differ. `Db::exec` counts a change before it tells of it, or the link would
+be drawn with the version from before.
+
+An album says in its address how many images are shown (`shown`), and a link at
+the end leads to the same page with more (askamastar's `more`), which is followed
+as it comes near. Going back is to the same length and place. It does not have
+the rest come by itself because an image is dragged to its place among all the
+others: that takes one grid and tiles that are live, and the rest is neither. An
+order dragged names the images shown, and the rest keep theirs after them. The viewer goes on past the last tile. An image without one is
 further on or was deleted, so the script asks the API, and follows the link for
 one that is further on. The move sheet lists every album.
 

@@ -116,7 +116,8 @@ enum Announce {
     Quiet,
     /// The snapshotter.
     Writes,
-    /// The snapshotter, and the app's feed of this person's changes.
+    /// The snapshotter, the app's feed of this person's changes, and what
+    /// shows a list of their albums.
     Owner(Arc<str>),
 }
 
@@ -220,8 +221,8 @@ impl Db {
 
     /// How far `owner`'s albums and images have changed: this process's boot
     /// and how many calls have changed them since. The app keeps the last it
-    /// read, and reads again only once it moves, so one kept from before a
-    /// restart always differs.
+    /// read, as a page does of a long list, and reads again only once it
+    /// moves, so one kept from before a restart always differs.
     pub fn seen(&self, owner: &str) -> String {
         let count = self.0.counts.lock().get(owner).copied().unwrap_or(0);
         format!("{:016x}.{count}", self.0.boot)
@@ -291,8 +292,10 @@ impl Db {
             let before = conn.total_changes();
             let mut changed = Vec::new();
             let out = f(&mut conn, &mut changed);
-            if out.is_ok() {
-                pool.topics.changed(changed);
+            if let Announce::Owner(owner) = &announce
+                && changed.iter().any(Topic::is_on_a_card)
+            {
+                changed.push(Topic::Cards(owner.to_string()));
             }
             if conn.total_changes() != before {
                 match announce {
@@ -303,6 +306,10 @@ impl Db {
                         pool.changed(owner);
                     }
                 }
+            }
+            // After the count of changes, which a page that is told reads.
+            if out.is_ok() {
+                pool.topics.changed(changed);
             }
             let mut idle = pool.idle.lock();
             if idle.len() < KEEP_IDLE {
