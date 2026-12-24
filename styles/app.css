@@ -105,21 +105,19 @@
   /* ── The library ───────────────────────────────────────────────────── */
 
   /* A piece of the list of albums (`web::page::albums`): 60 of them, which the number of columns divides, so that none but
-   * the last ends in a row that is not full. A card is its cover and 45px of words. */
+   * the last ends in a row that is not full. */
   .albums {
     --cols: 2;
     --gap: 12px;
-    --card: calc((100cqi - (var(--cols) - 1) * var(--gap)) / var(--cols) + 45px);
     @apply grid grid-cols-[repeat(var(--cols),minmax(0,1fr))] gap-x-(--gap) gap-y-6;
     @apply wide:[--cols:3] wide:[--gap:20px] @min-[860px]:[--cols:4] @min-[1080px]:[--cols:5];
   }
 
   /* The browser passes over a piece while it is out of sight, and takes it to be as high as is worked out here, so that a
-   * page loaded again is scrolled to where it was. What a piece holds is cut off at its edge, which leaves room for the
-   * ring of a card with the focus. */
+   * page loaded again is scrolled to where it was. Under a cover are 46.4px of words, and 24px to the next. */
   #rest > .albums {
-    @apply -mx-1 mt-5 p-1 [content-visibility:auto];
-    contain-intrinsic-block-size: auto calc(60 / var(--cols) * (var(--card) + 24px) - 24px);
+    @apply mt-6 [content-visibility:auto];
+    contain-intrinsic-block-size: auto calc(60 / var(--cols) * ((100cqi + var(--gap)) / var(--cols) - var(--gap) + 70.4px) - 24px);
   }
 
   /* As high as it is: it may not be full. */
@@ -130,6 +128,8 @@
   /* The kit's card, laid out as a cover over a title and a count. */
   .albums > .card {
     @apply grid content-start gap-1;
+    /* Its outline inside it, since a piece clips what is drawn past its edge. */
+    @apply -outline-offset-2;
   }
 
   .albums > .card:hover .artwork > img {

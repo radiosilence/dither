@@ -3778,7 +3778,6 @@
   .albums {
     --cols: 2;
     --gap: 12px;
-    --card: calc((100cqi - (var(--cols) - 1) * var(--gap)) / var(--cols) + 45px);
     grid-template-columns: repeat(var(--cols),minmax(0,1fr));
     column-gap: var(--gap);
     row-gap: calc(var(--spacing) * 6);
@@ -3805,11 +3804,9 @@
   }
 
   #rest > .albums {
-    margin-inline: calc(var(--spacing) * -1);
-    margin-top: calc(var(--spacing) * 5);
-    padding: var(--spacing);
+    margin-top: calc(var(--spacing) * 6);
     content-visibility: auto;
-    contain-intrinsic-block-size: auto calc(60 / var(--cols) * (var(--card) + 24px) - 24px);
+    contain-intrinsic-block-size: auto calc(60 / var(--cols) * ((100cqi + var(--gap)) / var(--cols) - var(--gap) + 70.4px) - 24px);
   }
 
   #rest > .albums.last {
@@ -3819,6 +3816,7 @@
   .albums > .card {
     align-content: flex-start;
     gap: var(--spacing);
+    outline-offset: calc(2px * -1);
     display: grid;
   }
 
