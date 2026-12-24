@@ -8,6 +8,8 @@ pub enum Topic {
     Albums(String),
     /// How many images this person has, and what they take.
     Usage(String),
+    /// Which albums this person has, or what any of them says in the list of them.
+    Cards(String),
     /// An album's title, settings or cover.
     Album(String),
     /// How many images an album holds, what they take, or its hearts.
@@ -18,6 +20,13 @@ pub enum Topic {
     Image(String),
     /// How far along the making of an image is.
     Progress(String),
+}
+
+impl Topic {
+    /// Whether it is of something that the list of a person's albums says.
+    pub fn is_on_a_card(&self) -> bool {
+        matches!(self, Self::Albums(_) | Self::Album(_) | Self::Holds(_))
+    }
 }
 
 pub type Topics = askamastar::Topics<Topic>;

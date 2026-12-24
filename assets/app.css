@@ -33,7 +33,6 @@
       --tw-numeric-spacing: initial;
       --tw-numeric-fraction: initial;
       --tw-leading: initial;
-      --tw-space-y-reverse: 0;
       --tw-duration: initial;
       --tw-ease: initial;
       --tw-translate-x: 0;
@@ -1128,12 +1127,18 @@
     background-color: var(--bg);
   }
 
-  .panel > :first-child {
-    margin-top: 0;
+  .panel, .prose {
+    margin-trim: block;
   }
 
-  .panel > :last-child {
-    margin-bottom: 0;
+  @supports not (margin-trim: block) {
+    :is(.panel, .prose) > :first-child {
+      margin-top: 0;
+    }
+
+    :is(.panel, .prose) > :last-child {
+      margin-bottom: 0;
+    }
   }
 
   article.card.edge-warn {
@@ -1588,17 +1593,12 @@
 
   ul.list {
     margin: 0;
+    padding-inline-start: 2ch;
     list-style-type: square;
   }
 
-  :where(ul.list > :not(:last-child)) {
-    --tw-space-y-reverse: 0;
-    margin-block-start: calc(var(--spacing) * var(--tw-space-y-reverse));
-    margin-block-end: calc(var(--spacing) * calc(1 - var(--tw-space-y-reverse)));
-  }
-
-  ul.list {
-    padding-inline-start: 2ch;
+  ul.list > li:not(:last-child) {
+    margin-bottom: var(--spacing);
   }
 
   ul.list > li {
@@ -1623,14 +1623,6 @@
 
   .prose {
     overflow-wrap: anywhere;
-  }
-
-  .prose > :first-child {
-    margin-top: 0;
-  }
-
-  .prose > :last-child {
-    margin-bottom: 0;
   }
 
   .prose :is(h1, h2, h3, h4, h5, h6) {
@@ -1760,7 +1752,7 @@
     padding-right: calc(var(--spacing) * 4);
   }
 
-  table.dense :is(th, td):last-child {
+  table.dense th:last-child, table.dense td:last-child {
     padding-right: 0;
   }
 
@@ -2328,11 +2320,35 @@
   }
 
   .tabs.scrolls {
+    --beside: 2.75rem;
+    contain-intrinsic-inline-size: 100vw;
+    scroll-snap-type: x mandatory;
     scrollbar-width: none;
     flex-wrap: nowrap;
     min-width: 0;
     max-width: 100%;
     overflow: auto clip;
+    container-type: inline-size;
+  }
+
+  .tabs.scrolls > .tab.current {
+    position: relative;
+  }
+
+  .tabs.scrolls > .tab.current:before {
+    pointer-events: none;
+    content: "";
+    width: max(1px, 100cqi - 100%);
+    scroll-margin-inline: calc(-1 * var(--beside)) calc(100cqi - var(--beside));
+    animation: 1ms tab-in-sight;
+    position: absolute;
+    inset-inline-end: 100%;
+  }
+
+  @keyframes tab-in-sight {
+    from, to {
+      scroll-snap-align: center;
+    }
   }
 
   .tabs.scrolls::-webkit-scrollbar {
@@ -2355,6 +2371,7 @@
     width: calc(100% + 2rem);
     max-width: none;
     padding-inline: calc(var(--spacing) * 4);
+    --beside: .75rem;
     flex: none;
   }
 
@@ -3759,17 +3776,47 @@
   }
 
   .albums {
-    column-gap: calc(var(--spacing) * 3);
+    --cols: 2;
+    --gap: 12px;
+    grid-template-columns: repeat(var(--cols),minmax(0,1fr));
+    column-gap: var(--gap);
     row-gap: calc(var(--spacing) * 6);
-    grid-template-columns: repeat(2, minmax(0, 1fr));
     display: grid;
   }
 
   @media (min-width: 721px) {
     .albums {
-      column-gap: calc(var(--spacing) * 5);
-      grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+      --cols: 3;
+      --gap: 20px;
     }
+  }
+
+  @container (min-width: 860px) {
+    .albums {
+      --cols: 4;
+    }
+  }
+
+  @container (min-width: 1080px) {
+    .albums {
+      --cols: 5;
+    }
+  }
+
+  #rest {
+    display: flow-root;
+  }
+
+  #rest > .albums {
+    margin: calc(var(--spacing) * -1);
+    margin-top: calc(var(--spacing) * 5);
+    padding: var(--spacing);
+    content-visibility: auto;
+    contain-intrinsic-block-size: auto calc(60 / var(--cols) * ((100cqi + var(--gap)) / var(--cols) - var(--gap) + 70.4px) - 24px);
+  }
+
+  #rest > .albums.last {
+    content-visibility: visible;
   }
 
   .albums > .card {
@@ -4448,6 +4495,10 @@
 }
 
 @layer utilities {
+  .\@container {
+    container-type: inline-size;
+  }
+
   .visible {
     visibility: visible;
   }
@@ -4542,6 +4593,10 @@
 
   .mt-16 {
     margin-top: calc(var(--spacing) * 16);
+  }
+
+  .mb-0 {
+    margin-bottom: 0;
   }
 
   .mb-1 {
@@ -4944,12 +4999,6 @@
 @property --tw-leading {
   syntax: "*";
   inherits: false
-}
-
-@property --tw-space-y-reverse {
-  syntax: "*";
-  inherits: false;
-  initial-value: 0;
 }
 
 @property --tw-duration {

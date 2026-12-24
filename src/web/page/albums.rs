@@ -1,8 +1,8 @@
 //! Albums, at `/`: a person's albums, the place to drop images into a new
 //! one, and what they add up to. It is live: it follows which albums there
-//! are, and each card, and the usage line, what it says. It has the newest
-//! albums and grows as it is scrolled, since a phone given thousands at once
-//! hears no tap until it has laid them out.
+//! are, and each card, and the usage line, what it says. It opens with the
+//! newest albums. The link to all of them brings the rest, a piece at a time,
+//! and follows every album, since the cards it brings follow none.
 
 use askama_datastar::Html;
 use askamastar::{Address as _, Changes, Live, Page, Part, get, post, view};
@@ -21,14 +21,15 @@ use crate::topics::Topic;
 use crate::web::layout::{Frame, Helpers as _, Name, human};
 use crate::web::{AppState, paths};
 
-/// Albums on the page as it opens, and how many more each time its end is
-/// near.
-const STEP: u32 = 60;
+/// Albums in a piece of the list, of which the page opens with one: more than
+/// a large window shows. Each is a grid of its own, so this divides by every
+/// number of columns that `.albums` has.
+const PIECE: usize = 60;
 
 #[get("/")]
 pub(in crate::web) struct Albums {
-    #[default(STEP)]
-    shown: u32,
+    /// Whether all of them are drawn at once, however many.
+    whole: bool,
 }
 
 /// Making an album.
@@ -39,9 +40,10 @@ pub(in crate::web) struct New {}
 pub(in crate::web) struct AlbumsPage {
     frame: Frame,
     broadcasts: bool,
-    cards: Vec<Live<CardView>>,
-    /// The link to the page with more of them.
-    more: Option<Html>,
+    first: Vec<Live<CardView>>,
+    /// The others, where all are drawn at once.
+    rest: Vec<Live<CardView>>,
+    all: Option<Live<All>>,
     usage: Live<Usage>,
 }
 
@@ -102,6 +104,45 @@ impl Part for CardView {
     }
 }
 
+/// The link to all of the albums, where there are more than the page opens
+/// with.
+#[view("albums/all.html")]
+struct All {
+    count: u64,
+    link: Option<Html>,
+}
+
+impl All {
+    fn of(usage: &db::Usage, Home { state, session }: &Home) -> Self {
+        let link = (usage.albums > PIECE as u64).then(|| {
+            let version = state.db.seen(&session.username);
+            Albums::at().whole(true).rest("rest", version)
+        });
+        Self {
+            count: usage.albums,
+            link,
+        }
+    }
+}
+
+impl Part for All {
+    type Key = ();
+    type Cx = Home;
+
+    fn key(&self) {}
+
+    async fn load((): (), cx: &Home) -> Result<Self> {
+        cx.session.stands()?;
+        let usage = cx.state.db.usage(&cx.session.username).await;
+        Ok(Self::of(&usage.map_err(AppError::from)?, cx))
+    }
+
+    fn changes((): (), Home { state, session }: &Home) -> Changes {
+        let cards = Topic::Cards(session.username.clone());
+        state.db.topics().follow([cards])
+    }
+}
+
 /// What the albums add up to.
 #[view("albums/usage.html")]
 struct Usage {
@@ -139,7 +180,7 @@ impl Part for Usage {
     }
 }
 
-crate::i18n::translated!(AlbumsPage, CardView, Usage);
+crate::i18n::translated!(AlbumsPage, CardView, All, Usage);
 
 /// Whose albums `/` shows. On the public domain it is a page that says
 /// nothing, and someone who is not signed in is sent to do so.
@@ -176,16 +217,18 @@ impl Page for Albums {
     async fn load(&self, cx: &Home) -> Result<AlbumsPage> {
         let Home { state, session } = cx;
         session.stands()?;
-        let cards = state.db.first_cards(&session.username, self.shown).await;
+        let limit = if self.whole { u32::MAX } else { PIECE as u32 };
+        let cards = state.db.first_cards(&session.username, limit).await;
         let cards = cards.map_err(AppError::from)?.into_iter();
+        let mut cards = cards.map(|c| CardView::new(c).into_live(cx));
         let usage = state.db.usage(&session.username).await;
         let usage = usage.map_err(AppError::from)?;
-        let more = || Self::at().shown(self.shown.saturating_add(STEP)).more();
         Ok(AlbumsPage {
             frame: Frame::new(state, session, Name::Albums),
             broadcasts: session.admin() && state.config.live.is_some(),
-            cards: cards.map(|c| CardView::new(c).into_live(cx)).collect(),
-            more: (u64::from(self.shown) < usage.albums).then(more),
+            first: cards.by_ref().take(PIECE).collect(),
+            rest: cards.collect(),
+            all: (!self.whole).then(|| All::of(&usage, cx).into_live(cx)),
             usage: Usage::from(usage).into_live(cx),
         })
     }

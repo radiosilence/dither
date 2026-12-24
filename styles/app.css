@@ -104,8 +104,31 @@
 
   /* ── The library ───────────────────────────────────────────────────── */
 
+  /* A piece of the list of albums (`web::page::albums`): 60 of them, which the number of columns divides, so that none but
+   * the last ends in a row that is not full. */
   .albums {
-    @apply grid grid-cols-2 gap-x-3 gap-y-6 wide:grid-cols-[repeat(auto-fill,minmax(200px,1fr))] wide:gap-x-5;
+    --cols: 2;
+    --gap: 12px;
+    @apply grid grid-cols-[repeat(var(--cols),minmax(0,1fr))] gap-x-(--gap) gap-y-6;
+    @apply wide:[--cols:3] wide:[--gap:20px] @min-[860px]:[--cols:4] @min-[1080px]:[--cols:5];
+  }
+
+  /* The space above its first piece is inside it, so that it does not move as that comes. */
+  #rest {
+    @apply flow-root;
+  }
+
+  /* The browser passes over a piece while it is out of sight, and takes it to be as high as is worked out here, so that a
+   * page loaded again is scrolled to where it was. Under a cover are 46.4px of words, and 24px to the next. A piece clips
+   * what is drawn past its edge, so it has room there for the outline of a card with the focus. */
+  #rest > .albums {
+    @apply -m-1 mt-5 p-1 [content-visibility:auto];
+    contain-intrinsic-block-size: auto calc(60 / var(--cols) * ((100cqi + var(--gap)) / var(--cols) - var(--gap) + 70.4px) - 24px);
+  }
+
+  /* As high as it is: it may not be full. */
+  #rest > .albums.last {
+    content-visibility: visible;
   }
 
   /* The kit's card, laid out as a cover over a title and a count. */

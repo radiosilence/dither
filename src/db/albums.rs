@@ -244,8 +244,8 @@ impl Db {
                 )
                 .optional()?;
             Ok(result.map(|(count, owner)| {
-                pool.topics.changed([Topic::Holds(id)]);
-                pool.changed(owner.into());
+                pool.changed(owner.as_str().into());
+                pool.topics.changed([Topic::Holds(id), Topic::Cards(owner)]);
                 count
             }))
         })
