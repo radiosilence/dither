@@ -119,9 +119,10 @@
   }
 
   /* The browser passes over a piece while it is out of sight, and takes it to be as high as is worked out here, so that a
-   * page loaded again is scrolled to where it was. Under a cover are 46.4px of words, and 24px to the next. */
+   * page loaded again is scrolled to where it was. Under a cover are 46.4px of words, and 24px to the next. A piece clips
+   * what is drawn past its edge, so it has room at its sides for the outline of a card with the focus. */
   #rest > .albums {
-    @apply mt-6 [content-visibility:auto];
+    @apply -mx-1 mt-6 px-1 [content-visibility:auto];
     contain-intrinsic-block-size: auto calc(60 / var(--cols) * ((100cqi + var(--gap)) / var(--cols) - var(--gap) + 70.4px) - 24px);
   }
 
@@ -133,8 +134,6 @@
   /* The kit's card, laid out as a cover over a title and a count. */
   .albums > .card {
     @apply grid content-start gap-1;
-    /* Its outline inside it, since a piece clips what is drawn past its edge. */
-    @apply -outline-offset-2;
   }
 
   .albums > .card:hover .artwork > img {
