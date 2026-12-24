@@ -113,6 +113,11 @@
     @apply wide:[--cols:3] wide:[--gap:20px] @min-[860px]:[--cols:4] @min-[1080px]:[--cols:5];
   }
 
+  /* The space above its first piece is inside it, so that it does not move as that comes. */
+  #rest {
+    @apply flow-root;
+  }
+
   /* The browser passes over a piece while it is out of sight, and takes it to be as high as is worked out here, so that a
    * page loaded again is scrolled to where it was. Under a cover are 46.4px of words, and 24px to the next. */
   #rest > .albums {

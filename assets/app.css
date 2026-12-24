@@ -3803,6 +3803,10 @@
     }
   }
 
+  #rest {
+    display: flow-root;
+  }
+
   #rest > .albums {
     margin-top: calc(var(--spacing) * 6);
     content-visibility: auto;
