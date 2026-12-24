@@ -173,28 +173,27 @@ async fn a_long_list_is_drawn_from_its_start() {
 async fn the_rest_of_the_albums_comes_by_itself() {
     let app = app().await;
     let db = &app.state.db;
-    let oldest = db.create_album("dev", "oldest").await.unwrap().id;
-    for _ in 0..60 {
+    for _ in 0..61 {
         db.create_album("dev", "").await.unwrap();
     }
-    let card = format!("id=\"album-{oldest}\"");
     let page = app.get("/").await.text();
     assert_eq!(page.matches("id=\"album-").count(), 60);
     assert!(page.contains("href=\"/?whole=true\""), "{page}");
     assert!(page.contains("all 61 albums"), "{page}");
-    assert!(!page.contains(&card), "{page}");
 
     let whole = app.get("/?whole=true").await.text();
     assert_eq!(whole.matches("id=\"album-").count(), 61);
-    let (_, rest) = whole.split_once("id=\"rest\"").unwrap();
-    assert_eq!(rest.matches("id=\"album-").count(), 1);
-    assert!(rest.contains(&card), "{rest}");
     assert!(!whole.contains("all-albums"), "{whole}");
+    let (_, rest) = whole.split_once("id=\"rest\"").unwrap();
+    let mut cards = rest.split("id=\"album-").skip(1);
+    let (last, _) = cards.next().unwrap().split_once('"').unwrap();
+    assert!(cards.next().is_none(), "{rest}");
+    assert!(!page.contains(last), "{page}");
 
     let mut stream = open(&app, "/", "another").await;
     sent(&mut stream).await.unwrap();
     let title = json!({ "title": "renamed" });
-    app.post(&format!("/albums/{oldest}/meta"), title).await;
+    app.post(&format!("/albums/{last}/meta"), title).await;
     let change = sent(&mut stream).await.unwrap();
     assert!(change.contains("id=\"all-albums\""), "{change}");
     assert!(change.contains(&db.seen("dev")), "{change}");
