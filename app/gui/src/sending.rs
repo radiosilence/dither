@@ -43,7 +43,7 @@ fn row(item: Item, cx: &App) -> Option<AnyElement> {
         Phase::Converting(done) => ("converting here".to_string(), Some(*done)),
         Phase::Sending => (
             format!("sending, {} of {}", human(item.sent), human(item.size)),
-            (item.size > 0).then(|| item.sent as f32 / item.size as f32),
+            (item.size > 0).then_some(item.sent as f32 / item.size as f32),
         ),
         Phase::Finishing => ("checking".to_string(), None),
         Phase::Failed(why) => {
