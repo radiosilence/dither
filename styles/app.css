@@ -120,9 +120,9 @@
 
   /* The browser passes over a piece while it is out of sight, and takes it to be as high as is worked out here, so that a
    * page loaded again is scrolled to where it was. Under a cover are 46.4px of words, and 24px to the next. A piece clips
-   * what is drawn past its edge, so it has room at its sides for the outline of a card with the focus. */
+   * what is drawn past its edge, so it has room there for the outline of a card with the focus. */
   #rest > .albums {
-    @apply -mx-1 mt-6 px-1 [content-visibility:auto];
+    @apply -m-1 mt-5 p-1 [content-visibility:auto];
     contain-intrinsic-block-size: auto calc(60 / var(--cols) * ((100cqi + var(--gap)) / var(--cols) - var(--gap) + 70.4px) - 24px);
   }
 

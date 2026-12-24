@@ -3808,9 +3808,9 @@
   }
 
   #rest > .albums {
-    margin-inline: calc(var(--spacing) * -1);
-    margin-top: calc(var(--spacing) * 6);
-    padding-inline: var(--spacing);
+    margin: calc(var(--spacing) * -1);
+    margin-top: calc(var(--spacing) * 5);
+    padding: var(--spacing);
     content-visibility: auto;
     contain-intrinsic-block-size: auto calc(60 / var(--cols) * ((100cqi + var(--gap)) / var(--cols) - var(--gap) + 70.4px) - 24px);
   }
