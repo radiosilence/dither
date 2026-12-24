@@ -289,9 +289,10 @@ the end leads to the same page with more (askamastar's `more`), which is followe
 as it comes near. Going back is to the same length and place. It does not have
 the rest come by itself because an image is dragged to its place among all the
 others: that takes one grid and tiles that are live, and the rest is neither. An
-order dragged names the images shown, and the rest keep theirs after them. The viewer goes on past the last tile. An image without one is
-further on or was deleted, so the script asks the API, and follows the link for
-one that is further on. The move sheet lists every album.
+order dragged names the images shown, and the rest keep theirs after them. The
+viewer goes on past the last tile. An image without one is further on or was
+deleted, so the script asks the API, and follows the link for one that is further
+on. The move sheet lists every album.
 
 A page that reconnects having missed a change is sent whole, so what the
 browser alone knows is marked. `askamastar::keep` leaves an element as it is
