@@ -1,4 +1,4 @@
-//! The addresses that are not types in [`page`](super::page): the files, the
+//! The addresses that are not types in [`routes`](super::routes): the files, the
 //! public pages, signing in, the JSON, and what the album page saves as JSON.
 //! The router's patterns sit beside the functions that fill them, so a path is
 //! changed in one place.

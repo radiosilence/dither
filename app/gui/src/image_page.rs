@@ -709,7 +709,7 @@ impl Render for ImagePage {
             let image = album.photos.iter().find(|i| i.id == self.id)?;
             Some((image.clone(), None))
         };
-        let Some((mut image, views)) = read.or_else(&held).or_else(|| self.leaving.clone()) else {
+        let Some((mut image, views)) = read.or_else(held).or_else(|| self.leaving.clone()) else {
             let gone = lib
                 .details
                 .get(&self.album)

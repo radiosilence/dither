@@ -8,7 +8,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::web::page::photo::Links;
+use crate::web::routes::_signed_in::_writer::photos::id::Links;
 
 /// A refused request: what went wrong, in words a person reads.
 #[derive(Debug, Serialize, Deserialize)]

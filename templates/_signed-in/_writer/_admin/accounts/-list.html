@@ -1,0 +1,53 @@
+{#- An action draws this list again by itself, so its form is posted from here and not by the page (`Action::form`). -#}
+<ul id="accounts" class="rows compact mt-8">
+  {% for a in accounts %}
+    <li>
+      <span class="grow truncate">{{ a.username }}{% if a.me %} <span class="text-fine text-muted">{{ __("(you)") }}</span>{% endif %}</span>
+      <span class="text-fine text-muted">{{ __n("%{count} photo", "%{count} photos", *a.photos) }} · {{ a.size }}</span>
+      <form method="post" action="{{ SetRole::at(a.id) }}">
+        {{
+            kit::Select::new(SetRole::ROLE)
+                .options(crate::web::routes::_signed_in::_writer::_admin::accounts::roles(
+                    __p("Role", "user"),
+                    __p("Role", "read-only"),
+                    __p("Role", "admin"),
+                ))
+                .selected(a.role.as_str())
+                .label(__("role"))
+                .datastar(
+                    "on:change",
+                    "@post(el.form.getAttribute('action'), {contentType: 'form'})",
+                )
+        }}
+      </form>
+      {{
+          kit::Button::quiet(__p("Button: make an invite link", "invite"))
+              .post(Invite::at(a.id).to_string())
+      }}
+      {% if !a.me %}
+        {{
+            kit::Button::quiet(__("reset password"))
+                .post(Reset::at(a.id).to_string())
+                .confirm(
+                    __(
+                        "Reset this account's password? It is signed out everywhere, and links already sent stop working.",
+                    ),
+                    __("reset password"),
+                )
+        }}
+        {{
+            kit::Button::quiet(__p("Button", "delete"))
+                .bad()
+                .icon(kit::icon::TRASH)
+                .post(Delete::at(a.id).to_string())
+                .confirm(
+                    __(
+                        "Delete this account, with its albums and every photo and file in its library? Their links stop working. This can't be undone.",
+                    ),
+                    __p("Button", "delete"),
+                )
+        }}
+      {% endif %}
+    </li>
+  {% endfor %}
+</ul>

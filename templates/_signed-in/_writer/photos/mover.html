@@ -1,0 +1,31 @@
+{#- The sheet's body, read in as it opens. An album is public unless it says otherwise, and putting a photo in one that is
+    publishes it, so each says which it is. -#}
+<form id="mover-body" class="picker">
+  {{ kit::Input::hidden("ids", ids) }}
+  {{ kit::Input::hidden("from", from) }}
+  {%
+      filter kit::wrap(kit::Check::radio("to", "", "").checked(true).picture_icon(kit::icon::PLUS))
+  %}{{ __("a new album") }} {{
+      kit::Input::text("title")
+          .placeholder(__("untitled"))
+          .label(__("the new album's title"))
+          .attr("maxlength", title_max())
+          .compact()
+  }}{% endfilter %}
+  {% for a in albums %}
+    {%- let n = __n("%{count} photo", "%{count} photos", *a.count) %}
+    {%- if a.private %}
+      {{ self.choice(a, __("untitled"), __("%{photos} · private").with("photos", n)) }}
+    {%- else %}
+      {{ self.choice(a, __("untitled"), __("%{photos} · public").with("photos", n)) }}
+    {%- endif %}
+  {% endfor %}
+  <p class="mt-3 mb-0 text-fine text-muted">
+    {{
+        __(
+            "Anyone with a public album's link sees what is in it. A new album is public until you make it private.",
+        )
+    }}
+  </p>
+  {% if !from.is_empty() %}{{ kit::Check::new("keep", __("keep in this album too")).value("true").class("mt-3") }}{% endif %}
+</form>

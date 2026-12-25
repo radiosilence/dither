@@ -377,7 +377,7 @@ pub fn still_sending(share: &Share, uploads: &[Item], listed: impl Fn(&str) -> b
         .iter()
         .filter(|item| share.items.contains(&item.id))
         .filter(|item| match &item.phase {
-            Phase::Done { photo } => !listed(image),
+            Phase::Done { photo } => !listed(photo),
             Phase::Cancelled => false,
             _ => true,
         })

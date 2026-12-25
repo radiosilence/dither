@@ -14,15 +14,17 @@ use axum::http::{Request, StatusCode, header};
 use serde_json::json;
 
 use super::fixture::{App, app, jpeg, photo_id};
-use super::page::account::Account;
-use super::page::accounts::Accounts;
-use super::page::album::Album;
-use super::page::album::actions::Cover;
-use super::page::albums::Albums;
-use super::page::library::Library;
-use super::page::trash::Trash;
-use super::page::{mover, photo, share};
 use super::paths;
+use super::routes::_signed_in::_writer::_admin::accounts::Accounts;
+use super::routes::_signed_in::_writer::albums::id::Cover;
+use super::routes::_signed_in::_writer::library::Library;
+use super::routes::_signed_in::_writer::photos::id::Open;
+use super::routes::_signed_in::_writer::photos::id::shares::SharePhoto;
+use super::routes::_signed_in::_writer::photos::{Move, mover};
+use super::routes::_signed_in::_writer::trash::Trash;
+use super::routes::_signed_in::account::Account;
+use super::routes::albums::id::Album;
+use super::routes::index::Albums;
 use crate::auth::cookie::SESSION_COOKIE;
 use crate::db::Target;
 use crate::details::tests::{Value, block};
@@ -196,9 +198,9 @@ async fn markup_from_people_is_escaped_once_everywhere() {
     }
     // The regions those pages read.
     let regions = [
-        (photo::Open::at(&photo).to_string(), &[HOSTILE, CAMERA][..]),
+        (Open::at(&photo).to_string(), &[HOSTILE, CAMERA][..]),
         (
-            photo::Open::at(&photo).album(&album).to_string(),
+            Open::at(&photo).album(&album).to_string(),
             &[HOSTILE, CAMERA],
         ),
         (
@@ -246,12 +248,12 @@ async fn markup_from_people_is_escaped_once_everywhere() {
         &[HOSTILE],
     );
     // The links drawn again, with a photo's name and caption in them.
-    let shared = share::SharePhoto::at(&photo).to_string();
+    let shared = SharePhoto::at(&photo).to_string();
     let shared = app.submit(&shared, &[], Some(&owner)).await;
     check("sharing a photo", shared.status, &shared.text(), &[HOSTILE]);
     let moved = app
         .submit(
-            &mover::Move::at().to_string(),
+            &Move::at().to_string(),
             &[("ids", photo.as_str()), ("to", ""), ("title", HOSTILE)],
             Some(&owner),
         )

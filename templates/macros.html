@@ -6,15 +6,24 @@
 {# What can be uploaded, and what becomes of it, under the button that chooses files. #}
 {% macro takes(shell) %}
   <p class="m-0 text-fine text-muted">
-    {% if let Some(video) = shell.max_video_label() %}{{
-        __("Photos up to %{max} each, raws and their XMP sidecars included, and videos up to %{video}.")
-            .with("max", shell.max_label())
-            .with("video", video)
-    }}{% else %}{{
-        __("Photos up to %{max} each, raws and their XMP sidecars included.")
-            .with("max", shell.max_label())
-    }}{% endif %}
-    {{ __("Each file is kept exactly as it came. What a link shows leaves out where and with what it was taken, unless you choose otherwise for that link.") }}
+    {% if let Some(video) = shell.max_video_label() %}
+      {{
+          __(
+              "Photos up to %{max} each, raws and their XMP sidecars included, and videos up to %{video}.",
+          )
+          .with("max", shell.max_label())
+          .with("video", video)
+      }}
+    {% else %}
+      {{
+          __("Photos up to %{max} each, raws and their XMP sidecars included.")
+              .with("max", shell.max_label())
+      }}{% endif %}
+    {{
+        __(
+            "Each file is kept exactly as it came. What a link shows leaves out where and with what it was taken, unless you choose otherwise for that link.",
+        )
+    }}
   </p>
 {% endmacro %}
 {# Whether videos are converted. The browser remembers it. #}

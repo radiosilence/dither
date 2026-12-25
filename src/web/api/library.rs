@@ -48,8 +48,8 @@ use crate::auth::session::Session;
 use crate::db::{Album, AlbumEdit, File, Photo, Share, Status, TEXT_MAX, TITLE_MAX, Target, cut};
 use crate::error::{AppError, AppResult};
 use crate::views::{Stats, Totals};
-use crate::web::page::photo;
 use crate::web::paths::Copies;
+use crate::web::routes::_signed_in::_writer::photos::id as photo;
 use crate::web::{AppState, paths};
 
 use super::answers::{

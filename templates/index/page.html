@@ -1,0 +1,40 @@
+{% extends "layout.html" %}
+{% import "macros.html" as m %}
+{% block title %}{{ __("albums") }} · dïther{% endblock %}
+{% block main %}
+<div class="flex items-baseline justify-between gap-4">
+  <h1>{{ __("albums") }}</h1>
+  {% if broadcasts %}{{
+      kit::Button::quiet(__("live broadcast"))
+          .href(crate::web::paths::BROADCAST)
+          .attr("rel", "external")
+  }}{% endif %}
+  {{ kit::Button::quiet(__("new album")).icon(kit::icon::PLUS).post(New::at()) }}
+</div>
+{#- The box ticked is remembered by the browser. #}
+<div class="dropzone"{{ askamastar::keep("dropzone") }} data-dropzone="album">
+  {{ kit::Button::primary(__("choose photos")).data("pick", "") }}
+  <p class="m-0 text-meta text-muted">{{
+      __(
+          "or drop them anywhere, or paste. Each batch becomes an album, which anyone with its link can see until you make it private.",
+      )
+  }}</p>
+  {% call m::takes(frame.shell) %}{% endcall %}
+  {% if frame.shell.max_video.is_some() %}{% call m::as_recorded() %}{% endcall %}{% endif %}
+</div>
+<div id="albums" class="@container">
+<div class="albums">
+{% for card in first %}
+  {{ card }}
+{% endfor %}
+{% if first.is_empty() %}
+  {{
+      kit::Empty::new(__("No albums yet. Drop some photos in to start one.")).class("col-span-full")
+  }}
+{% endif %}
+</div>
+<div{{ askamastar::rest("rest") }}>{% for cards in rest.chunks(PIECE) %}<div class="albums{% if loop.last %} last{% endif %}">{% for card in cards %}{{ card }}{% endfor %}</div>{% endfor %}</div>
+</div>
+{% if let Some(all) = all %}{{ all }}{% endif %}
+{{ usage }}
+{% endblock %}

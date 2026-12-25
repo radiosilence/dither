@@ -25,7 +25,7 @@ use crate::shell::{Route, back, follow_picture, go, showing};
 struct Moving {
     album: String,
     ids: Vec<String>,
-    thumb: String,
+    thumb: Option<String>,
     label: SharedString,
 }
 
@@ -860,7 +860,7 @@ mod tests {
         Moving {
             album: "a".into(),
             ids: ids(picked),
-            thumb: String::new(),
+            thumb: None,
             label: "".into(),
         }
     }

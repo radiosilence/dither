@@ -45,8 +45,8 @@ use crate::auth::session::Session;
 use crate::db::{self, Declared, Refused, Status, TITLE_MAX, Upload, cut};
 use crate::error::{AppError, AppResult};
 use crate::upload::{CHUNK, ChunkError, Outcome};
-use crate::web::page::photo;
 use crate::web::paths::Copies;
+use crate::web::routes::_signed_in::_writer::photos::id as photo;
 use crate::web::{AppState, human, paths};
 use answers::{
     ApiError, Begin, Begun, Finished, FinishedPhoto, Incomplete, MadeAlbum, Received, UploadStatus,
@@ -92,7 +92,7 @@ pub async fn create_album(
         ));
     };
     Ok(Json(MadeAlbum {
-        href: crate::web::page::album::Album::at(&album.id).to_string(),
+        href: crate::web::routes::albums::id::Album::at(&album.id).to_string(),
         api: paths::api_album(&album.id),
         id: album.id,
     })

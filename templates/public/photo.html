@@ -21,7 +21,8 @@
       {% if !pic.caption_html.is_empty() %}<figcaption class="prose">{{ pic.caption_html }}</figcaption>{% endif %}
     </figure>
     <p class="mx-auto max-w-[1000px] px-[22px] text-meta text-muted">
-      {{ meta }}{% if files.is_empty() %} · <a href="{{ pic.file }}">{% if video %}{{ __("the video by itself") }}{% else %}{{ __("full size") }}{% endif %}</a>{% endif %}{% for f in files %} ·
+      {{ meta }}{% if files.is_empty() %} · <a href="{{ pic.file }}">{% if video %}{{ __("the video by itself") }}{% else %}{{ __("full size") }}{% endif %}</a>
+      {% endif %}{% for f in files %} ·
         <a href="{{ f.href }}">{{ f.name }}</a> ({{ f.size }}){% endfor %}{% if let Some(link) = album.as_ref() %} ·
         <a href="{{ link.href }}">{% if !link.title.is_empty() %}{{ link.title }} · {% endif %}{{ __n("%{count} photo", "%{count} photos", *link.count) }}</a>
       {% endif %}
