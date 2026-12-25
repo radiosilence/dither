@@ -180,6 +180,7 @@ pub async fn me(State(state): State<AppState>, Extension(session): Extension<Ses
             restore: paths::API_PHOTOS_RESTORE.to_string(),
             purge: paths::API_PHOTOS_PURGE.to_string(),
             library: paths::API_LIBRARY.to_string(),
+            maps: paths::API_MAPS.to_string(),
             changes: paths::API_CHANGES.to_string(),
             session: paths::API_SESSION.to_string(),
             renew: paths::API_SESSION_RENEW.to_string(),

@@ -46,7 +46,7 @@ async fn files_of_one_name_are_one_photo() {
         name: name.into(),
         folder: folder.into(),
         size: 1,
-        photo: None,
+        ..Declared::default()
     };
     let batch = Batch {
         files: vec![
@@ -302,4 +302,138 @@ async fn an_id_taken_meanwhile_is_refused() {
     let late = arrive(&db, &bob, &bobs.unwrap().unwrap()[0], b"late").await;
     assert_eq!(late, Recorded::Ended);
     assert!(db.photo(bob.id, &id).await.unwrap().is_none());
+}
+
+/// Files of one name each, sent for photo `photo`, begun by whoever `of` is.
+async fn begin_for(db: &Db, of: &Person, photo: &str, names: &[&str], edited: bool) -> Vec<Upload> {
+    let batch = Batch {
+        files: names
+            .iter()
+            .map(|name| Declared {
+                name: name.to_string(),
+                size: 1,
+                photo: Some(photo.into()),
+                edited,
+                ..Declared::default()
+            })
+            .collect(),
+        ..Batch::default()
+    };
+    let begun = db.begin_uploads(of.id, &of.library, batch).await;
+    begun.unwrap().unwrap()
+}
+
+/// An editor's folder has sidecars whose raws were sent long before.
+#[tokio::test]
+async fn a_sidecar_alone_goes_to_the_one_photo_of_its_name() {
+    let db = Db::temp().await;
+    let (ann, bob) = (person(&db, "ann").await, person(&db, "bob").await);
+    let raws = begin(&db, &ann, None, &["DSCF1.RAF", "DSCF1_2.RAF"]).await;
+    let photo = added(&db, &ann, &raws[0]).await;
+    added(&db, &ann, &raws[1]).await;
+    for name in ["dscf1.xmp", "DSCF1.RAF.xmp"] {
+        let alone = begin(&db, &ann, None, &[name]).await;
+        assert_eq!(added(&db, &ann, &alone[0]).await, photo, "{name}");
+    }
+    let files = db.files(ann.id, &photo).await.unwrap();
+    assert_eq!(files.len(), 3);
+    // Nobody else's photo is found by its name.
+    let theirs = begin(&db, &bob, None, &["DSCF1.xmp"]).await;
+    let theirs = arrive(&db, &bob, &theirs[0], b"xmp").await;
+    assert_eq!(theirs, Recorded::Alone);
+
+    // Of two by the name, that in the album it is sent to, and neither where there is nothing to tell them by.
+    let trip = album(&db, &ann, "trip").await;
+    let again = begin(&db, &ann, Some(&trip.id), &["DSCF1.RAF"]).await;
+    let again = added(&db, &ann, &again[0]).await;
+    assert_ne!(again, photo);
+    let there = begin(&db, &ann, Some(&trip.id), &["DSCF1.xmp"]).await;
+    assert_eq!(added(&db, &ann, &there[0]).await, again);
+    let either = begin(&db, &ann, None, &["DSCF1.xmp"]).await;
+    let either = arrive(&db, &ann, &either[0], b"which").await;
+    assert_eq!(either, Recorded::Alone);
+    // One in the trash is no longer in the way.
+    db.trash(ann.id, vec![again], true).await.unwrap();
+    let left = begin(&db, &ann, None, &["DSCF1.xmp"]).await;
+    assert_eq!(added(&db, &ann, &left[0]).await, photo);
+}
+
+#[tokio::test]
+async fn a_new_version_is_what_is_shown_and_an_earlier_one_can_come_back() {
+    let db = Db::temp().await;
+    let ann = person(&db, "ann").await;
+    let camera = begin(&db, &ann, None, &["a.raf", "a.jpg"]).await;
+    let photo = added(&db, &ann, &camera[0]).await;
+    added(&db, &ann, &camera[1]).await;
+    let send = async |name: &str, edited: bool, bytes: &[u8]| {
+        let begun = begin_for(&db, &ann, &photo, &[name], edited).await;
+        arrive(&db, &ann, &begun[0], bytes).await
+    };
+    let new = Recorded::Added {
+        photo: photo.clone(),
+    };
+    assert_eq!(send("finished.jpg", true, b"one").await, new);
+    let shown = db.photo(ann.id, &photo).await.unwrap().unwrap();
+    assert_eq!(shown.name, "finished.jpg");
+    assert_eq!(send("finished.jpg", true, b"two").await, new);
+    assert_eq!(send("finished.jpg", true, b"two").await, known(&photo));
+    assert_eq!(send("finished.jpg", true, b"one").await, new);
+    // By the name of one the camera made, whoever does not say so.
+    assert_eq!(send("A.JPG", false, b"three").await, new);
+
+    let files = db.files(ann.id, &photo).await.unwrap();
+    let of = |role| files.iter().filter(move |f| f.role == role);
+    assert_eq!(of(FileRole::Original).count(), 2);
+    let edits: Vec<_> = of(FileRole::Edit).collect();
+    assert_eq!(edits.len(), 4);
+    let replaced = edits.iter().filter(|f| f.replaces.is_some()).count();
+    assert_eq!(
+        replaced, 2,
+        "each by the name of the last, and none of the camera's"
+    );
+}
+
+/// What a sender has the hash of is not sent again, and what comes with it is of the same photo, whichever is declared
+/// first.
+#[tokio::test]
+async fn a_file_declared_by_its_hash_is_there_already() {
+    use sha2::Digest as _;
+    let db = Db::temp().await;
+    let ann = person(&db, "ann").await;
+    let raw = begin(&db, &ann, None, &["a.raf"]).await;
+    let Recorded::Added { photo } = arrive(&db, &ann, &raw[0], b"raw").await else {
+        panic!("not taken");
+    };
+    for names in [["a.raf", "a.xmp"], ["a.xmp", "a.raf"]] {
+        let trip = album(&db, &ann, "trip").await;
+        let batch = Batch {
+            album: Some(trip.id.clone()),
+            files: names
+                .iter()
+                .map(|name| Declared {
+                    name: name.to_string(),
+                    size: 1,
+                    sha256: name
+                        .ends_with("raf")
+                        .then(|| sha2::Sha256::digest(b"raw").into()),
+                    ..Declared::default()
+                })
+                .collect(),
+            ..Batch::default()
+        };
+        let begun = db.begin_uploads(ann.id, &ann.library, batch).await;
+        let begun = begun.unwrap().unwrap();
+        assert!(begun.iter().all(|u| u.photo == photo), "{names:?}");
+        for upload in &begun {
+            assert_eq!(upload.file.is_some(), upload.name == "a.raf");
+            let sent = arrive(&db, &ann, upload, trip.id.as_bytes()).await;
+            match upload.file {
+                Some(_) => assert_eq!(sent, Recorded::Ended),
+                None => assert!(matches!(sent, Recorded::Added { .. })),
+            }
+        }
+        assert_eq!(order(&db, &ann, &trip.id).await, [photo.clone()]);
+    }
+    let files = db.files(ann.id, &photo).await.unwrap();
+    assert_eq!(files.len(), 3, "the raw once, and two sidecars");
 }

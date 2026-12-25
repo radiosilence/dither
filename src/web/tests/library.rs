@@ -1,6 +1,11 @@
 //! The library: every photo by date, those shared by themselves, and the
 //! trash.
 
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+use axum::extract::State;
+
 use super::*;
 
 #[tokio::test]
@@ -31,6 +36,65 @@ async fn a_photo_needs_no_album_and_no_one_else_sees_it() {
         assert_eq!(theirs.status, StatusCode::NOT_FOUND, "{uri}");
         assert_eq!(app.get(&uri).await.status, StatusCode::OK, "{uri}");
     }
+}
+
+/// Whoever draws the maps learns roughly where the photos were taken, so nothing is asked of them until someone in the
+/// library says to.
+#[tokio::test]
+async fn a_photo_is_on_a_map_once_its_library_asks_for_those() {
+    let piece = |State(asked): State<Arc<AtomicUsize>>| async move {
+        asked.fetch_add(1, Ordering::Relaxed);
+        b"\x89PNG\r\n\x1a\nmap".to_vec()
+    };
+    let asked = Arc::new(AtomicUsize::new(0));
+    let server = axum::Router::new()
+        .fallback(axum::routing::get(piece))
+        .with_state(asked.clone());
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    tokio::spawn(async move { axum::serve(listener, server).await });
+    let app = app_with(|c| c.maps_url = format!("http://{address}")).await;
+    let done = app
+        .send_files(None, &[&located_jpeg(), &jpeg(40, 30)], true)
+        .await;
+    let (id, nowhere) = (photo_id(&done[0]), photo_id(&done[1]));
+    let place = app.photo(&id).await.unwrap().said.place.unwrap();
+    let piece = paths::map_piece(&crate::maps::pieces(place)[0]);
+
+    let viewer = app.get(&format!("/photos/{id}/view")).await.text();
+    assert!(viewer.contains("show maps") && !viewer.contains("<svg class=\"map\""));
+    assert!(viewer.contains("https://www.openstreetmap.org/?mlat=51.507222"));
+    let elsewhere = app.get(&format!("/photos/{nowhere}/view")).await.text();
+    assert!(!elsewhere.contains("show maps"), "{elsewhere}");
+    assert_eq!(app.get(&piece).await.status, StatusCode::NOT_FOUND);
+    let read = app.get(&format!("/api/photos/{id}")).await.json();
+    assert!(read["map"].is_null());
+
+    let shown = app.post(&format!("/photos/{id}/map"), json!({})).await;
+    assert_eq!(shown.status, StatusCode::OK);
+    let shown = shown.text();
+    assert!(
+        shown.contains(&piece) && shown.contains("OpenStreetMap contributors"),
+        "{shown}"
+    );
+    assert_eq!(asked.load(Ordering::Relaxed), 0, "until a browser asks");
+    let drawn = app.get(&piece).await;
+    assert_eq!(drawn.status, StatusCode::OK);
+    assert_eq!(drawn.header("content-type"), "image/png");
+    assert!(drawn.header("cache-control").starts_with("private,"));
+    let read = app.get(&format!("/api/photos/{id}")).await.json();
+    assert_eq!(read["map"]["pieces"][0]["href"], piece);
+    // Another library has its own say, and nobody else any.
+    let bob = app.session("bob").await;
+    let theirs = app.get_as(&piece, &bob).await;
+    assert_eq!(theirs.status, StatusCode::NOT_FOUND);
+    assert_ne!(app.get_anonymous(&piece).await.status, StatusCode::OK);
+
+    let off = json!({ "on": false });
+    let off = app.write("PUT", paths::API_MAPS, off, None).await;
+    assert_eq!(off.status, StatusCode::NO_CONTENT);
+    assert_eq!(app.get(&piece).await.status, StatusCode::NOT_FOUND);
+    assert_eq!(asked.load(Ordering::Relaxed), 1);
 }
 
 /// Every address that names something of a library's answers someone who is
@@ -111,6 +175,8 @@ async fn ids_from_another_library_find_nothing() {
         ),
         ("POST", format!("/photos/{id}/again"), json!({})),
         ("POST", format!("/photos/{id}/shares"), json!({})),
+        ("POST", format!("/photos/{id}/map"), json!({})),
+        ("POST", format!("/photos/{id}/map/hide"), json!({})),
         ("POST", format!("/cameras/{camera}/unpair"), json!({})),
     ] {
         let reply = app.write(method, &uri, body, Some(&bob)).await;

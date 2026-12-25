@@ -4,7 +4,8 @@
 use std::io::Cursor;
 
 use dither_client::api::{
-    Album, AlbumDetail, Albums, Photo, PhotoDetail, ShareLinks, Status, Usage,
+    Album, AlbumDetail, Albums, Details, Map, MapPiece, Photo, PhotoDetail, PhotoFile, Place,
+    ShareLinks, Status, Usage,
 };
 use dither_client::upload::{Item, Phase};
 
@@ -84,6 +85,7 @@ pub fn fill(lib: &mut Library) {
                         bbcode: format!("[img]https://dither.example/f/{image}.jpg[/img]"),
                         html: format!("<img src=\"https://dither.example/f/{image}.jpg\">"),
                     }),
+                    details: details(i),
                     ..Photo::default()
                 }
             })
@@ -100,14 +102,8 @@ pub fn fill(lib: &mut Library) {
             share: (!private).then(|| format!("https://dither.example/a/{id}")),
             ..Album::default()
         };
-        for image in &photos {
-            lib.photos.insert(
-                image.id.clone(),
-                PhotoDetail {
-                    photo: image.clone(),
-                    ..Default::default()
-                },
-            );
+        for (i, image) in photos.iter().enumerate() {
+            lib.photos.insert(image.id.clone(), detail(image, i));
         }
         lib.details.insert(
             id.into(),
@@ -130,6 +126,7 @@ pub fn fill(lib: &mut Library) {
         Item {
             id: 1,
             album: "w1xn5c".into(),
+            version_of: None,
             name: "IMG_4190.mp4".into(),
             sent: 0,
             size: 0,
@@ -139,6 +136,7 @@ pub fn fill(lib: &mut Library) {
         Item {
             id: 2,
             album: "w1xn5c".into(),
+            version_of: None,
             name: "IMG_4191.jpg".into(),
             sent: 3_100_000,
             size: 5_200_000,
@@ -146,6 +144,71 @@ pub fn fill(lib: &mut Library) {
             note: Some("converted here".into()),
         },
     ];
+}
+
+/// What the files of the `i`th photo of an album say of it: every fourth says nothing, and one in two of the rest
+/// where it was taken.
+fn details(i: usize) -> Details {
+    if i % 4 == 3 {
+        return Details::default();
+    }
+    Details {
+        taken: Some(format!("2026-05-{:02}T12:{:02}:00", 1 + i, 7 * i % 60)),
+        make: Some("FUJIFILM".into()),
+        model: Some("X-H2".into()),
+        lens: Some("XF33mmF1.4 R LM WR".into()),
+        focal_length: Some(33.0),
+        aperture: Some(2.8),
+        exposure: Some(0.004),
+        iso: Some(400),
+        rating: Some(4),
+        label: Some("Green".into()),
+        keywords: vec!["sea".into(), "wales".into()],
+        place: i.is_multiple_of(2).then_some(Place {
+            latitude: 52.41585,
+            longitude: -4.08773,
+            altitude: Some(12.0),
+        }),
+        ..Details::default()
+    }
+}
+
+/// Photo `image`, the `i`th of its album: a raw with a sidecar written twice, and on a map where it says its place.
+fn detail(image: &Photo, i: usize) -> PhotoDetail {
+    let file = |name: &str, role: &str, replaces: Option<&str>| PhotoFile {
+        id: format!("{}{name}", image.id),
+        role: role.into(),
+        name: name.into(),
+        bytes: if role == "sidecar" { 4_800 } else { 42_000_000 },
+        replaces: replaces.map(|name| format!("{}{name}", image.id)),
+        ..PhotoFile::default()
+    };
+    let piece = |x: i32, y: i32| MapPiece {
+        href: format!("/demo/map/{x}/{y}"),
+        left: -40 + x * 128,
+        top: -60 + y * 128,
+    };
+    PhotoDetail {
+        photo: image.clone(),
+        files: vec![
+            file("DSCF2058.RAF", "original", None),
+            file("DSCF2058.xmp", "sidecar", None),
+            PhotoFile {
+                id: format!("{}again", image.id),
+                ..file("DSCF2058.xmp", "sidecar", Some("DSCF2058.xmp"))
+            },
+        ],
+        map: (image.details.place.is_some() && i.is_multiple_of(4)).then(|| Map {
+            width: 320,
+            height: 200,
+            side: 128,
+            pieces: (0..3)
+                .flat_map(|y| (0..3).map(move |x| piece(x, y)))
+                .collect(),
+            credit: "© OpenStreetMap contributors".into(),
+        }),
+        ..PhotoDetail::default()
+    }
 }
 
 /// A picture for `path`: a soft gradient in colours its name picks.

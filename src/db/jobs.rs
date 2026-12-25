@@ -75,6 +75,18 @@ pub(super) fn queue(w: &Write, library: &str, photo: &str) -> Result<()> {
 }
 
 impl Db {
+    /// Whether what is shown of photo `photo` is still to be made of the files it has, if `who` may look at it.
+    pub async fn making(&self, who: i64, photo: &str) -> Result<bool> {
+        let photo = photo.to_string();
+        self.run(move |c| {
+            c.prepare_cached(&format!(
+                "SELECT 1 FROM jobs WHERE photo = ?2 AND library IN ({READS})"
+            ))?
+            .exists(params![who, photo])
+        })
+        .await
+    }
+
     /// Claim a job no worker holds, of one of `tasks`, for `worker` until `until`: the oldest of the library that has
     /// waited longest to be served, other than those `making` lists. One a worker held and lost track of
     /// (its end never heard) it takes up again once the lease lapses. Quiet: a claim changes nothing anyone sees.

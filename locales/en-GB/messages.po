@@ -124,6 +124,10 @@ msgstr[1] ""
 msgid "Also in"
 msgstr ""
 
+#: templates/_signed-in/_writer/photos/$id/view.html
+msgid "An edited sidecar or picture. The files here are kept."
+msgstr ""
+
 #: templates/live.html
 msgid "Another broadcast is using this server."
 msgstr ""
@@ -346,6 +350,12 @@ msgstr ""
 
 #: templates/_signed-in/_writer/photos/$id/view.html
 msgid "LCD"
+msgstr ""
+
+#: templates/_signed-in/_writer/photos/$id/-map.html
+msgid ""
+"Maps come from OpenStreetMap, which learns roughly where your photos were "
+"taken."
 msgstr ""
 
 #: templates/_signed-in/_writer/photos/-moved.html
@@ -646,6 +656,10 @@ msgstr ""
 msgid "Your password was changed or reset meanwhile. Sign in again."
 msgstr ""
 
+#: templates/_signed-in/_writer/photos/$id/-map.html
+msgid "a map of where it was taken"
+msgstr ""
+
 #: templates/_signed-in/_writer/photos/mover.html
 msgid "a new album"
 msgstr ""
@@ -786,7 +800,7 @@ msgstr ""
 msgid "delete for good"
 msgstr ""
 
-#: templates/albums/$id/-edited.html
+#: templates/_signed-in/_writer/photos/$id/view.html templates/albums/$id/-edited.html
 msgid "description"
 msgstr ""
 
@@ -882,6 +896,10 @@ msgstr ""
 msgid "kept, but there is nothing to show of it"
 msgstr ""
 
+#: templates/_signed-in/_writer/photos/$id/view.html
+msgid "keywords"
+msgstr ""
+
 #: templates/_signed-in/_writer/shares/$id/-views.html
 msgid "last 30 days"
 msgstr ""
@@ -963,6 +981,10 @@ msgid "new password again"
 msgstr ""
 
 #: templates/_signed-in/_writer/photos/$id/view.html
+msgid "new version…"
+msgstr ""
+
+#: templates/_signed-in/_writer/photos/$id/view.html
 msgid "newsprint"
 msgstr ""
 
@@ -992,6 +1014,10 @@ msgstr ""
 
 #: templates/_signed-in/_writer/shares/$id/-list.html
 msgid "offer the originals"
+msgstr ""
+
+#: templates/_signed-in/_writer/photos/$id/-map.html
+msgid "open in maps"
 msgstr ""
 
 #: templates/live.html
@@ -1104,6 +1130,10 @@ msgstr[1] ""
 
 #: templates/layout.html
 msgid "processing failed (%{status})"
+msgstr ""
+
+#: templates/_signed-in/_writer/photos/$id/view.html
+msgid "reading the new file"
 msgstr ""
 
 #: templates/layout.html
@@ -1312,6 +1342,11 @@ msgctxt "A file with a newer version"
 msgid "replaced"
 msgstr ""
 
+#: templates/_signed-in/_writer/photos/$id/view.html
+msgctxt "A photo's score"
+msgid "rating"
+msgstr ""
+
 #: templates/_signed-in/_writer/photos/-tile.html
 msgctxt "An upload's state"
 msgid "processing"
@@ -1375,6 +1410,16 @@ msgstr ""
 #: templates/layout.html
 msgctxt "Button: send a failed upload again"
 msgid "retry"
+msgstr ""
+
+#: templates/_signed-in/_writer/photos/$id/-map.html
+msgctxt "Button: show photos on maps"
+msgid "show maps"
+msgstr ""
+
+#: templates/_signed-in/_writer/photos/$id/-map.html
+msgctxt "Button: show photos on maps no longer"
+msgid "hide maps"
 msgstr ""
 
 #: templates/player.html
@@ -1507,6 +1552,11 @@ msgctxt "Share link: the photo's page"
 msgid "page"
 msgstr ""
 
+#: templates/_signed-in/_writer/photos/$id/view.html
+msgctxt "The colour an editor marked a photo with"
+msgid "label"
+msgstr ""
+
 #: templates/layout.html
 msgctxt "Upload state"
 msgid "cancelled"
@@ -1528,11 +1578,16 @@ msgid "waiting"
 msgstr ""
 
 #: templates/_signed-in/_writer/photos/$id/view.html
+msgctxt "What an editor called a photo"
+msgid "title"
+msgstr ""
+
+#: templates/_signed-in/_writer/photos/$id/view.html
 msgctxt "When a photo was taken"
 msgid "taken"
 msgstr ""
 
-#: templates/_signed-in/_writer/photos/$id/view.html
+#: templates/_signed-in/_writer/photos/$id/-map.html
 msgctxt "Where a photo was taken"
 msgid "place"
 msgstr ""

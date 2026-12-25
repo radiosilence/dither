@@ -72,6 +72,12 @@ pub fn file(id: &str) -> String {
     format!("/files/{id}")
 }
 
+/// A piece of a map, for a library that has them.
+pub const MAP_PIECE: &str = "/maps/{x}/{y}";
+pub fn map_piece(piece: &crate::maps::Piece) -> String {
+    format!("/maps/{}/{}.png", piece.x, piece.y)
+}
+
 /// Where a photo's copies are for whoever is looking: its library, or anyone
 /// with a share. Each address but [`clean`](Self::clean)'s names the version
 /// of the copy, so what is at one never changes.
@@ -251,6 +257,8 @@ pub const API_PHOTOS_TRASH: &str = "/api/photos/trash";
 pub const API_PHOTOS_RESTORE: &str = "/api/photos/restore";
 pub const API_PHOTOS_PURGE: &str = "/api/photos/purge";
 pub const API_SHARE: &str = "/api/shares/{id}";
+/// Whether the library's photos are shown on maps.
+pub const API_MAPS: &str = "/api/library/maps";
 /// What has changed in the library since a number.
 pub const API_LIBRARY: &str = "/api/library";
 /// Said as it changes.

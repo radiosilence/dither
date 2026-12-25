@@ -9,7 +9,9 @@ invite; there is no feed, no public sign-up, no ads and no tracking.
 
 - Camera raws, JPEG, HEIC, AVIF, PNG, GIF, WebP and TIFF, and video from phones and cameras
 - A raw, its JPEG and the sidecar an editor wrote kept together as one photo
-- When, where and with what each photo was taken, read from its files
+- When, where and with what each photo was taken, read from its files, with a small
+  map for a library that turns them on
+- Edited sidecars and pictures taken as new versions of a photo, with the earlier ones kept
 - Location, camera details and all other metadata left out of what a link gives,
   unless whoever shares it says otherwise
 - Albums that list photos rather than hold them, so one photo can be in several
@@ -138,6 +140,31 @@ library's *files* links download. What pages show is made from it and can be mad
 again. Files uploaded together whose names differ only in their extensions, such as
 `DSC_1.NEF`, `DSC_1.JPG` and `DSC_1.xmp`, are one photo. A picture and a video of one
 name are too, shown by the picture. A file the library has already is not stored twice.
+
+### New versions
+
+Files are only ever added, so an edited sidecar or picture is kept beside what it
+replaces, and the page of a photo lists them all.
+
+- *new version…* on a photo's page takes an edited `.xmp` or a finished picture for that
+  photo. A finished picture is what is shown from then on, links included.
+- An `.xmp` uploaded by itself goes to the photo with its name: one in the album it is
+  uploaded to, or else in the library. Where several have the name, or none, it is
+  refused, and *new version…* says which photo is meant.
+- A photo's files uploaded together again are recognised by the raw, and those that
+  changed become new versions. The [app](app/README.md#editing-photos) sends only those.
+
+What an editor wrote in the latest sidecar (a rating, a label, keywords, a title, a
+place) is shown with what the camera wrote.
+
+### Maps
+
+A photo that says where it was taken shows its coordinates, with links to larger maps.
+*show maps* on its page adds a small map, for everyone in the library and for every
+photo in it, until *hide maps*. The pieces are OpenStreetMap's, fetched by the server
+and kept for a week under `STATE_DIR`: OpenStreetMap learns roughly where the library's
+photos were taken, though not by whom. Nothing is fetched for a library without maps,
+and links show none. `MAPS_URL` names another server of the same tiles.
 
 Deleting a photo puts it in the trash, which is emptied of what has been there for
 thirty days. Deleting an album deletes no photo.
@@ -272,6 +299,7 @@ Set through environment variables. A missing or malformed value stops startup.
 | `MAX_VIDEO_BYTES`, `MAX_VIDEO_SECONDS` | 1 000 000 000, 1800 | Per video. |
 | `VIDEO` | `auto` | `auto` takes videos when ffmpeg and ffprobe run, `on` fails startup without them, `off` takes none. HEIC and AVIF are kept whatever it says, and shown when a worker has ffmpeg. |
 | `FFMPEG`, `FFPROBE` | `ffmpeg`, `ffprobe` | By path or on `PATH`. The image sets both. |
+| `MAPS_URL` | `https://tile.openstreetmap.org` | Where [maps](#maps) are fetched from, as `<url>/<zoom>/<x>/<y>.png`. |
 | `CAMERA_IP` | none | The public IPv4 address of this server. Answers [cameras that upload by themselves](#cameras-that-upload-by-themselves). |
 | `CAMERA_ADDR`, `CAMERA_DNS_ADDR` | `0.0.0.0:443`, `0.0.0.0:53` | Where cameras are answered over TLS, and where they ask for names. |
 | `CAMERA_PROXY_PROTOCOL` | `off` | `on` when `CAMERA_ADDR` is behind a proxy that sends the PROXY protocol, version 2. A connection without its header is then refused. |

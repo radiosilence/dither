@@ -626,8 +626,8 @@ fn start(name: &str, files: Vec<PathBuf>, cx: &mut App) {
         &album.id,
         Files {
             paths: files,
-            as_recorded: None,
             owned: true,
+            ..Files::default()
         },
     );
     entity.update(cx, |s, cx| {
@@ -1095,6 +1095,7 @@ mod tests {
     #[test]
     fn a_picture_taken_out_is_no_longer_waited_for() {
         let item = |id: u64, phase: Phase| Item {
+            version_of: None,
             id,
             album: "w1xn5c".into(),
             name: format!("{id}.jpg"),

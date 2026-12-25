@@ -23,8 +23,8 @@ pub fn files(cx: &mut App, then: impl FnOnce(Files, &mut App) + 'static) {
         if let Ok(Ok(Some(paths))) = picked.await {
             let files = Files {
                 paths,
-                as_recorded: None,
                 owned: cfg!(target_os = "ios"),
+                ..Files::default()
             };
             cx.update(|cx| then(files, cx));
         }
@@ -146,6 +146,7 @@ mod ios {
                         paths,
                         as_recorded: Some(as_recorded),
                         owned: true,
+                        ..Files::default()
                     };
                     then(files, cx);
                 }

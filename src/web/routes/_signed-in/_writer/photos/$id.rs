@@ -1,6 +1,6 @@
 //! A photo large, in the viewer over the page it was opened from: its
-//! caption to edit, what its files say of it, the files to download, what it
-//! is shared by, and its neighbours in the album or the library. It is read
+//! caption to edit, what its files say of it, the files to download and new
+//! versions to send, what it is shared by, and its neighbours in the album or the library. It is read
 //! into the page's viewer dialog when a tile is opened, and drawn again as it
 //! moves on. What can be done to it from there is here too.
 //!
@@ -27,6 +27,7 @@ use crate::web::layout::{Draw, Helpers as _, human, wash_url};
 use crate::web::paths::Copies;
 use crate::web::public::clip::{Clip, clip};
 use crate::web::routes::_signed_in::_writer::albums::id::{Cover, RemoveOne};
+use crate::web::routes::_signed_in::_writer::photos::id::map::Where;
 use crate::web::routes::_signed_in::_writer::photos::{Failed, gone, mover, trash};
 use crate::web::routes::_signed_in::_writer::shares::id::{Shares, ViewCounts, view_counts};
 use crate::web::routes::albums::id::Album;
@@ -65,12 +66,14 @@ pub struct Viewer {
     look: dither_effects::Look,
     /// The caption's words without its Markdown.
     alt: String,
-    place: Position,
+    position: Position,
     is_cover: bool,
     /// The clean copy, to download, and the name it downloads as.
     clean: String,
     download: String,
     facts: Facts,
+    /// Where it was taken.
+    place: Option<Where>,
     files: Vec<Kept>,
     /// The albums that list it, but for the one it is looked at in.
     albums: Vec<Listing>,
@@ -85,6 +88,8 @@ pub struct Viewer {
     length: Option<String>,
     /// One being made: thousandths done.
     progress: Option<u16>,
+    /// A file came since what is shown was made, which is to be made again.
+    making: bool,
     /// Why there is nothing to show of it.
     failure: Option<Failure>,
     /// A video whose copy was asked to be kept as recorded and was converted
@@ -116,7 +121,12 @@ struct Facts {
     camera: String,
     lens: String,
     settings: String,
-    place: String,
+    /// What an editor wrote.
+    title: String,
+    description: String,
+    rating: Option<i8>,
+    label: String,
+    keywords: String,
 }
 
 impl Facts {
@@ -150,10 +160,12 @@ impl Facts {
             },
             lens: d.lens.clone().unwrap_or_default(),
             settings: settings.join(" · "),
-            place: d
-                .place
-                .map(|p| format!("{:.5}, {:.5}", p.latitude, p.longitude))
-                .unwrap_or_default(),
+            title: d.title.clone().unwrap_or_default(),
+            description: d.caption.clone().unwrap_or_default(),
+            // Nought is no rating.
+            rating: d.rating.filter(|rating| *rating != 0),
+            label: d.label.clone().unwrap_or_default(),
+            keywords: d.keywords.join(", "),
         }
     }
 
@@ -163,10 +175,14 @@ impl Facts {
             &self.camera,
             &self.lens,
             &self.settings,
-            &self.place,
+            &self.title,
+            &self.description,
+            &self.label,
+            &self.keywords,
         ]
         .iter()
         .any(|fact| !fact.is_empty())
+            || self.rating.is_some()
     }
 }
 
@@ -194,6 +210,14 @@ impl Viewer {
 
     fn caption_url(&self) -> String {
         paths::caption(&self.id)
+    }
+
+    /// An editor's rating, in stars. One of those rejected is below nought.
+    fn rating(&self) -> kit::Markup {
+        let stars = self.facts.rating.and_then(|stars| u8::try_from(stars).ok());
+        stars.map_or_else(kit::Markup::default, |stars| {
+            kit::Stars::new(stars.saturating_mul(2), 5).markup()
+        })
     }
 
     /// Whether there is something to show of it.
@@ -367,8 +391,8 @@ pub async fn viewer(
         Some(album) => Within::Album(album.to_string()),
         None => Within::Library(photo.library.clone()),
     };
-    let place = state.db.position(who, within, id).await?;
-    let place = place.ok_or(AppError::NotFound)?;
+    let position = state.db.position(who, within, id).await?;
+    let position = position.ok_or(AppError::NotFound)?;
     let (here, others): (Vec<db::Album>, Vec<db::Album>) = state
         .db
         .albums_with(who, id)
@@ -394,7 +418,9 @@ pub async fn viewer(
     } else {
         (photo.width, photo.height)
     };
+    let making = photo.status != Status::Processing && state.db.making(who, id).await?;
     Ok(Viewer {
+        making,
         src: copies.shown(&photo),
         width,
         height,
@@ -403,11 +429,12 @@ pub async fn viewer(
         alt: crate::markdown::plain(&photo.caption),
         is_cover: here
             .first()
-            .is_some_and(|a| a.cover.as_ref().unwrap_or(&place.first) == id),
-        place,
+            .is_some_and(|a| a.cover.as_ref().unwrap_or(&position.first) == id),
+        position,
         clean: copies.clean(&photo),
         download: format!("{}.{}", crate::format::stem(&photo.name), photo.kind.ext()),
         facts: Facts::of(&photo.said),
+        place: Where::of(state, session, &photo).await?,
         files,
         albums: others
             .into_iter()

@@ -305,6 +305,31 @@ pub async fn library_file(
     }
 }
 
+/// A piece of a map, where the library is shown on them.
+pub async fn map_piece(
+    State(state): State<AppState>,
+    Extension(session): Extension<Session>,
+    Path((x, y)): Path<(u32, String)>,
+) -> Response {
+    let y = y.strip_suffix(".png").and_then(|y| y.parse().ok());
+    let on = state.db.maps(session.user_id, &session.library).await;
+    let (Some(y), Ok(true)) = (y, on) else {
+        return not_found().await;
+    };
+    match state.maps.piece(x, y).await {
+        Some(png) => (
+            [
+                (header::CONTENT_TYPE, "image/png"),
+                (header::CACHE_CONTROL, "private, max-age=604800"),
+                (header::CONTENT_SECURITY_POLICY, CSP_FILE),
+            ],
+            png,
+        )
+            .into_response(),
+        None => StatusCode::BAD_GATEWAY.into_response(),
+    }
+}
+
 /// How long what is given is kept, at an address that names what it is or at
 /// one that may come to give another. A shared cache (a CDN in front) keeps a
 /// share's ten minutes, so ending the share, or making its album private, stops

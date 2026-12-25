@@ -1,0 +1,60 @@
+{#- Where a photo was taken. The map is laid out in an SVG, which takes the place of each piece as attributes: the page's
+    policy allows no inline styles. -#}
+<section
+  id="where-{{ id }}"
+  class="compact grid gap-2"
+  aria-label="{{ __p("Where a photo was taken", "place") }}"
+>
+  {%- if let Some(pieces) = map %}
+    <svg
+      class="map"
+      viewBox="0 0 {{ WIDTH }} {{ HEIGHT }}"
+      role="img"
+      aria-label="{{ __("a map of where it was taken") }}"
+    >
+      {%- for piece in pieces %}
+        <image
+          href="{{ paths::map_piece(piece) }}"
+          x="{{ piece.left }}"
+          y="{{ piece.top }}"
+          width="{{ PIECE }}"
+          height="{{ PIECE }}"
+        />
+      {%- endfor %}
+      <rect
+        class="map-pin"
+        x="{{ WIDTH / 2 - 5 }}"
+        y="{{ HEIGHT / 2 - 5 }}"
+        width="10"
+        height="10"
+      />
+    </svg>
+  {%- endif %}
+  <div class="flex flex-wrap items-center gap-2">
+    <span class="grow text-fine">{{ self.reading() }}</span>
+    {{
+        kit::Button::quiet(__("open in maps"))
+            .icon_only(kit::icon::OPEN_EXTERNAL)
+            .opens_menu("elsewhere")
+    }}
+    {{ self.elsewhere() }}
+    {%- if map.is_some() %}
+      {{
+          kit::Button::quiet(__p("Button: show photos on maps no longer", "hide maps"))
+              .post(HideMaps::at(id))
+      }}
+    {%- else %}
+      {{
+          kit::Button::bordered(__p("Button: show photos on maps", "show maps"))
+              .post(ShowMaps::at(id))
+      }}
+    {%- endif %}
+  </div>
+  <p class="m-0 text-fine text-muted">
+    {%- if map.is_some() -%}
+      <a href="{{ maps::CREDIT_PAGE }}" rel="external noreferrer" target="_blank">{{ maps::CREDIT }}</a>
+    {%- else -%}
+      {{ __("Maps come from OpenStreetMap, which learns roughly where your photos were taken.") }}
+    {%- endif -%}
+  </p>
+</section>

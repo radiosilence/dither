@@ -4,7 +4,12 @@
 //! at a time, in the order it was picked, since the server places a file
 //! where it was declared. Files of one folder that differ only in what
 //! follows the last dot of their names are one photo's, so a raw, its JPEG
-//! and their `.xmp` arrive as one. Prepared files are then sent by three
+//! and their `.xmp` arrive as one. A file is declared with its hash, and one
+//! that the library has already is not sent: what else is dropped with it
+//! joins the photo it is of, so an exported folder dropped back sends what
+//! an editor changed in it. A sidecar by itself is that of the raw beside it
+//! on the disk, or else the server finds its photo by its name. Prepared
+//! files are then sent by three
 //! senders in chunks of the size the server names; a chunk that fails for a reason
 //! worth trying again (the network, 408, 429, a 5xx other than 507) is sent
 //! again after a wait that doubles from a second, six times, and the server
@@ -20,6 +25,8 @@ use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock};
 use std::time::Duration;
+
+use sha2::{Digest as _, Sha256};
 
 use crate::Stop;
 use crate::api::{Begun, Client, Declared, Error, Finished, Into as To, Me, Sent};
@@ -68,8 +75,11 @@ impl Phase {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Item {
     pub id: u64,
-    /// The album it is going to.
+    /// The album it is going to, or that the photo it is a new version of
+    /// was looked at in.
     pub album: String,
+    /// The photo it is a new version of.
+    pub version_of: Option<String>,
     /// The name it is sent under: its own, or with the extension of what it
     /// was converted to.
     pub name: String,
@@ -92,6 +102,9 @@ pub struct Files {
     /// The files are copies made to be sent, which the uploader deletes once
     /// each is sent, cancelled or put away.
     pub owned: bool,
+    /// The photo they are new versions of, in whatever albums it is; `None`
+    /// for photos of their own.
+    pub version_of: Option<String>,
 }
 
 impl From<Vec<PathBuf>> for Files {
@@ -111,6 +124,120 @@ pub(crate) const EXTENSIONS: &[&str] = &[
     "ori", "pef", "png", "raf", "rw2", "rwl", "sr2", "srf", "srw", "tif", "tiff", "webm", "webp",
 ];
 
+/// Whether `path` has the name of a file that dither takes, or of a sidecar.
+fn taken(path: &Path) -> bool {
+    path.extension().is_some_and(|e| {
+        e.eq_ignore_ascii_case("xmp") || EXTENSIONS.iter().any(|x| e.eq_ignore_ascii_case(x))
+    })
+}
+
+/// The files of `paths`, each folder among them standing for those in it that
+/// dither takes, by name, and in the folders in that. What is hidden is left.
+pub fn within(paths: Vec<PathBuf>) -> Vec<PathBuf> {
+    let mut files = Vec::new();
+    for path in paths {
+        if !path.is_dir() {
+            files.extend(path.is_file().then_some(path));
+            continue;
+        }
+        let mut held: Vec<PathBuf> = std::fs::read_dir(&path)
+            .into_iter()
+            .flatten()
+            .filter_map(|entry| Some(entry.ok()?.path()))
+            .filter(|p| {
+                let hidden = p
+                    .file_name()
+                    .is_some_and(|n| n.to_string_lossy().starts_with('.'));
+                // A link to a folder above would have no end.
+                !hidden && !p.is_symlink() && (p.is_dir() || taken(p))
+            })
+            .collect();
+        held.sort();
+        files.extend(within(held));
+    }
+    files
+}
+
+/// `path`'s name, and what of it the names of its photo's other files begin
+/// with, both in lower case.
+fn named(path: &Path) -> (String, String) {
+    let lower = |p: Option<&std::ffi::OsStr>| {
+        p.map(|p| p.to_string_lossy().to_lowercase())
+            .unwrap_or_default()
+    };
+    let name = lower(path.file_name());
+    // As the server reads them: the `.xmp` of `a.raf` is `a.xmp` or
+    // `a.raf.xmp`, and that of `2024.05.01.raf` is not `2024.05.xmp`'s.
+    let beside = name.strip_suffix(".xmp").map(Path::new);
+    let stem = match beside {
+        Some(of)
+            if !of
+                .extension()
+                .is_some_and(|e| EXTENSIONS.iter().any(|x| e == *x)) =>
+        {
+            of.as_os_str().to_string_lossy().into_owned()
+        }
+        of => lower(of.unwrap_or(Path::new(&name)).file_stem()),
+    };
+    (name, stem)
+}
+
+fn is_sidecar(path: &Path) -> bool {
+    path.extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("xmp"))
+}
+
+/// When a file goes among its photo's: what no editor writes to first, since
+/// the library has that whatever became of the rest, and what goes with a
+/// photo once there is one.
+fn turn(path: &Path) -> u8 {
+    const WRITTEN: &[&str] = &[
+        "avif", "gif", "heic", "heif", "hif", "jpeg", "jpg", "png", "tif", "tiff", "webp",
+    ];
+    let ext = path.extension().unwrap_or_default().to_ascii_lowercase();
+    if ext == "xmp" {
+        2
+    } else {
+        u8::from(WRITTEN.iter().any(|w| ext == *w))
+    }
+}
+
+/// The files beside the sidecar at `path` that it may be of.
+fn beside(path: &Path) -> Vec<PathBuf> {
+    let (_, stem) = named(path);
+    let folder = path.parent().and_then(|p| std::fs::read_dir(p).ok());
+    folder
+        .into_iter()
+        .flatten()
+        .filter_map(|entry| Some(entry.ok()?.path()))
+        .filter(|p| {
+            let known = p
+                .extension()
+                .is_some_and(|e| EXTENSIONS.iter().any(|x| e.eq_ignore_ascii_case(x)));
+            known && named(p).1 == stem
+        })
+        .collect()
+}
+
+/// The SHA-256 of the file at `path`, in hex; `None` when stopped first.
+fn hash(path: &Path, stop: &Stop) -> std::io::Result<Option<String>> {
+    let mut file = std::fs::File::open(path)?;
+    let mut sum = Sha256::new();
+    let mut piece = vec![0; 256 << 10];
+    loop {
+        if stop.stopped() {
+            return Ok(None);
+        }
+        match file.read(&mut piece)? {
+            0 => break,
+            n => sum.update(&piece[..n]),
+        }
+    }
+    Ok(Some(
+        sum.finalize().iter().map(|b| format!("{b:02x}")).collect(),
+    ))
+}
+
 /// The photo each of `paths` is a file of, by an id made here: files of one
 /// folder whose names differ only after the last dot share one. A second file
 /// of the very same name is another photo's.
@@ -119,24 +246,7 @@ fn photos(paths: &[PathBuf]) -> Vec<String> {
     paths
         .iter()
         .map(|path| {
-            let lower = |p: Option<&std::ffi::OsStr>| {
-                p.map(|p| p.to_string_lossy().to_lowercase())
-                    .unwrap_or_default()
-            };
-            let name = lower(path.file_name());
-            // As the server reads them: the `.xmp` of `a.raf` is `a.xmp` or
-            // `a.raf.xmp`, and that of `2024.05.01.raf` is not `2024.05.xmp`'s.
-            let beside = name.strip_suffix(".xmp").map(Path::new);
-            let stem = match beside {
-                Some(of)
-                    if !of
-                        .extension()
-                        .is_some_and(|e| EXTENSIONS.iter().any(|x| e == *x)) =>
-                {
-                    of.as_os_str().to_string_lossy().into_owned()
-                }
-                of => lower(of.unwrap_or(Path::new(&name)).file_stem()),
-            };
+            let (name, stem) = named(path);
             let (photo, names) = groups.entry(path.with_file_name(stem)).or_default();
             if photo.is_empty() || !names.insert(name.clone()) {
                 *photo = (0..10).map(|_| fastrand::alphanumeric()).collect();
@@ -178,9 +288,13 @@ struct Job {
     path: PathBuf,
     /// `path` is the uploader's to delete (`Files::owned`).
     owned: bool,
-    album: String,
-    /// The photo it is a file of.
-    photo: String,
+    /// The album that is to list it; `None` for a new version of a photo.
+    album: Option<String>,
+    /// The photo it is a file of, as it is declared, and as the server
+    /// answered of the first of its files.
+    photo: Option<String>,
+    said: Arc<OnceLock<String>>,
+    edited: bool,
     /// The import it came with, once the first of it is declared.
     import: Arc<OnceLock<String>>,
     as_recorded: bool,
@@ -330,7 +444,27 @@ impl Uploads {
             return Vec::new();
         }
         let mut ids = Vec::with_capacity(files.paths.len());
-        let photos = photos(&files.paths);
+        let photos = match &files.version_of {
+            Some(photo) => vec![photo.clone(); files.paths.len()],
+            None => photos(&files.paths),
+        };
+        // Those of one photo together, where the first of them is.
+        let mut first = HashMap::new();
+        for (at, photo) in photos.iter().enumerate() {
+            first.entry(photo.clone()).or_insert(at);
+        }
+        let mut turns: Vec<usize> = (0..files.paths.len()).collect();
+        turns.sort_by_key(|at| (first[&photos[*at]], turn(&files.paths[*at])));
+        // A sidecar with none of its photo's files beside it here has no
+        // photo that this end can name.
+        let whole: HashSet<String> = files
+            .paths
+            .iter()
+            .zip(&photos)
+            .filter(|(path, _)| files.version_of.is_some() || !is_sidecar(path))
+            .map(|(_, photo)| photo.clone())
+            .collect();
+        let mut said: HashMap<String, Arc<OnceLock<String>>> = HashMap::new();
         let import = Arc::new(OnceLock::new());
         {
             let mut state = self.shared.lock();
@@ -346,6 +480,7 @@ impl Uploads {
                 state.items.push(Item {
                     id,
                     album: album.to_string(),
+                    version_of: files.version_of.clone(),
                     name,
                     sent: 0,
                     size: 0,
@@ -355,10 +490,12 @@ impl Uploads {
                 state.jobs.insert(
                     id,
                     Job {
+                        edited: files.version_of.is_some() && !is_sidecar(&path),
                         path,
                         owned: files.owned,
-                        album: album.to_string(),
-                        photo,
+                        album: files.version_of.is_none().then(|| album.to_string()),
+                        said: said.entry(photo.clone()).or_default().clone(),
+                        photo: whole.contains(&photo).then_some(photo),
                         import: import.clone(),
                         as_recorded,
                         prepared: None,
@@ -367,8 +504,8 @@ impl Uploads {
                         stop: Stop::new(),
                     },
                 );
-                state.prepare.push_back(id);
             }
+            state.prepare.extend(turns.into_iter().map(|at| ids[at]));
         }
         self.shared.work.notify_all();
         (self.shared.changed)();
@@ -527,10 +664,22 @@ fn with_retries<T>(
     }
 }
 
+/// The server has the file of `id`: what was made of it here is no longer
+/// needed, nor an owned copy. Both go before it is said to be done, so done
+/// means gone.
+fn sent(shared: &Shared, id: u64) {
+    if let Some(job) = shared.lock().jobs.get_mut(&id) {
+        job.prepared = None;
+        if job.owned {
+            discard(&job.path);
+        }
+    }
+}
+
 /// Prepares and declares files, one at a time, in the order added.
 fn preparer(shared: &Shared) {
     while let Some(id) = shared.next(|s| &mut s.prepare) {
-        let (path, album, photo, import, as_recorded, stop, kept) = {
+        let (path, album, photo, said, edited, import, as_recorded, stop, kept) = {
             let state = shared.lock();
             let Some(job) = state.jobs.get(&id) else {
                 continue;
@@ -539,6 +688,8 @@ fn preparer(shared: &Shared) {
                 job.path.clone(),
                 job.album.clone(),
                 job.photo.clone(),
+                job.said.clone(),
+                job.edited,
                 job.import.clone(),
                 job.as_recorded,
                 job.stop.clone(),
@@ -565,14 +716,23 @@ fn preparer(shared: &Shared) {
             i.sent = 0;
             i.phase = Phase::Waiting;
         });
-        let declared = Declared {
-            name: prepared.name.clone(),
-            size: prepared.size,
-            mime: prepared.mime.clone(),
-            photo,
+        // What was made here is nowhere else.
+        let sha256 = if prepared.made_here {
+            None
+        } else {
+            match hash(&prepared.path, &stop) {
+                Ok(Some(sha256)) => Some(sha256),
+                Ok(None) => continue,
+                Err(e) => {
+                    shared.update(id, |i| {
+                        i.phase = Phase::Failed(format!("it can't be read: {e}"))
+                    });
+                    continue;
+                }
+            }
         };
         let to = To {
-            album: Some(album),
+            album,
             import: import.get().cloned(),
             as_recorded,
         };
@@ -581,6 +741,26 @@ fn preparer(shared: &Shared) {
         let (client, me) = {
             let state = shared.lock();
             (state.client.clone(), state.me.clone())
+        };
+        // The server's answer is of a photo it may have had already.
+        let photo = said.get().cloned().or(photo).or_else(|| {
+            let sums: Vec<String> = beside(&path)
+                .iter()
+                .filter_map(|p| hash(p, &stop).ok()?)
+                .collect();
+            if sums.is_empty() {
+                return None;
+            }
+            let known = with_retries(&stop, || client.known(&me, &sums))?.ok()?;
+            sums.iter().find_map(|sum| known.get(sum).cloned())
+        });
+        let declared = Declared {
+            name: prepared.name.clone(),
+            size: prepared.size,
+            mime: prepared.mime.clone(),
+            photo,
+            edited,
+            sha256,
         };
         let begun = with_retries(&stop, || {
             client.begin(&me, &to, std::slice::from_ref(&declared))
@@ -598,6 +778,9 @@ fn preparer(shared: &Shared) {
             Some(Ok(batch)) => match batch.uploads.into_iter().next() {
                 Some(begun) => {
                     let _ = import.set(batch.import);
+                    if !begun.photo.is_empty() {
+                        let _ = said.set(begun.photo.clone());
+                    }
                     (begun, batch.chunk)
                 }
                 None => {
@@ -608,6 +791,17 @@ fn preparer(shared: &Shared) {
                 }
             },
         };
+        if begun.0.known {
+            sent(shared, id);
+            shared.update(id, |i| {
+                i.sent = i.size;
+                i.note = Some("in the library already".into());
+                i.phase = Phase::Done {
+                    photo: begun.0.photo,
+                };
+            });
+            continue;
+        }
         {
             let mut state = shared.lock();
             let Some(job) = state.jobs.get_mut(&id) else {
@@ -842,14 +1036,7 @@ fn sender(shared: &Shared) {
         shared.update(id, |i| i.phase = Phase::Sending);
         match send(shared, id, &client, &prepared, &begun, chunk, &stop) {
             Ok(photo) => {
-                // Its made file is no longer needed, nor an owned copy: both
-                // go before it is said to be done, so done means gone.
-                if let Some(job) = shared.lock().jobs.get_mut(&id) {
-                    job.prepared = None;
-                    if job.owned {
-                        discard(&job.path);
-                    }
-                }
+                sent(shared, id);
                 shared.update(id, |i| {
                     i.sent = i.size;
                     i.phase = Phase::Done { photo };

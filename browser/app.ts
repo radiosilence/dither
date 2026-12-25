@@ -446,7 +446,10 @@ document.addEventListener("click", (ev) => {
   const t = ev.target as Element;
   if (t.closest("[data-select-mode]")) selecting(!body.classList.contains("selecting"));
   else if (t.closest("[data-select-done]")) selecting(false);
-  else if (t.closest("[data-pick]")) $<HTMLInputElement>("#pick")?.click();
+  else if (t.closest("[data-pick], [data-version]")) {
+    versionOf = t.closest<HTMLElement>("[data-version]")?.dataset["version"] ?? null;
+    $<HTMLInputElement>("#pick")?.click();
+  }
 });
 
 // ── Putting photos in an album ───────────────────────────────────────────
@@ -708,8 +711,13 @@ interface Row {
   again: HTMLButtonElement;
 }
 
+/** The photo that what is picked is a new version of, when it was its button that asked for files. */
+let versionOf: string | null = null;
+
 interface Item {
   file: File;
+  /** The photo it is a new version of. */
+  version: string | null;
   name: string;
   size: number;
   acked: number;
@@ -791,13 +799,14 @@ async function target(running: boolean) {
 /** A sidecar, which says what an editor did to the photo it is named for. */
 const sidecar = (file: File) => /\.xmp$/i.test(file.name);
 
-async function add(list: FileList | File[]) {
+async function add(list: FileList | File[], version: string | null = null) {
   // Sidecars last: each goes with a photo, which is then there for it.
   const files = [...list].sort((a, b) => Number(sidecar(a)) - Number(sidecar(b)));
   if (!files.length) return;
   const items: Item[] = files.map((file) => {
     const item: Item = {
       file,
+      version,
       name: file.name || say("pasted"),
       size: file.size,
       acked: 0,
@@ -832,10 +841,14 @@ async function add(list: FileList | File[]) {
   tray.open();
   if (!go.length) return tray.draw();
   try {
-    const album = await target(running);
+    // A new version stays in the albums its photo is in.
+    const album = version ? null : await target(running);
     const res = await api("POST", uploadsApi(), {
       album,
-      files: go.map((i) => ({ name: i.name, size: i.size, type: i.file.type })),
+      files: go.map((i) => {
+        const file = { name: i.name, size: i.size, type: i.file.type };
+        return version ? { ...file, photo: version, edited: !sidecar(i.file) } : file;
+      }),
       as_recorded: $<HTMLInputElement>("[data-as-recorded] input")?.checked ?? false,
     });
     const said = await answer(res);
@@ -934,6 +947,7 @@ async function send(item: Item) {
         if (res.ok) {
           item.state = "done";
           if (text(fields(said["photo"]), "failure")) item.error = say("kept only");
+          if (item.version) reopen(item.version);
           break;
         }
         const received = count(said, "received");
@@ -966,6 +980,12 @@ async function send(item: Item) {
     queue.active--;
     pump();
   }
+}
+
+/** Draws photo `id` again, where the viewer has it open. */
+function reopen(id: string) {
+  const named = CSS.escape(id);
+  if ($(`#viewer[open] [data-photo="${named}"]`)) $(`#grid .tile[data-id="${named}"] .tile-open`)?.click();
 }
 
 function retry(item: Item) {
@@ -1198,7 +1218,7 @@ const tray: Tray = (() => {
 
 $<HTMLInputElement>("#pick")?.addEventListener("change", (ev) => {
   const input = ev.target as HTMLInputElement;
-  if (input.files) void add(input.files);
+  if (input.files) void add(input.files, versionOf);
   input.value = "";
 });
 

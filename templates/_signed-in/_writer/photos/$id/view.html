@@ -4,11 +4,11 @@
   id="viewer-body"
   class="viewer-body"
   data-photo="{{ id }}"
-  data-place="{{ place.at }}"
+  data-place="{{ position.at }}"
   data-url="{{ self.photo_url() }}"{% if let Some(wash) = wash %} data-wash="{{ wash }}"{% endif %}
 >
   <div class="viewer-bar">
-    <span class="text-meta text-muted">{{ __("%{n} of %{total}").with("n", &place.at).with("total", &place.total) }}</span>
+    <span class="text-meta text-muted">{{ __("%{n} of %{total}").with("n", &position.at).with("total", &position.total) }}</span>
     <span class="flex-1"></span>
     {% if self.shows() %}
       {{
@@ -48,7 +48,7 @@
         draggable="false"
       >
     {% endif %}
-    {% if let Some(prev) = &place.prev %}
+    {% if let Some(prev) = &position.prev %}
       {{
           kit::Button::over(__("previous photo"))
               .icon_only(kit::icon::CHEVRON_LEFT)
@@ -57,7 +57,7 @@
               .data("key", "ArrowLeft")
       }}
     {% endif %}
-    {% if let Some(next) = &place.next %}
+    {% if let Some(next) = &position.next %}
       {{
           kit::Button::over(__("next photo"))
               .icon_only(kit::icon::CHEVRON_RIGHT)
@@ -96,9 +96,17 @@
               .optional(__("camera"), facts.camera.as_str())
               .optional(__("lens"), facts.lens.as_str())
               .optional(__p("A camera's settings", "settings"), facts.settings.as_str())
-              .optional(__p("Where a photo was taken", "place"), facts.place.as_str())
+              .optional(__p("What an editor called a photo", "title"), facts.title.as_str())
+              .optional(__("description"), facts.description.as_str())
+              .optional(__p("A photo's score", "rating"), self.rating())
+              .optional(
+                  __p("The colour an editor marked a photo with", "label"),
+                  facts.label.as_str(),
+              )
+              .optional(__("keywords"), facts.keywords.as_str())
       }}
     {% endif %}
+    {% if let Some(place) = place %}{{ place }}{% endif %}
     {#- Each as it came, to download. #}
     <ul class="rows compact m-0 text-fine">
       {% for f in files %}
@@ -114,6 +122,17 @@
         </li>
       {% endfor %}
     </ul>
+    {#- An edited sidecar, or a finished picture, which is shown from then on. What it replaces stays in the list. #}
+    <div class="compact flex flex-wrap items-center gap-2">
+      {{
+          kit::Button::bordered(__("new version…"))
+              .data("version", id)
+              .attr("title", __("An edited sidecar or picture. The files here are kept."))
+      }}
+      {%- if making %}
+        <span data-on-interval__duration.2s="@get('{{ self.open(id) }}')">{{ kit::Status::wait(__("reading the new file")).busy(true) }}</span>
+      {%- endif %}
+    </div>
     {% if !albums.is_empty() %}
       <p class="m-0 text-fine text-muted">
         {% if album.is_some() %}{{ __("Also in") }}{% else %}{{ __("In") }}{% endif %}

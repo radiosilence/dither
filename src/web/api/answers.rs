@@ -45,6 +45,8 @@ pub struct Begin {
     pub url: String,
     /// Where it is finished.
     pub finish: String,
+    /// The library has it already, by the hash it was declared with: there is nothing to send.
+    pub known: bool,
 }
 
 /// A chunk taken, or refused as out of place (409): how much the server
@@ -164,6 +166,28 @@ pub struct PhotoAnswer {
     /// The shares of it by itself.
     pub shares: Vec<ShareOut>,
     pub views: ViewsOut,
+    /// Where it was taken, when its files say and the library is shown on maps.
+    pub map: Option<MapOut>,
+}
+
+/// A map to draw, with the place in the middle of it.
+#[derive(Debug, Serialize, Deserialize)]
+pub struct MapOut {
+    pub width: u32,
+    pub height: u32,
+    /// The side of a piece, which is drawn from twice as many pixels.
+    pub side: u32,
+    pub pieces: Vec<PieceOut>,
+    /// What is said wherever it is shown.
+    pub credit: String,
+}
+
+/// A square of a map, and where it goes on it.
+#[derive(Debug, Serialize, Deserialize)]
+pub struct PieceOut {
+    pub href: String,
+    pub left: i64,
+    pub top: i64,
 }
 
 /// `POST /api/photos/known`: the photo each file is of, by its SHA-256, for
@@ -406,6 +430,8 @@ pub struct MeLinks {
     pub purge: String,
     /// What has changed since a number.
     pub library: String,
+    /// Where it is said whether the library is shown on maps.
+    pub maps: String,
     /// Says so as it changes.
     pub changes: String,
     pub session: String,
@@ -634,6 +660,7 @@ mod samples {
                         restore: "/api/photos/restore".into(),
                         purge: "/api/photos/purge".into(),
                         library: "/api/library".into(),
+                        maps: "/api/library/maps".into(),
                         changes: "/api/changes".into(),
                         session: "/api/session".into(),
                         renew: "/api/session/renew".into(),
@@ -674,6 +701,17 @@ mod samples {
                     albums: vec!["a1b2c3d4".into()],
                     shares: vec![share()],
                     views: views(),
+                    map: Some(MapOut {
+                        width: 320,
+                        height: 200,
+                        side: 128,
+                        pieces: vec![PieceOut {
+                            href: "/maps/16383/10900.png".into(),
+                            left: -32,
+                            top: 40,
+                        }],
+                        credit: crate::maps::CREDIT.into(),
+                    }),
                 }),
             ),
             (
@@ -743,6 +781,7 @@ mod samples {
                         photo: "p1b2c3d4".into(),
                         url: "/api/uploads/u1b2c3d4".into(),
                         finish: "/api/uploads/u1b2c3d4/finish".into(),
+                        known: false,
                     }],
                     chunk: 8_388_608,
                 }),

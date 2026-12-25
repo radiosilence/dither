@@ -28,9 +28,10 @@ what is in another is not found.
 GET    /api/me                                → {account, version, public_url, links, limits}
 GET    /api/library?since=N                   → {change, more, photos, albums, shares, gone}
 GET    /api/changes?seen=N                    event: change {change, changed, progress}
+PUT    /api/library/maps           {on}
 
 GET    /api/photos?after=…                    → {photos, next?}
-GET    /api/photos/{id}                       → {photo, files, albums, shares, views}
+GET    /api/photos/{id}                       → {photo, files, albums, shares, views, map}
 PATCH  /api/photos/{id}            {caption}
 POST   /api/photos/known           {sha256: [hex]}              → {known: {hex: photo id}}
 POST   /api/photos/trash           {ids}                        → {ids}
@@ -60,7 +61,11 @@ else.
 
 - **Photos** are newest first, 200 at a time; ask for `next` until there is none. A
   photo's `details` hold what its files say of it, and its `files` each file as it
-  was uploaded, with its SHA-256.
+  was uploaded, with its SHA-256 and the file it `replaces`.
+- **Maps.** A photo's `map` says how to draw a small one with the place in the middle:
+  square `pieces` of `side` points, each at `left` and `top` on a map of `width` by
+  `height`, and the `credit` to show with it. It is `null` when the photo's files say no
+  place, or the library has no maps, which `/api/library/maps` turns on and off.
 - **Trash.** `purge` deletes for good, and only what is in the trash already. The
   trash is emptied of what has been in it for thirty days.
 - **Albums.** Adding photos `from` another album moves them. Deleting an album leaves
@@ -84,8 +89,8 @@ how far each photo being processed has got, in thousandths. Use it instead of po
 ## Uploading
 
 ```text
-POST   /api/uploads                {album?, import?, source?, as_recorded?, files: [{name, folder?, photo?, size, type?}]}
-                                                                → {import, uploads: [{id, photo, url, finish}], chunk}
+POST   /api/uploads                {album?, import?, source?, as_recorded?, files: [{name, folder?, photo?, size, type?, edited?, sha256?}]}
+                                                                → {import, uploads: [{id, photo, url, finish, known}], chunk}
 PUT    /api/uploads/{id}           Content-Range: bytes a-b/size, the bytes → {received}
 GET    /api/uploads/{id}                                        → {received, size, photo?, error?}
 POST   /api/uploads/{id}/finish                                 → {photo: {id, page?, file?, thumb?, processing, failure?, …}} | {error}
@@ -98,8 +103,16 @@ DELETE /api/uploads/{id}
    of its own making, and the `import` of the first answer.
    `type` is a MIME type, which decides whether the picture or video size limit
    applies; what the file is, its content decides. `as_recorded` keeps videos
-   unconverted where possible. `source` names the client. To send only what the library
-   lacks, ask `/api/photos/known` first.
+   unconverted where possible. `source` names the client.
+
+   A file declared with its `sha256` that the library has already is `known`: it is not
+   to be sent, the album lists its photo, and the files declared with it are of that
+   photo. The `photo` answered is the one to give for others sent later.
+
+   `edited` marks a new version of the `photo` named, which is shown from then on. So
+   does a file by the name of one of the photo's own that holds something else. An
+   `.xmp` replaces the photo's last; with no `photo`, and none of its photo's files in
+   the request, it goes to the one photo with its name.
 2. `PUT` the bytes in order, in chunks of `chunk` bytes.
 3. `finish`. A file of a kind the server does not take is refused at once, with a 422.
    For a picture, the request then waits up to 30 seconds for a worker. A video, or a
