@@ -1,4 +1,4 @@
-//! Sends files to a new album through the uploader the app uses, and says
+//! Sends files, or those in folders, to a new album through the uploader the app uses, and says
 //! where each ended:
 //! `DITHER_PASSWORD=… cargo run -p dither-client --example send -- <server> <username> <title> <files…>`.
 //! For trying the client against a server from a terminal.
@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use dither_client::Client;
 use dither_client::config::{Encoding, scratch};
-use dither_client::upload::Uploads;
+use dither_client::upload::{Uploads, within};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut args = std::env::args().skip(1);
@@ -33,7 +33,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let _ = tx.send(());
         },
     );
-    uploads.add(&made.id, files);
+    uploads.add(&made.id, within(files));
     while rx.recv_timeout(Duration::from_secs(600)).is_ok() {
         let items = uploads.items();
         if items.iter().all(|i| i.phase.ended()) {
