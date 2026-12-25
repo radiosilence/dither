@@ -84,7 +84,7 @@ how far each photo being processed has got, in thousandths. Use it instead of po
 ## Uploading
 
 ```text
-POST   /api/uploads                {album?, source?, as_recorded?, files: [{name, folder?, size, type?}]}
+POST   /api/uploads                {album?, import?, source?, as_recorded?, files: [{name, folder?, photo?, size, type?}]}
                                                                 → {import, uploads: [{id, photo, url, finish}], chunk}
 PUT    /api/uploads/{id}           Content-Range: bytes a-b/size, the bytes → {received}
 GET    /api/uploads/{id}                                        → {received, size, photo?, error?}
@@ -94,10 +94,12 @@ DELETE /api/uploads/{id}
 
 1. Create an upload for each file, all of those that belong together in one request:
    files in the same folder whose names differ only in their extensions are one photo.
+   A client that sends them one request at a time gives each the same `photo`, an id
+   of its own making, and the `import` of the first answer.
    `type` is a MIME type, which decides whether the picture or video size limit
    applies; what the file is, its content decides. `as_recorded` keeps videos
-   unconverted where possible. `source` names the client. To send only what the library lacks, ask
-   `/api/photos/known` first.
+   unconverted where possible. `source` names the client. To send only what the library
+   lacks, ask `/api/photos/known` first.
 2. `PUT` the bytes in order, in chunks of `chunk` bytes.
 3. `finish`. A file of a kind the server does not take is refused at once, with a 422.
    For a picture, the request then waits up to 30 seconds for a worker. A video, or a
