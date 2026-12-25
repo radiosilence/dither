@@ -1,27 +1,29 @@
 <ul id="cameras" class="rows compact mt-6">
   {% for c in cameras %}
-    <li>
-      <span class="truncate text-strong">{{ c.name }}</span>
-      <span class="grow text-fine text-muted wrap-anywhere">
-        {%- if !c.file.is_empty() -%}
-          {{ __("last sent %{file}").with("file", c.file.as_str()) }}
-        {%- else -%}
-          {{ __("nothing sent yet") }}
-        {%- endif %} · {{ kit::Time::millis(c.seen_at).relative() }}
-        {%- for refused in c.refused.iter().take(REFUSED) %}
-          <span class="block text-strong">
-            {{-
+    <li class="items-start">
+      <div class="min-w-0 flex-1 wrap-anywhere">
+        <div class="text-strong">{{ c.name }}</div>
+        <div class="text-fine text-muted">
+          {%- if !c.file.is_empty() -%}
+            {{ __("last sent %{file}").with("file", c.file.as_str()) }}
+          {%- else -%}
+            {{ __("nothing sent yet") }}
+          {%- endif %} · {{ kit::Time::millis(c.seen_at).relative() }}
+        </div>
+        {% for refused in c.refused.iter().take(REFUSED) %}
+          <p class="mt-2 mb-0 text-fine">
+            {{ kit::Time::millis(refused.at).relative() }} ·
+            {{
                 __("%{file} was not kept: %{why}")
                     .with("file", refused.name.as_str())
                     .with("why", refused.why.as_str())
-            }} ·
-            {{ kit::Time::millis(refused.at).relative() -}}
-          </span>
-        {%- endfor %}
-        {%- if self.unnamed(c) > 0 %}
-          <span class="block">{{ __n("and %{count} more", "and %{count} more", self.unnamed(c)) }}</span>
-        {%- endif %}
-      </span>
+            }}
+          </p>
+        {% endfor %}
+        {% if self.unnamed(c) > 0 %}
+          <p class="mt-2 mb-0 text-fine text-muted">{{ __n("and %{count} more", "and %{count} more", self.unnamed(c)) }}</p>
+        {% endif %}
+      </div>
       {{
           kit::Button::quiet(__p("Button: stop a camera sending photos", "unpair"))
               .id(format!("unpair-{}", c.id))

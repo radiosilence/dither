@@ -219,8 +219,8 @@ async fn a_code_is_typed_by_someone_who_may_and_only_a_few_times_wrong() {
     let mine = app.submit("/cameras", &[("code", &code)], None).await;
     assert!(mine.text().contains("Paired with"), "{}", mine.text());
     let theirs = app.get_as("/cameras", &bob).await.text();
-    assert!(!theirs.contains("X-H2</span>") && !theirs.contains("It is paired."));
-    assert!(app.get("/cameras").await.text().contains("X-H2</span>"));
+    assert!(!theirs.contains("X-H2</div>") && !theirs.contains("It is paired."));
+    assert!(app.get("/cameras").await.text().contains("X-H2</div>"));
 }
 
 #[tokio::test]
