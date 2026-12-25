@@ -136,7 +136,7 @@ fn said(done: &Exported, folder: &str, stopped: bool) -> (Option<String>, Option
             1 => format!("{name} wasn't exported: {why}"),
             n => format!("{n} weren't exported, {name} among them: {why}"),
         });
-    (Some(notice).filter(|_| done.photos > 0), problem)
+    ((done.photos > 0).then_some(notice), problem)
 }
 
 /// A row for each export under way.
