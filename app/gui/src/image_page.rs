@@ -814,10 +814,14 @@ impl Render for ImagePage {
             "size",
             format!("{}×{} · {}", image.width, image.height, human(image.bytes)),
         ));
-        let names: Vec<&str> = match &detail {
-            Some(detail) => detail.latest().map(|f| f.name.as_str()).collect(),
-            None => vec![&image.name],
-        };
+        let mut names: Vec<&str> = (detail.iter())
+            .flat_map(|d| d.latest().map(|f| f.name.as_str()))
+            .collect();
+        // Only its album's word for it so far, or kept by an app that did
+        // not read them.
+        if names.is_empty() {
+            names.push(&image.name);
+        }
         about = about.row(line(
             if names.len() == 1 { "file" } else { "files" },
             names.join(", "),
