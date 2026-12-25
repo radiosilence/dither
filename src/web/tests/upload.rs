@@ -147,6 +147,7 @@ async fn the_files_of_one_photo_are_one_photo() {
     assert!(done.iter().all(|d| photo_id(d) == id));
     let made = app.photo(&id).await.unwrap();
     assert!(made.ready(), "{:?}", made.failure);
+    assert_eq!(made.name, "DSC_1.NEF", "named for a file the camera wrote");
     // Shown by the JPEG, which is what the camera made of it, and said of by
     // all three.
     assert_eq!((made.width, made.height), (64, 48));

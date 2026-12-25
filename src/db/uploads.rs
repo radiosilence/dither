@@ -384,6 +384,9 @@ impl Db {
                     ],
                 )?;
             }
+            let shown = w
+                .prepare_cached("SELECT 1 FROM files WHERE photo = ?1 AND role = 'original'")?
+                .exists([&upload.photo])?;
             // The camera's files stand side by side. A sidecar is written again and again, each a new version of
             // the last.
             let replaces: Option<String> = match sidecar {
@@ -427,7 +430,7 @@ impl Db {
                 params![
                     arrived.bytes as i64,
                     n,
-                    sidecar || there.is_some(),
+                    sidecar || shown,
                     upload.name,
                     kind.as_str(),
                     upload.photo
