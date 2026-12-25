@@ -10,6 +10,8 @@ publish = false
 axum = { version = "0.8.9", features = ["ws", "multipart"] }
 bytes = "1.12.2"
 futures-util = "0.3.34"
+hyper = { version = "1", features = ["http1", "server"] }
+hyper-util = { version = "0.1", features = ["service", "tokio"] }
 parking_lot = "0.13.0"
 rand = "0.10.4"
 rcgen = { version = "0.14.12", default-features = false, features = ["aws_lc_rs", "pem"] }

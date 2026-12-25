@@ -18,6 +18,8 @@ struct Kept {
     steps: Mutex<Vec<Step>>,
     /// Fail to take this many files first.
     failing: Mutex<u32>,
+    /// How long taking one lasts.
+    slow: Mutex<Duration>,
 }
 
 impl Host for Kept {
@@ -45,6 +47,8 @@ impl Host for Kept {
     }
 
     async fn take(&self, _: &Paired, file: &File, path: &Path) -> Result<(), Error> {
+        let slow = *self.slow.lock().unwrap();
+        tokio::time::sleep(slow).await;
         let mut failing = self.failing.lock().unwrap();
         if *failing > 0 {
             *failing -= 1;
@@ -74,9 +78,12 @@ async fn server() -> Server {
     let made = certificate::make().unwrap();
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let at = listener.local_addr().unwrap();
-    let listener = tls::Tls::new(receiver.clone(), listener, &made.certificate, &made.key).unwrap();
-    let app = c2c::router(receiver.clone()).into_make_service_with_connect_info::<tls::Peer>();
-    tokio::spawn(async move { axum::serve(listener, app).await });
+    {
+        let receiver = receiver.clone();
+        tokio::spawn(
+            async move { tls::serve(receiver, listener, &made.certificate, &made.key).await },
+        );
+    }
     Server {
         receiver,
         at,
@@ -149,9 +156,12 @@ async fn pair(server: &Server, client: &Client) -> String {
             json!({ "error": "authorization_pending" })
         )
     );
-    assert_eq!(server.receiver.waiting("nobody's"), None);
-    let waiting = server.receiver.waiting(code).unwrap();
+    assert_eq!(server.receiver.claim("nobody's"), None);
+    let waiting = server.receiver.claim(code).unwrap();
     assert_eq!(waiting.client, "X-H2 1234");
+    // Nobody else can type it, and until this one is recorded the camera waits.
+    assert_eq!(server.receiver.claim(code), None);
+    assert_eq!(poll().await.1, json!({ "error": "authorization_pending" }));
     (server.receiver.host().paired.lock().unwrap()).insert(waiting.key);
 
     let (status, tokens) = poll().await;
@@ -449,4 +459,106 @@ async fn files_left_half_sent_are_forgotten_in_time() {
         put(&server, &client, address, b"abcde".to_vec()).await,
         StatusCode::NOT_FOUND
     );
+}
+
+/// Offers a file of five bytes, and gives the address of its one part.
+async fn five(server: &Server, client: &Client, key: &str) -> Value {
+    let file = json!({ "name": "a.jpg", "filesize": 5 });
+    let asset = offer(server, client, key, file).await;
+    asset.json::<Value>().await.unwrap()["upload_urls"][0].clone()
+}
+
+#[tokio::test]
+async fn a_file_is_taken_once_though_the_camera_hangs_up() {
+    let server = server().await;
+    let client = camera(&server, &server.root);
+    let key = pair(&server, &client).await;
+    let host = server.receiver.host();
+    *host.slow.lock().unwrap() = Duration::from_millis(600);
+    let address = five(&server, &client, &key).await;
+    let sent = client
+        .put(given(&server, &address))
+        .body(b"abcde".to_vec())
+        .timeout(Duration::from_millis(200));
+    assert!(sent.send().await.unwrap_err().is_timeout());
+    // Sent again while the first is being taken, and shorter: it changes nothing.
+    let again = put(&server, &client, &address, b"abc".to_vec()).await;
+    assert_eq!(again, StatusCode::OK);
+    assert_eq!(host.files.lock().unwrap()["a.jpg"], b"abcde");
+    let taken = |s: &&Step| matches!(s, Step::Taken { .. });
+    assert_eq!(host.steps.lock().unwrap().iter().filter(taken).count(), 1);
+}
+
+#[tokio::test]
+async fn a_file_being_taken_is_not_swept_away() {
+    let server = server().await;
+    let client = camera(&server, &server.root);
+    let key = pair(&server, &client).await;
+    *server.receiver.host().slow.lock().unwrap() = Duration::from_millis(600);
+    let address = five(&server, &client, &key).await;
+    let (sent, ()) = tokio::join!(put(&server, &client, &address, b"abcde".to_vec()), async {
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        server.receiver.sweep(Duration::ZERO).await.unwrap();
+    });
+    assert_eq!(sent, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn a_camera_that_gave_up_its_key_cannot_be_paired_by_its_code() {
+    let server = server().await;
+    let client = camera(&server, &server.root);
+    let ask = || {
+        let ask = form(&[("client_id", "X-H2 1234")]);
+        client
+            .post(url(&server, "/v2/auth/device/code"))
+            .multipart(ask)
+            .send()
+    };
+    let codes: Value = ask().await.unwrap().json().await.unwrap();
+    let key = codes["device_code"].as_str().unwrap();
+    let revoke = client.post(url(&server, "/v2/auth/revoke"));
+    revoke
+        .multipart(form(&[("token", key)]))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(
+        server.receiver.claim(codes["user_code"].as_str().unwrap()),
+        None
+    );
+
+    // Asking over and over leaves only the last few codes in use.
+    let mut shown = Vec::new();
+    for _ in 0..7 {
+        let codes: Value = ask().await.unwrap().json().await.unwrap();
+        shown.push(codes["user_code"].as_str().unwrap().to_string());
+    }
+    let works = shown
+        .iter()
+        .map(|code| server.receiver.claim(code).is_some());
+    assert_eq!(
+        works.collect::<Vec<_>>(),
+        [false, false, true, true, true, true, true]
+    );
+    let long = "x".repeat(100_000);
+    let long = client
+        .post(url(&server, "/v2/auth/device/code"))
+        .multipart(form(&[("client_id", &long)]));
+    assert!(long.send().await.unwrap().status().is_client_error());
+}
+
+#[tokio::test]
+async fn the_host_is_not_told_a_key() {
+    let server = server().await;
+    let client = camera(&server, &server.root);
+    let key = pair(&server, &client).await;
+    let lost = client.post(url(&server, "/v2/auth/token/"));
+    let lost = lost.form(&[("refresh_token", key.as_str()), ("client_id", "X-H2")]);
+    assert_eq!(lost.send().await.unwrap().status(), StatusCode::NOT_FOUND);
+    let steps = server.receiver.host().steps.lock().unwrap();
+    let body = steps.iter().find_map(|s| match s {
+        Step::Unknown { body, .. } => Some(body.as_str()),
+        _ => None,
+    });
+    assert_eq!(body, Some("refresh_token=[key]&client_id=X-H2"));
 }

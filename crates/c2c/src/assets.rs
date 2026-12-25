@@ -3,15 +3,17 @@
 //! A camera cuts a file into as many equal parts as it was given addresses, and sends them in any order, at once or
 //! again. Nobody says when the last is in, so each part that arrives looks whether it was that one.
 
-use std::path::PathBuf;
+use std::net::IpAddr;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
-use axum::body::Body;
+use axum::body::{Body, BodyDataStream, Bytes};
 use futures_util::StreamExt as _;
 use serde::{Deserialize, Serialize};
 use tokio::io::AsyncWriteExt as _;
 
-use crate::{Digest, Error, Host, Paired, Receiver, hex};
+use crate::{Digest, Error, Host, Paired, QUIET, Receiver, Step, hex};
 
 /// How large a part is when the camera does not say how many it wants, as Frame.io's are.
 const PART: u64 = 25 << 20;
@@ -52,14 +54,37 @@ impl<T: Into<Error>> From<T> for Refused {
     }
 }
 
-/// What a part that arrived led to.
-pub(crate) enum Arrived {
-    /// More are to come.
-    Part,
-    /// The host has the whole file.
-    Whole,
-    /// The host had the whole file before this came.
-    Again,
+/// The next of a body, which is broken off when nothing comes for [`QUIET`].
+async fn next(body: &mut BodyDataStream) -> Result<Option<Bytes>, Refused> {
+    match tokio::time::timeout(QUIET, body.next()).await {
+        Ok(None) => Ok(None),
+        Ok(Some(Ok(frame))) => Ok(Some(frame)),
+        Ok(Some(Err(e))) => Err(Refused::Broken(e.to_string())),
+        Err(_) => Err(Refused::Broken("nothing more of it came".into())),
+    }
+}
+
+/// Write down what is known of an asset, whole or not at all, since it is read at any time.
+async fn save(dir: &Path, asset: &Asset) -> Result<(), Error> {
+    let new = dir.join(format!("asset.{}", hex(&rand::random::<[u8; 8]>())));
+    let mut to = tokio::fs::File::create(&new).await?;
+    to.write_all(&serde_json::to_vec(asset)?).await?;
+    to.sync_all().await?;
+    tokio::fs::rename(new, dir.join("asset.json")).await?;
+    Ok(())
+}
+
+/// When anything in `dir` last changed.
+async fn changed(dir: &Path) -> std::io::Result<SystemTime> {
+    let mut last = tokio::fs::metadata(dir).await?.modified()?;
+    let mut entries = tokio::fs::read_dir(dir).await?;
+    while let Some(entry) = entries.next_entry().await? {
+        // One that has gone since it was listed says nothing.
+        if let Ok(modified) = entry.metadata().await.and_then(|m| m.modified()) {
+            last = last.max(modified);
+        }
+    }
+    Ok(last)
 }
 
 impl<H: Host> Receiver<H> {
@@ -88,7 +113,7 @@ impl<H: Host> Receiver<H> {
             parts,
             taken: false,
         };
-        tokio::fs::write(dir.join("asset.json"), serde_json::to_vec(&asset)?).await?;
+        save(&dir, &asset).await?;
         Ok((id, parts))
     }
 
@@ -101,12 +126,13 @@ impl<H: Host> Receiver<H> {
 
     /// Keep part `part` of an asset, and hand the file over once it is whole.
     pub(crate) async fn part(
-        &self,
+        self: &Arc<Self>,
         id: &str,
         part: usize,
-        camera: &Paired,
+        camera: Paired,
+        from: IpAddr,
         body: Body,
-    ) -> Result<Arrived, Refused> {
+    ) -> Result<(), Refused> {
         let (Some(dir), Some(asset)) = (self.asset_dir(id), self.asset(id).await) else {
             return Err(Refused::Unknown);
         };
@@ -116,15 +142,14 @@ impl<H: Host> Receiver<H> {
         let mut body = body.into_data_stream();
         if asset.taken {
             // Read all the same: a camera cut off while it is sending takes that for a failure.
-            while body.next().await.is_some_and(|frame| frame.is_ok()) {}
-            return Ok(Arrived::Again);
+            while next(&mut body).await?.is_some() {}
+            return Ok(());
         }
         let coming = dir.join(format!("{part}.{}", hex(&rand::random::<[u8; 8]>())));
         let received = async {
             let mut to = tokio::io::BufWriter::new(tokio::fs::File::create(&coming).await?);
             let mut length = 0;
-            while let Some(frame) = body.next().await {
-                let frame = frame.map_err(|e| Refused::Broken(e.to_string()))?;
+            while let Some(frame) = next(&mut body).await? {
                 length += frame.len() as u64;
                 if length > asset.file.size {
                     return Err(Refused::Broken("it is longer than its file".into()));
@@ -132,33 +157,59 @@ impl<H: Host> Receiver<H> {
                 to.write_all(&frame).await?;
             }
             to.flush().await?;
-            tokio::fs::rename(&coming, dir.join(part.to_string())).await?;
+            // The camera does not send it again once it is told that it arrived.
+            to.get_ref().sync_all().await?;
             Ok(())
         };
         if let Err(e) = received.await {
             let _ = tokio::fs::remove_file(&coming).await;
             return Err(e);
         }
-        self.join(id, dir, camera).await
+        // In a task of its own, which a camera that hangs up does not end.
+        let (this, id) = (self.clone(), id.to_string());
+        tokio::spawn(async move {
+            let joined = this.join(&id, &dir, part, &coming, &camera, from).await;
+            let _ = tokio::fs::remove_file(&coming).await;
+            joined
+        })
+        .await?
     }
 
-    /// Hand the file over if every part is in. One at a time for each file, so that of two parts that end together one
-    /// hands it over and the other hears how that went.
-    async fn join(&self, id: &str, dir: PathBuf, camera: &Paired) -> Result<Arrived, Refused> {
+    /// Put the part at `coming` in its place, and hand the file over if that was the last. One at a time for each
+    /// file: of two parts that end together one hands it over and the other hears how that went, and none changes
+    /// while the host reads it.
+    async fn join(
+        &self,
+        id: &str,
+        dir: &Path,
+        part: usize,
+        coming: &Path,
+        camera: &Paired,
+        from: IpAddr,
+    ) -> Result<(), Refused> {
         let lock = self.joining.lock().entry(id.into()).or_default().clone();
         let _held = lock.lock().await;
         let Some(mut asset) = self.asset(id).await else {
             return Err(Refused::Unknown);
         };
+        // The host had the whole file before this came.
         if asset.taken {
-            return Ok(Arrived::Again);
+            return Ok(());
         }
+        tokio::fs::rename(coming, dir.join(part.to_string())).await?;
+        let name = || asset.file.name.clone();
+        let step = Step::Part {
+            name: name(),
+            part: part + 1,
+            of: asset.parts,
+        };
+        self.host.saw(from, step);
         let parts: Vec<PathBuf> = (0..asset.parts).map(|n| dir.join(n.to_string())).collect();
         let mut length = 0;
         for part in &parts {
             match tokio::fs::metadata(part).await {
                 Ok(m) => length += m.len(),
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Arrived::Part),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
                 Err(e) => return Err(e.into()),
             }
         }
@@ -185,25 +236,35 @@ impl<H: Host> Receiver<H> {
             .take(camera, &asset.file, &whole)
             .await
             .map_err(Refused::Failed)?;
+        let step = Step::Taken {
+            name: name(),
+            size: asset.file.size,
+        };
+        self.host.saw(from, step);
         asset.taken = true;
-        tokio::fs::write(dir.join("asset.json"), serde_json::to_vec(&asset)?).await?;
+        save(dir, &asset).await?;
         for path in parts.iter().chain([&whole]) {
             let _ = tokio::fs::remove_file(path).await;
         }
         self.joining.lock().remove(id);
-        Ok(Arrived::Whole)
+        Ok(())
     }
 
-    /// Forget files that nothing has arrived of for `age`, and those the host has had for as long.
+    /// Forget files that nothing has arrived of for `age`, and those the host has had for as long. Not one the host is
+    /// taking, however long that lasts.
     pub async fn sweep(&self, age: Duration) -> std::io::Result<()> {
         let mut entries = tokio::fs::read_dir(&self.dir).await?;
         while let Some(entry) = entries.next_entry().await? {
-            let quiet = |m: SystemTime| m.elapsed().is_ok_and(|since| since > age);
-            if entry.metadata().await?.modified().is_ok_and(quiet) {
-                self.joining
-                    .lock()
-                    .remove(&*entry.file_name().to_string_lossy());
+            let id = entry.file_name().to_string_lossy().into_owned();
+            let lock = self.joining.lock().get(&id).cloned();
+            let _held = match lock.as_ref().map(|lock| lock.try_lock()) {
+                Some(Err(_)) => continue,
+                held => held,
+            };
+            let last = changed(&entry.path()).await?;
+            if last.elapsed().is_ok_and(|since| since > age) {
                 tokio::fs::remove_dir_all(entry.path()).await?;
+                self.joining.lock().remove(&id);
             }
         }
         Ok(())

@@ -22,7 +22,7 @@ pub mod certificate;
 pub mod names;
 pub mod tls;
 
-pub use api::router;
+use api::router;
 pub use assets::File;
 
 /// The one name cameras speak to.
@@ -31,6 +31,17 @@ pub const NAME: &str = "api.frame.io";
 /// How long a code can be typed for.
 const CODE: Duration = Duration::from_secs(300);
 
+/// Codes shown at once, in all and to one address. Anyone can ask for one.
+const CODES: usize = 1000;
+const CODES_EACH: usize = 5;
+
+/// How long the other end of a connection may say nothing while it is its turn. A camera that is switched off says no
+/// more than that.
+#[cfg(not(test))]
+const QUIET: Duration = Duration::from_secs(60);
+#[cfg(test)]
+const QUIET: Duration = Duration::from_millis(300);
+
 pub type Error = Box<dyn std::error::Error + Send + Sync>;
 
 /// The SHA-256 of a camera's key: all the host keeps of it.
@@ -38,8 +49,8 @@ pub type Digest = [u8; 32];
 
 /// What this is built into.
 pub trait Host: Send + Sync + 'static {
-    /// The camera whose key has this digest, while it is paired. Recording the digest a [`Waiting`] carries is what
-    /// pairs a camera.
+    /// The camera whose key has this digest, while it is paired. Recording the digest that [`Receiver::claim`] gives
+    /// is what pairs a camera.
     fn paired(&self, key: Digest) -> impl Future<Output = Result<Option<Paired>, Error>> + Send;
 
     /// The camera gave up its key.
@@ -49,7 +60,8 @@ pub trait Host: Send + Sync + 'static {
     fn wants(&self, camera: &Paired, file: &File) -> impl Future<Output = Wanted> + Send;
 
     /// Take a whole file. The camera is told that it arrived only once this has succeeded, and sends it again if not.
-    /// What is left at `path` afterwards is deleted.
+    /// What is left at `path` afterwards is deleted. This runs to its end even if the camera goes away meanwhile. A
+    /// file already taken may come again, where the note that it was could not be written.
     fn take(
         &self,
         camera: &Paired,
@@ -127,12 +139,21 @@ pub enum Step {
     Unknown { what: String, body: String },
 }
 
+/// A code on a camera's screen.
+struct Shown {
+    waiting: Waiting,
+    from: IpAddr,
+    until: Instant,
+    /// Someone has typed it, so nobody else can.
+    claimed: bool,
+}
+
 /// The server's state: codes on cameras' screens, and files on their way in.
 pub struct Receiver<H> {
     host: H,
     /// Where files are put together. Its contents outlive the process, so a camera carries on where it was.
     dir: PathBuf,
-    codes: parking_lot::Mutex<HashMap<String, (Waiting, Instant)>>,
+    codes: parking_lot::Mutex<HashMap<String, Shown>>,
     joining: parking_lot::Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
 }
 
@@ -151,15 +172,20 @@ impl<H: Host> Receiver<H> {
         &self.host
     }
 
-    /// The camera showing `code`.
-    pub fn waiting(&self, code: &str) -> Option<Waiting> {
-        let codes = self.codes.lock();
-        let (waiting, until) = codes.get(code)?;
-        (*until > Instant::now()).then(|| waiting.clone())
+    /// The camera showing `code`, for whoever typed it to pair. A code works once. There are a million, so hold each
+    /// person to a few wrong ones.
+    pub fn claim(&self, code: &str) -> Option<Waiting> {
+        let mut codes = self.codes.lock();
+        let shown = codes.get_mut(code)?;
+        if shown.claimed || shown.until <= Instant::now() {
+            return None;
+        }
+        shown.claimed = true;
+        Some(shown.waiting.clone())
     }
 
-    /// A code for a camera to show, and its key.
-    fn code(&self, client: String, version: String) -> (String, String) {
+    /// A code for a camera to show, and its key. None while too many are shown.
+    fn code(&self, from: IpAddr, client: String, version: String) -> Option<(String, String)> {
         let key = hex(&rand::random::<[u8; 32]>());
         let waiting = Waiting {
             key: digest(&key),
@@ -168,21 +194,42 @@ impl<H: Host> Receiver<H> {
         };
         let mut codes = self.codes.lock();
         let now = Instant::now();
-        codes.retain(|_, (_, until)| *until > now);
+        codes.retain(|_, shown| shown.until > now);
+        // A camera asks anew each time its owner tries again, and shows only the last.
+        let theirs = codes.iter().filter(|(_, shown)| shown.from == from);
+        if theirs.clone().count() >= CODES_EACH {
+            let oldest = theirs.min_by_key(|(_, shown)| shown.until);
+            let oldest = oldest.map(|(code, _)| code.clone())?;
+            codes.remove(&oldest);
+        }
+        if codes.len() >= CODES {
+            return None;
+        }
         let code = loop {
             let code = format!("{:06}", rand::random_range(0..1_000_000));
             if !codes.contains_key(&code) {
                 break code;
             }
         };
-        codes.insert(code.clone(), (waiting, now + CODE));
-        (code, key)
+        let shown = Shown {
+            waiting,
+            from,
+            until: now + CODE,
+            claimed: false,
+        };
+        codes.insert(code.clone(), shown);
+        Some((code, key))
     }
 
-    /// Whether the camera with this key is still showing its code.
+    /// Whether the camera with this key is waiting to be paired.
     fn shows(&self, key: Digest) -> bool {
         let now = Instant::now();
-        (self.codes.lock().values()).any(|(w, until)| w.key == key && *until > now)
+        (self.codes.lock().values()).any(|shown| shown.waiting.key == key && shown.until > now)
+    }
+
+    /// Take the code of the camera with this key out of use.
+    fn withdraw(&self, key: Digest) {
+        (self.codes.lock()).retain(|_, shown| shown.waiting.key != key);
     }
 }
 

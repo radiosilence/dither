@@ -497,6 +497,8 @@ dependencies = [
  "axum",
  "bytes",
  "futures-util",
+ "hyper",
+ "hyper-util",
  "parking_lot 0.13.0",
  "rand 0.10.5",
  "rcgen",

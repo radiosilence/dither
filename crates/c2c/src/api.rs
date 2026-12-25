@@ -10,7 +10,9 @@ use std::sync::Arc;
 
 use axum::body::{Body, Bytes, to_bytes};
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
-use axum::extract::{ConnectInfo, FromRequest as _, Multipart, Path, Query, Request, State};
+use axum::extract::{
+    ConnectInfo, DefaultBodyLimit, FromRequest as _, Multipart, Path, Query, Request, State,
+};
 use axum::http::header::{AUTHORIZATION, CONTENT_TYPE, USER_AGENT};
 use axum::http::{HeaderMap, StatusCode};
 use axum::middleware::{self, Next};
@@ -19,14 +21,18 @@ use axum::routing::{any, get, post, put};
 use axum::{Json, Router};
 use serde_json::{Value, json};
 
-use crate::assets::{Arrived, Refused};
+use crate::assets::Refused;
 use crate::tls::Peer;
-use crate::{CODE, Digest, File, Host, NAME, Paired, Receiver, Step, Wanted, digest, hex};
+use crate::{CODE, Digest, File, Host, NAME, Paired, QUIET, Receiver, Step, Wanted, digest, hex};
 
 /// The most a request that is not part of a file may hold.
 const BODY: usize = 64 << 10;
+/// The most of what a camera calls itself that is kept.
+const CLIENT: usize = 200;
+/// The most of something unknown that the host is told.
+const TOLD: usize = 2000;
 
-pub fn router<H: Host>(receiver: Arc<Receiver<H>>) -> Router {
+pub(crate) fn router<H: Host>(receiver: Arc<Receiver<H>>) -> Router {
     Router::new()
         .route("/health", get(health))
         .route("/v2/auth/device/code", post(code::<H>))
@@ -41,6 +47,7 @@ pub fn router<H: Host>(receiver: Arc<Receiver<H>>) -> Router {
         .route("/devices/websocket", any(socket::<H>))
         .fallback(unknown::<H>)
         .method_not_allowed_fallback(unknown::<H>)
+        .layer(DefaultBodyLimit::max(BODY))
         .layer(middleware::from_fn_with_state(
             receiver.clone(),
             called::<H>,
@@ -181,12 +188,17 @@ async fn code<H: Host>(
     request: Request,
 ) -> Result<Json<Value>, Response> {
     let client = text(&fields(request).await?, "client_id");
-    if client.is_empty() {
+    if client.is_empty() || client.len() > CLIENT {
         return Err(simple("invalid_request"));
     }
     let version = headers.get("x-client-version");
     let version = version.and_then(|v| v.to_str().ok()).unwrap_or_default();
-    let (code, key) = receiver.code(client.clone(), version.into());
+    let version = version.chars().take(CLIENT).collect();
+    let Some((code, key)) = receiver.code(from.ip(), client.clone(), version) else {
+        let detail = "Too many devices are waiting to be paired";
+        let status = StatusCode::SERVICE_UNAVAILABLE;
+        return Err(detailed(status, "Service Unavailable", detail));
+    };
     let answer = json!({
         "device_code": key,
         "user_code": code,
@@ -237,6 +249,7 @@ async fn token<H: Host>(
 
 async fn revoke<H: Host>(State(receiver): Shared<H>, request: Request) -> Result<(), Response> {
     let key = text(&fields(request).await?, "token");
+    receiver.withdraw(digest(&key));
     receiver
         .host
         .unpair(digest(&key))
@@ -400,21 +413,8 @@ async fn part<H: Host>(
     };
     let name = asset.file.name;
     let saw = |step| receiver.host.saw(from.ip(), step);
-    let arrived = Step::Part {
-        name: name.clone(),
-        part: part + 1,
-        of: asset.parts,
-    };
-    match receiver.part(&id, part, &camera, body).await {
-        Ok(Arrived::Part) => saw(arrived),
-        Ok(Arrived::Whole) => {
-            saw(arrived);
-            saw(Step::Taken {
-                name,
-                size: asset.file.size,
-            });
-        }
-        Ok(Arrived::Again) => {}
+    match receiver.part(&id, part, camera, from.ip(), body).await {
+        Ok(()) => {}
         Err(Refused::Unknown) => {
             return (StatusCode::NOT_FOUND, "there is no such part").into_response();
         }
@@ -449,7 +449,7 @@ async fn socket<H: Host>(
                 if !matches!(said["event"].as_str(), Some("phx_join" | "heartbeat")) {
                     let step = Step::Unknown {
                         what: "a message on its socket".into(),
-                        body: message.chars().take(2000).collect(),
+                        body: told(&message),
                     };
                     receiver.host.saw(from.ip(), step);
                 }
@@ -468,16 +468,34 @@ async fn socket<H: Host>(
     }
 }
 
-/// The next thing said on a socket, until it closes or is silent for a minute.
+/// The next thing said on a socket, until it closes or is silent for [`QUIET`].
 async fn heard(socket: &mut WebSocket) -> Option<String> {
-    let quiet = std::time::Duration::from_secs(60);
     loop {
-        match tokio::time::timeout(quiet, socket.recv()).await {
+        match tokio::time::timeout(QUIET, socket.recv()).await {
             Ok(Some(Ok(Message::Text(text)))) => return Some(text.to_string()),
             Ok(Some(Ok(Message::Close(_)) | Err(_)) | None) | Err(_) => return None,
             Ok(Some(Ok(_))) => {}
         }
     }
+}
+
+/// The beginning of something unknown, for the host to be told, without the keys in it: a host may write it down.
+fn told(body: &str) -> String {
+    let mut told = String::new();
+    let mut rest = body;
+    while let Some(c) = rest.chars().next() {
+        let digits = rest.bytes().take_while(u8::is_ascii_hexdigit).count();
+        // A key is 64 of them.
+        if digits >= 32 {
+            told.push_str("[key]");
+        } else if digits > 0 {
+            told.push_str(&rest[..digits]);
+        } else {
+            told.push(c);
+        }
+        rest = &rest[if digits > 0 { digits } else { c.len_utf8() }..];
+    }
+    told.chars().take(TOLD).collect()
 }
 
 async fn unknown<H: Host>(
@@ -489,7 +507,7 @@ async fn unknown<H: Host>(
     let body = to_bytes(request.into_body(), BODY)
         .await
         .unwrap_or_else(|_| Bytes::new());
-    let body = String::from_utf8_lossy(&body).chars().take(2000).collect();
+    let body = told(&String::from_utf8_lossy(&body));
     receiver.host.saw(from.ip(), Step::Unknown { what, body });
     detailed(StatusCode::NOT_FOUND, "Not Found", "There is no such thing")
 }

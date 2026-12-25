@@ -183,7 +183,7 @@ async fn main() -> anyhow::Result<()> {
         tokio::spawn(async move {
             while let Some(code) = shown.recv().await {
                 tokio::time::sleep(Duration::from_secs(4)).await;
-                if let Some(waiting) = receiver.waiting(&code) {
+                if let Some(waiting) = receiver.claim(&code) {
                     receiver
                         .host()
                         .pair(waiting.key)
@@ -207,13 +207,12 @@ async fn main() -> anyhow::Result<()> {
     let listener = tokio::net::TcpListener::bind((any, port))
         .await
         .with_context(|| format!("port {port}"))?;
-    let listener = tls::Tls::new(receiver.clone(), listener, &certificate, &key)
-        .map_err(anyhow::Error::from_boxed)?;
-    let app = c2c::router(receiver).into_make_service_with_connect_info::<tls::Peer>();
     say(&format!("ready: the camera's DNS server is {at}"));
     tokio::select! {
         ended = names => ended.context("the name server stopped"),
-        ended = axum::serve(listener, app) => ended.context("the server stopped"),
+        ended = tls::serve(receiver, listener, &certificate, &key) => {
+            ended.map_err(anyhow::Error::from_boxed).context("the server stopped")
+        }
         _ = tokio::signal::ctrl_c() => Ok(()),
     }
 }
