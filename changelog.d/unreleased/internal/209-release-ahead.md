@@ -1,0 +1,1 @@
+- **A release no longer waits for the Mac app.** The server's image and package are published as soon as its own checks pass, and the app is added to the release once Apple has notarised it.
