@@ -1,11 +1,11 @@
-//! What anyone with a link sees: an album, an image's page, and the public
+//! What anyone with a link sees: an album, a photo's page, and the public
 //! domain's front page.
 //!
 //! Shared pages load local scripts only for playback, washes, saved effects
 //! and opt-in album reactions. Open Graph and Twitter card tags supply
 //! previews. Unlisted pages request no indexing.
 //!
-//! A preview's picture is its own copy, `/p/<id>.jpg`: a JPEG held to
+//! A preview's picture is its own copy (`Copies::preview`): a JPEG held to
 //! [`crate::media::PREVIEW_BYTES`], since WhatsApp shows nothing for a larger
 //! `og:image` and not every fetcher reads WebP. The worker makes it with the
 //! other copies; nothing here decodes a picture. An animated picture small
@@ -21,15 +21,16 @@ use dither_effects::Effect;
 use koan_kit_web as kit;
 
 use super::clip::{Clip, clip};
-use super::files::{counted, not_found, visible};
-use crate::db::Image;
+use crate::db::{Photo, Share};
 use crate::media::{DISPLAY_MAX, fit, preview_size};
 use crate::metrics::{self, Served};
+use crate::web::files::{counted, not_found};
 use crate::web::layout::{Helpers as _, human, wash, wash_url};
+use crate::web::paths::Copies;
 use crate::web::{AppState, paths};
 
 #[derive(Default)]
-pub(super) struct Needs {
+pub(in crate::web) struct Needs {
     wash: bool,
     video: bool,
     hearts: bool,
@@ -60,16 +61,16 @@ impl Needs {
 /// the previews that play one (X's limit is 5 MB).
 const OG_ANIMATED_MAX: u64 = 5_000_000;
 
-/// An image as a page draws it.
+/// A photo as a page draws it.
 pub struct Pic {
     pub id: String,
-    /// The image's own page.
+    /// Its own page.
     pub page: String,
     /// What to show: the display copy where there is one.
     pub src: String,
-    /// The display copy and the original by width, for a browser to choose.
+    /// The display copy and the clean one by width, for a browser to choose.
     pub srcset: String,
-    /// The original file.
+    /// The photo at its own size.
     pub file: String,
     pub width: u32,
     pub height: u32,
@@ -87,32 +88,37 @@ pub struct Pic {
 }
 
 impl Pic {
-    pub fn new(i: &Image) -> Self {
-        let file = paths::original(&i.id, i.kind.ext());
-        let (src, srcset) = if i.display {
-            let (dw, _) = fit(i.width, i.height, DISPLAY_MAX);
-            let display = paths::display_image(&i.id);
-            let srcset = format!("{display} {dw}w, {file} {}w", i.width);
-            (display, srcset)
+    pub fn new(p: &Photo, copies: Copies<'_>) -> Self {
+        let src = copies.shown(p);
+        let srcset = if p.display {
+            let (dw, _) = fit(p.width, p.height, DISPLAY_MAX);
+            format!("{src} {dw}w, {} {}w", copies.full(p), p.width)
         } else {
-            (file.clone(), String::new())
+            String::new()
         };
         Self {
-            id: i.id.clone(),
-            page: paths::image_page(&i.id),
+            id: p.id.clone(),
+            page: copies.page(p),
             src,
             srcset,
-            file,
-            width: i.width,
-            height: i.height,
-            look: i.look,
-            caption: crate::markdown::plain(&i.caption),
-            caption_html: crate::markdown::html(&i.caption),
-            tall: u64::from(i.height) * 20 > u64::from(i.width) * 23,
-            clip: i.is_video().then(|| clip(i)),
-            wash: wash_url(i),
+            file: copies.clean(p),
+            width: p.width,
+            height: p.height,
+            look: p.look,
+            caption: crate::markdown::plain(&p.caption),
+            caption_html: crate::markdown::html(&p.caption),
+            tall: u64::from(p.height) * 20 > u64::from(p.width) * 23,
+            clip: p.is_video().then(|| clip(p, copies)),
+            wash: wash_url(p, copies),
         }
     }
+}
+
+/// A file as it arrived, to download.
+pub struct Download {
+    pub name: String,
+    pub size: String,
+    pub href: String,
 }
 
 /// What a video's preview plays.
@@ -132,10 +138,10 @@ pub struct OgImage {
 
 /// What a link preview is built from.
 pub struct Og {
-    /// What a person called it: an album's title, an image's caption. Empty
+    /// What a person called it: an album's title, a photo's caption. Empty
     /// when they called it nothing, and the template words a fallback.
     pub title: String,
-    /// An album's image count, for that fallback; `None` for an image.
+    /// An album's count, for that fallback; `None` for a photo.
     pub album_count: Option<u64>,
     pub description: String,
     pub url: String,
@@ -143,34 +149,31 @@ pub struct Og {
     pub video: Option<OgVideo>,
 }
 
-fn og_video(public_url: &str, i: &Image) -> Option<OgVideo> {
-    i.is_video().then(|| {
-        let c = clip(i);
-        OgVideo {
-            url: paths::absolute(public_url, &c.src),
-            width: c.width,
-            height: c.height,
-        }
+fn og_video(public_url: &str, p: &Photo, copies: Copies<'_>) -> Option<OgVideo> {
+    p.is_video().then(|| OgVideo {
+        url: paths::absolute(public_url, &copies.full(p)),
+        width: p.width,
+        height: p.height,
     })
 }
 
-fn og_image(public_url: &str, i: &Image) -> OgImage {
-    if !i.is_video() && i.animated && i.bytes <= OG_ANIMATED_MAX {
+fn og_image(public_url: &str, p: &Photo, copies: Copies<'_>) -> OgImage {
+    if !p.is_video() && p.animated && p.bytes <= OG_ANIMATED_MAX {
         return OgImage {
-            url: paths::absolute(public_url, &paths::original(&i.id, i.kind.ext())),
-            mime: i.kind.mime(),
-            width: i.width,
-            height: i.height,
-            alt: crate::markdown::plain(&i.caption),
+            url: paths::absolute(public_url, &copies.full(p)),
+            mime: p.kind.mime(),
+            width: p.width,
+            height: p.height,
+            alt: crate::markdown::plain(&p.caption),
         };
     }
-    let (width, height) = preview_size(i.width, i.height, i.animated);
+    let (width, height) = preview_size(p.width, p.height, p.animated);
     OgImage {
-        url: paths::absolute(public_url, &paths::preview(&i.id)),
+        url: paths::absolute(public_url, &copies.preview(p)),
         mime: "image/jpeg",
         width,
         height,
-        alt: crate::markdown::plain(&i.caption),
+        alt: crate::markdown::plain(&p.caption),
     }
 }
 
@@ -214,8 +217,8 @@ pub struct AlbumLink {
 }
 
 #[derive(Template)]
-#[template(path = "public/image.html")]
-struct ImagePage {
+#[template(path = "public/photo.html")]
+struct PhotoPage {
     effects: bool,
     og: Og,
     video: bool,
@@ -224,22 +227,24 @@ struct ImagePage {
     wash: kit::Wash<'static>,
     /// Never: there is one picture.
     follows: bool,
-    /// The album, when it holds more than this image.
+    /// Its files as they arrived, where the share gives them.
+    files: Vec<Download>,
+    /// The album it is shared in, when that holds more than this photo.
     album: Option<AlbumLink>,
 }
 
 #[derive(Template)]
 #[template(path = "public/missing.html")]
-pub(super) struct Missing;
+pub(in crate::web) struct Missing;
 
 #[derive(Template)]
 #[template(path = "public/landing.html")]
 struct Landing;
 
-crate::i18n::translated!(AlbumPage, ImagePage, Missing, Landing);
+crate::i18n::translated!(AlbumPage, PhotoPage, Missing, Landing);
 
-pub(super) fn page(html: String, private: bool, needs: Needs) -> Response {
-    let cache = if private || needs.hearts {
+pub(in crate::web) fn page(html: String, needs: Needs) -> Response {
+    let cache = if needs.hearts {
         "private, no-store"
     } else {
         "public, max-age=60"
@@ -262,11 +267,7 @@ pub(super) fn page(html: String, private: bool, needs: Needs) -> Response {
 /// The public domain's front page, which says nothing: a name there would
 /// be a thread from the domain back to whoever runs it.
 pub async fn landing() -> Response {
-    page(
-        Landing.render().unwrap_or_default(),
-        false,
-        Needs::default(),
-    )
+    page(Landing.render().unwrap_or_default(), Needs::default())
 }
 
 /// Anonymous feedback carries no text, credentials or stored visitor identity.
@@ -295,35 +296,27 @@ pub async fn heart(
         .ok_or(AppError::NotFound)
 }
 
-pub async fn album(
-    State(state): State<AppState>,
-    Path(id): Path<String>,
-    headers: HeaderMap,
-) -> Response {
+pub async fn album(State(state): State<AppState>, Path(id): Path<String>) -> Response {
     if !crate::id::valid(&id) {
         return not_found().await;
     }
-    let Ok(Some(album)) = state.db.album(&id).await else {
+    let Ok(Some((share, album))) = state.db.shared_album(&id).await else {
         return not_found().await;
     };
-    if !visible(&state, &headers, &album).await {
-        return not_found().await;
-    }
-    let Ok(images) = state.db.images(&id).await else {
+    let Ok(photos) = state.db.shared_photos(&id).await else {
         return StatusCode::INTERNAL_SERVER_ERROR.into_response();
     };
-    // Videos still being made, or that failed, are their owner's business.
-    let images: Vec<Image> = images.into_iter().filter(Image::ready).collect();
+    let copies = Copies::Share(&share);
     let public = &state.config.public_url;
     let cover = album
         .cover
         .as_ref()
-        .and_then(|c| images.iter().find(|i| &i.id == c))
-        .or(images.first());
+        .and_then(|c| photos.iter().find(|p| &p.id == c))
+        .or(photos.first());
     let description = if album.description.is_empty() {
-        images
+        photos
             .iter()
-            .map(|i| summary(&i.caption, 200))
+            .map(|p| summary(&p.caption, 200))
             .find(|s| !s.is_empty())
             .unwrap_or_default()
     } else {
@@ -331,151 +324,139 @@ pub async fn album(
     };
     let og = Og {
         title: album.title.clone(),
-        album_count: Some(images.len() as u64),
+        album_count: Some(photos.len() as u64),
         description,
-        url: paths::absolute(public, &paths::public_album(&id)),
-        image: cover.map(|c| og_image(public, c)),
-        video: cover.and_then(|c| og_video(public, c)),
+        url: paths::absolute(public, &paths::shared_album(&id)),
+        image: cover.map(|c| og_image(public, c, copies)),
+        video: cover.and_then(|c| og_video(public, c, copies)),
     };
-    let video = images.iter().any(Image::is_video);
-    let follows = images.iter().filter(|i| i.wash.is_some()).count() > 1;
-    let reacts = album.accepts_hearts && !album.private;
-    let effects = images.iter().any(|i| i.look.effect != Effect::Original);
+    let video = photos.iter().any(Photo::is_video);
+    let follows = photos.iter().filter(|p| p.wash.is_some()).count() > 1;
+    let hearts = album.accepts_hearts;
+    let effects = photos.iter().any(|p| p.look.effect != Effect::Original);
     let html = AlbumPage {
-        heart: reacts.then(|| paths::heart(&id)),
+        heart: hearts.then(|| paths::heart(&id)),
         hearts: album.hearts,
-        effects: reacts || effects,
+        effects: hearts || effects,
         og,
-        wash: wash(cover),
-        cover_wash: cover.and_then(wash_url),
+        wash: wash(cover, copies),
+        cover_wash: cover.and_then(|c| wash_url(c, copies)),
         follows,
         video,
         title: album.title.clone(),
         description: crate::markdown::html(&album.description),
-        count: images.len() as u64,
-        pics: images.iter().map(Pic::new).collect(),
+        count: photos.len() as u64,
+        pics: photos.iter().map(|p| Pic::new(p, copies)).collect(),
     }
     .render();
+    let needs = Needs {
+        video,
+        wash: follows,
+        hearts,
+        effects,
+    };
+    shown(html, needs, &share, None)
+}
+
+/// A rendered page of `share`, or of `photo` in it, counted as a view.
+fn shown(
+    html: askama::Result<String>,
+    needs: Needs,
+    share: &Share,
+    photo: Option<&str>,
+) -> Response {
     metrics::served(Served::Page, 0);
     match html {
-        Ok(html) => counted(
-            page(
-                html,
-                album.private,
-                Needs {
-                    video,
-                    wash: follows,
-                    hearts: reacts,
-                    effects,
-                },
-            ),
-            &album,
-            None,
-            Served::Page,
-            true,
-        ),
+        Ok(html) => counted(page(html, needs), share, photo, Served::Page, true),
         Err(e) => {
-            tracing::error!(error = %e, "rendering an album failed");
+            tracing::error!(error = %e, "rendering a shared page failed");
             StatusCode::INTERNAL_SERVER_ERROR.into_response()
         }
     }
 }
 
-/// `/<id>`: an image's page. `/<id>.<ext>`, the image itself, is a file.
-pub async fn image(
-    State(state): State<AppState>,
-    Path(slug): Path<String>,
-    headers: HeaderMap,
-) -> Response {
-    match slug.split_once('.') {
-        Some((id, ext)) => super::files::original(&state, &headers, id, ext).await,
-        None if slug.is_empty() => not_found().await,
-        None => image_page(&state, &headers, &slug).await,
+/// `/a/<share>/<photo>`: the page of a photo in a shared album.
+pub(in crate::web) async fn in_album(state: &AppState, share: &str, id: &str) -> Response {
+    if !crate::id::valid(share) || !crate::id::valid(id) {
+        return not_found().await;
     }
+    let (Ok(Some((_, album))), Ok(Some((share, photo)))) = (
+        state.db.shared_album(share).await,
+        state.db.shared_photo(share, id).await,
+    ) else {
+        return not_found().await;
+    };
+    if !photo.ready() {
+        return not_found().await;
+    }
+    let count = state.db.shared_count(&share.id).await.unwrap_or(1);
+    let link = (count > 1).then(|| AlbumLink {
+        href: paths::shared_album_at(&share.id, id),
+        title: album.title.clone(),
+        count,
+    });
+    photo_page(state, &share, &photo, album.title, link).await
 }
 
-async fn image_page(state: &AppState, headers: &HeaderMap, id: &str) -> Response {
-    if !crate::id::valid(id) {
-        return not_found().await;
-    }
-    let Ok(Some((image, album))) = state.db.image(id).await else {
-        return not_found().await;
+/// `/<share>`: the page of `photo`, which `share` is of.
+pub(in crate::web) async fn alone(state: &AppState, share: Share, photo: Photo) -> Response {
+    photo_page(state, &share, &photo, String::new(), None).await
+}
+
+/// `photo`'s page, called `title` where its caption does not name it.
+async fn photo_page(
+    state: &AppState,
+    share: &Share,
+    photo: &Photo,
+    title: String,
+    album: Option<AlbumLink>,
+) -> Response {
+    let copies = Copies::Share(share);
+    let Ok(files) = state.db.shared_files(&share.id, &photo.id).await else {
+        return StatusCode::INTERNAL_SERVER_ERROR.into_response();
     };
-    if !visible(state, headers, &album).await {
-        return not_found().await;
-    }
-    if !image.ready() {
-        return not_found().await;
-    }
-    let siblings = state.db.count(&album.id).await.unwrap_or(1);
     let public = &state.config.public_url;
-    let title = summary(&image.caption, 90);
+    let caption = summary(&photo.caption, 90);
     let og = Og {
-        title: if title.is_empty() {
-            album.title.clone()
-        } else {
-            title
-        },
+        title: if caption.is_empty() { title } else { caption },
         album_count: None,
-        description: summary(&image.caption, 200),
-        url: paths::absolute(public, &paths::image_page(id)),
-        image: Some(og_image(public, &image)),
-        video: og_video(public, &image),
+        description: summary(&photo.caption, 200),
+        url: paths::absolute(public, &copies.page(photo)),
+        image: Some(og_image(public, photo, copies)),
+        video: og_video(public, photo, copies),
     };
-    let length = if image.is_video() {
-        format!(" · {}", crate::video::clock(image.seconds()))
+    let length = if photo.is_video() {
+        format!(" · {}", crate::video::clock(photo.seconds()))
     } else {
         String::new()
     };
-    let meta = format!(
-        "{}×{}{length} · {} · {}",
-        image.width,
-        image.height,
-        human(image.bytes),
-        image.kind.ext()
-    );
-    let album_link = (siblings > 1).then(|| AlbumLink {
-        href: paths::public_album_at(&album.id, id),
-        title: album.title.clone(),
-        count: siblings,
-    });
-    let effects = image.look.effect != Effect::Original;
-    let html = ImagePage {
+    let video = photo.is_video();
+    let effects = photo.look.effect != Effect::Original;
+    let html = PhotoPage {
         effects,
         og,
-        video: image.is_video(),
-        pic: Pic::new(&image),
-        meta,
-        wash: wash(Some(&image)),
+        video,
+        pic: Pic::new(photo, copies),
+        meta: format!("{}×{}{length}", photo.width, photo.height),
+        wash: wash(Some(photo), copies),
         follows: false,
-        album: album_link,
+        files: files
+            .into_iter()
+            .map(|f| Download {
+                href: paths::shared_file(&share.id, &f.id, &f.ext()),
+                size: human(f.bytes),
+                name: f.name,
+            })
+            .collect(),
+        album,
     }
     .render();
-    metrics::served(Served::Page, 0);
-    match html {
-        Ok(html) => {
-            let video = image.is_video();
-            counted(
-                page(
-                    html,
-                    album.private,
-                    Needs {
-                        video,
-                        effects,
-                        ..Needs::default()
-                    },
-                ),
-                &album,
-                Some(id),
-                Served::Page,
-                true,
-            )
-        }
-        Err(e) => {
-            tracing::error!(error = %e, "rendering an image page failed");
-            StatusCode::INTERNAL_SERVER_ERROR.into_response()
-        }
-    }
+    let needs = Needs {
+        video,
+        effects,
+        ..Needs::default()
+    };
+    shown(html, needs, share, Some(&photo.id))
 }
 
 #[cfg(test)]

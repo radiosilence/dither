@@ -1,27 +1,32 @@
 //! The JSON the uploader speaks, and the app with it: create an album,
 //! declare a batch of files, send each in chunks, finish each. What else the
 //! app does is in [`session`] (signing in, with a bearer token), [`library`]
-//! (albums and images) and [`changes`] (what it waits on). Each
-//! answer names the addresses that follow from it (`uploads`, `url`,
-//! `finish`), so a client formats none of its own.
+//! (photos, albums and shares) and [`changes`] (what it waits on). Each
+//! answer names the addresses that follow from it (`url`, `finish`, `href`),
+//! so a client formats none of its own.
 //!
 //! ```text
-//! POST   /api/albums                 {title?}            → {id, href, api, uploads}
-//! POST   /api/albums/{id}/uploads    {files: [{name, size, type?}], as_recorded?} → {uploads: [{id, url, finish}], chunk}
+//! POST   /api/albums                 {id?, title?}       → {id, href, api}
+//! POST   /api/uploads                {files: [{name, size, type?, folder?, photo?}], album?, import?, source?, as_recorded?}
+//!                                                        → {import, uploads: [{id, photo, url, finish}], chunk}
 //! PUT    /api/uploads/{id}           Content-Range: bytes a-b/size, the bytes → {received}
-//! GET    /api/uploads/{id}                               → {received, size, image?, error?}
-//! POST   /api/uploads/{id}/finish                        → {image: {..., processing}} | {error}
-//! ```
-//!
-//! A file's `type` is the MIME type its browser gives: a video's is held to
-//! the video limit rather than the image one. `as_recorded` keeps a batch's
-//! videos as they were recorded; otherwise they are converted to H.264. The
-//! bytes decide what it is when it finishes, and a video finishes as
-//! processing: what is kept of it follows.
-//!
-//! ```text
+//! GET    /api/uploads/{id}                               → {received, size, photo?, error?}
+//! POST   /api/uploads/{id}/finish                        → {photo: {..., processing}} | {error}
 //! DELETE /api/uploads/{id}
 //! ```
+//!
+//! A batch goes to the sender's library, and into `album` as well when it
+//! names one. Files of one name in one `folder` are one photo: a raw, the
+//! JPEG taken with it and its sidecar. A client that knows better says which
+//! photo each is a file of, one that is there or an id it has made. More
+//! batches of one import name the first's.
+//!
+//! A file's `type` is the MIME type its browser gives: a video's is held to
+//! the video limit rather than the photo one. `as_recorded` has the copy of a
+//! video that is shown kept as it was recorded; otherwise it is converted to
+//! H.264. Either way the file itself is kept as it came. The bytes decide
+//! what it is when it finishes, and a video finishes as processing: what is
+//! shown of it follows.
 
 pub mod answers;
 #[cfg(test)]
@@ -37,17 +42,21 @@ use axum::response::{IntoResponse, Response};
 use axum::{Extension, Json};
 
 use crate::auth::session::Session;
-use crate::db::{TITLE_MAX, Upload, cut};
+use crate::db::{self, Declared, Refused, Status, TITLE_MAX, Upload, cut};
 use crate::error::{AppError, AppResult};
 use crate::upload::{CHUNK, ChunkError, Outcome};
+use crate::web::paths::Copies;
+use crate::web::routes::_signed_in::_writer::photos::id as photo;
 use crate::web::{AppState, human, paths};
 use answers::{
-    ApiError, Begin, Begun, Finished, FinishedImage, Incomplete, MadeAlbum, Received, UploadStatus,
+    ApiError, Begin, Begun, Finished, FinishedPhoto, Incomplete, MadeAlbum, Received, UploadStatus,
 };
 
 /// More files than this in one batch is refused: a client can send several.
 const BATCH_MAX: usize = 1000;
 const NAME_MAX: usize = 200;
+/// The longest folder kept, which is several names deep.
+const FOLDER_MAX: usize = 1000;
 
 fn error(status: StatusCode, message: impl Into<String>) -> Response {
     let error = ApiError {
@@ -58,6 +67,9 @@ fn error(status: StatusCode, message: impl Into<String>) -> Response {
 
 #[derive(serde::Deserialize, Default)]
 pub struct NewAlbum {
+    /// Its maker's own, so that a client offline knows it before it is made.
+    #[serde(default)]
+    id: Option<String>,
     #[serde(default)]
     title: String,
 }
@@ -66,18 +78,25 @@ pub async fn create_album(
     State(state): State<AppState>,
     Extension(session): Extension<Session>,
     body: Option<Json<NewAlbum>>,
-) -> AppResult<Json<MadeAlbum>> {
-    let title = body.map(|b| b.0.title).unwrap_or_default();
-    let album = state
+) -> AppResult<Response> {
+    let NewAlbum { id, title } = body.map(|b| b.0).unwrap_or_default();
+    let title = cut(&title, TITLE_MAX);
+    let made = state
         .db
-        .create_album(&session.username, &cut(&title, TITLE_MAX))
+        .create_album(session.user_id, &session.library, id, &title)
         .await?;
+    let Some(album) = made else {
+        return Ok(error(
+            StatusCode::CONFLICT,
+            "that id is taken, or is not one",
+        ));
+    };
     Ok(Json(MadeAlbum {
         href: crate::web::routes::albums::id::Album::at(&album.id).to_string(),
         api: paths::api_album(&album.id),
-        uploads: paths::api_uploads(&album.id),
         id: album.id,
-    }))
+    })
+    .into_response())
 }
 
 #[derive(serde::Deserialize)]
@@ -86,6 +105,10 @@ pub struct File {
     size: u64,
     #[serde(default, rename = "type")]
     mime: String,
+    #[serde(default)]
+    folder: String,
+    #[serde(default)]
+    photo: Option<String>,
 }
 
 /// The video types dither takes, as browsers name them: the containers
@@ -104,23 +127,27 @@ impl File {
     /// Whether the browser says it is a video dither takes, or its name does
     /// when the browser says nothing.
     fn video(&self) -> bool {
-        let ext = self
-            .name
-            .rsplit_once('.')
-            .map(|(_, e)| e.to_ascii_lowercase());
+        let ext = crate::format::extension(&self.name);
         VIDEO_TYPES.contains(&self.mime.as_str())
             || (self.mime.is_empty()
-                && matches!(
-                    ext.as_deref(),
-                    Some("mp4" | "mov" | "m4v" | "3gp" | "webm" | "mkv")
-                ))
+                && matches!(ext.as_str(), "mp4" | "mov" | "m4v" | "3gp" | "webm" | "mkv"))
     }
 }
 
 #[derive(serde::Deserialize)]
 pub struct Batch {
     files: Vec<File>,
-    /// Keep its videos as recorded, rather than converting them to H.264.
+    /// The album that is to list them.
+    #[serde(default)]
+    album: Option<String>,
+    /// The import they are more of.
+    #[serde(default)]
+    import: Option<String>,
+    /// What sends them.
+    #[serde(default)]
+    source: String,
+    /// Keep the copy of a video that is shown as recorded, rather than
+    /// converting it to H.264.
     #[serde(default)]
     as_recorded: bool,
 }
@@ -128,7 +155,6 @@ pub struct Batch {
 pub async fn begin(
     State(state): State<AppState>,
     Extension(session): Extension<Session>,
-    Path(album): Path<String>,
     Json(batch): Json<Batch>,
 ) -> Response {
     if batch.files.is_empty() || batch.files.len() > BATCH_MAX {
@@ -177,29 +203,46 @@ pub async fn begin(
             "the disk is nearly full, so nothing more can be stored",
         );
     }
-    let files = batch
-        .files
-        .into_iter()
-        .map(|f| (f.name.chars().take(NAME_MAX).collect::<String>(), f.size))
-        .collect();
-    match state
+    let batch = db::Batch {
+        album: batch.album,
+        import: batch.import,
+        source: cut(&batch.source, NAME_MAX),
+        as_recorded: batch.as_recorded,
+        files: batch
+            .files
+            .into_iter()
+            .map(|f| Declared {
+                name: cut(&f.name, NAME_MAX),
+                folder: cut(&f.folder, FOLDER_MAX),
+                size: f.size,
+                photo: f.photo,
+            })
+            .collect(),
+    };
+    let begun = state
         .db
-        .begin_uploads(&session.username, &album, files, batch.as_recorded)
-        .await
-    {
-        Ok(Some(uploads)) => Json(Begun {
+        .begin_uploads(session.user_id, &session.library, batch)
+        .await;
+    match begun {
+        Ok(Ok(uploads)) => Json(Begun {
+            import: uploads
+                .first()
+                .map(|u| u.import.clone())
+                .unwrap_or_default(),
             uploads: uploads
-                .iter()
+                .into_iter()
                 .map(|u| Begin {
-                    id: u.id.clone(),
                     url: paths::api_upload(&u.id),
                     finish: paths::api_finish(&u.id),
+                    photo: u.photo,
+                    id: u.id,
                 })
                 .collect(),
             chunk: CHUNK,
         })
         .into_response(),
-        Ok(None) => error(StatusCode::NOT_FOUND, "no such album"),
+        Ok(Err(Refused::NotFound)) => error(StatusCode::NOT_FOUND, "no such album or import"),
+        Ok(Err(Refused::BadPhoto)) => error(StatusCode::CONFLICT, "that photo's id can't be used"),
         Err(e) => AppError::from(e).into_response(),
     }
 }
@@ -209,10 +252,8 @@ async fn mine(state: &AppState, session: &Session, id: &str) -> AppResult<Upload
     if !crate::id::valid(id) {
         return Err(AppError::NotFound);
     }
-    match state.db.upload(id).await? {
-        Some(u) if u.owner == session.username => Ok(u),
-        _ => Err(AppError::NotFound),
-    }
+    let upload = state.db.upload(session.user_id, id).await?;
+    upload.ok_or(AppError::NotFound)
 }
 
 /// `bytes start-end/size`, inclusive, as a start and a length.
@@ -236,7 +277,7 @@ pub async fn chunk(
         Ok(u) => u,
         Err(e) => return e.into_response(),
     };
-    if upload.image.is_some() || upload.error.is_some() {
+    if upload.file.is_some() || upload.error.is_some() {
         return error(StatusCode::GONE, "this upload has already ended");
     }
     let Some((start, len, size)) = content_range(&headers) else {
@@ -297,7 +338,7 @@ pub async fn status(
     Ok(Json(UploadStatus {
         received: u.received,
         size: u.size,
-        image: u.image,
+        photo: u.file.map(|_| u.photo),
         error: u.error,
     }))
 }
@@ -311,7 +352,7 @@ pub async fn finish(
         Ok(u) => u,
         Err(e) => return e.into_response(),
     };
-    if upload.image.is_none() && upload.error.is_none() && upload.received < upload.size {
+    if upload.file.is_none() && upload.error.is_none() && upload.received < upload.size {
         return (
             StatusCode::CONFLICT,
             Json(Incomplete {
@@ -321,31 +362,47 @@ pub async fn finish(
         )
             .into_response();
     }
+    let album = upload.album.clone();
     match state.uploads.finish(upload).await {
-        Outcome::Done(image) => match state.db.image(&image).await {
-            Ok(Some((i, _))) => {
-                let public = &state.config.public_url;
-                Json(Finished {
-                    image: FinishedImage {
-                        page: paths::absolute(public, &paths::image_page(&i.id)),
-                        file: paths::absolute(public, &paths::original(&i.id, i.kind.ext())),
-                        thumb: paths::thumb(&i.id),
-                        width: i.width,
-                        height: i.height,
-                        bytes: i.bytes,
-                        processing: !i.ready(),
-                        id: i.id,
-                    },
-                })
-                .into_response()
-            }
+        Outcome::Done(id) => match finished(&state, &session, &id, album.as_deref()).await {
+            Ok(Some(photo)) => Json(Finished { photo }).into_response(),
             // Deleted between finishing and answering.
-            Ok(None) => error(StatusCode::GONE, "the image was deleted"),
-            Err(e) => AppError::from(e).into_response(),
+            Ok(None) => error(StatusCode::GONE, "the photo was deleted"),
+            Err(e) => e.into_response(),
         },
         Outcome::Rejected(why) => error(StatusCode::UNPROCESSABLE_ENTITY, why),
         Outcome::Failed(why) => error(StatusCode::SERVICE_UNAVAILABLE, why),
     }
+}
+
+/// Photo `id` for whoever sent it: with the links to share, when the album it
+/// went to is public.
+async fn finished(
+    state: &AppState,
+    session: &Session,
+    id: &str,
+    album: Option<&str>,
+) -> AppResult<Option<FinishedPhoto>> {
+    let Some(p) = state.db.photo(session.user_id, id).await? else {
+        return Ok(None);
+    };
+    let share = photo::address(state, session, &p, album).await?;
+    let link = |path: fn(Copies<'_>, &db::Photo) -> String| {
+        let path = path(Copies::Share(share.as_ref()?), &p);
+        Some(paths::absolute(&state.config.public_url, &path))
+    };
+    Ok(Some(FinishedPhoto {
+        href: paths::api_photo(&p.id),
+        page: link(|copies, p| copies.page(p)),
+        file: link(|copies, p| copies.clean(p)),
+        thumb: p.ready().then(|| Copies::Library.thumb(&p)),
+        width: p.width,
+        height: p.height,
+        bytes: p.bytes,
+        processing: p.status == Status::Processing,
+        failure: p.failure.map(|f| f.key().into()),
+        id: p.id,
+    }))
 }
 
 pub async fn cancel(
@@ -354,7 +411,7 @@ pub async fn cancel(
     Path(id): Path<String>,
 ) -> AppResult<StatusCode> {
     let upload = mine(&state, &session, &id).await?;
-    if upload.image.is_none() {
+    if upload.file.is_none() {
         state.uploads.cancel(&upload).await?;
     }
     Ok(StatusCode::NO_CONTENT)

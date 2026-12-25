@@ -35,9 +35,6 @@ mod run;
 
 pub use probe::Probe;
 
-/// The longer side of a video's display copy, which a video stored with one
-/// plays from.
-pub const PLAY_MAX: u32 = 1920;
 /// The longest side H.264 is kept at: beyond 4K, browsers' decoders give up.
 pub const FULL_MAX: u32 = 4096;
 /// H.264 level 5.2's limits, beyond which hardware decoders refuse a video:
@@ -561,6 +558,49 @@ impl Tools {
             return Err("no frame came out".into());
         }
         Ok(png)
+    }
+}
+
+impl Tools {
+    /// The picture in `from`, a HEIC or an AVIF, as the PNG `to`: put together
+    /// from its tiles, upright, and with its colour profile, all of which
+    /// ffmpeg does of itself. A file, since a large one's runs to hundreds of
+    /// megabytes.
+    pub async fn still(
+        &self,
+        from: &Path,
+        to: &Path,
+        stop: &watch::Receiver<bool>,
+    ) -> Result<(), String> {
+        let mut args = self.ffmpeg_args();
+        args.extend(self.threads());
+        args.extend(Self::input(Container::Mp4).iter().map(Into::into));
+        args.extend(["-i".into(), file(from)]);
+        // `image2pipe` writes one file as it is named, where `image2` reads
+        // its name as a pattern.
+        args.extend(
+            [
+                "-map_metadata",
+                "-1",
+                "-frames:v",
+                "1",
+                "-f",
+                "image2pipe",
+                "-c:v",
+                "png",
+            ]
+            .iter()
+            .map(Into::into),
+        );
+        args.push(file(to));
+        let limit = Duration::from_secs(120);
+        let sandbox = self.writes(from, to)?;
+        self.run(&self.ffmpeg, args, &sandbox, limit, stop.clone(), None)
+            .await?;
+        match tokio::fs::metadata(to).await {
+            Ok(png) if png.len() > 0 => Ok(()),
+            _ => Err("no picture came out".into()),
+        }
     }
 }
 

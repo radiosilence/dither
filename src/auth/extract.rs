@@ -45,7 +45,7 @@ pub async fn current(state: &AppState, headers: &HeaderMap) -> Option<Session> {
         .inspect_err(|e| tracing::warn!(error = %e, "session lookup failed"))
         .ok()
         .flatten()
-        .map(|user| Session::new(user, mark))
+        .map(|holder| Session::new(holder, mark))
 }
 
 pub async fn require_session(

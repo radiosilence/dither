@@ -33,15 +33,15 @@ fn a_tiff_is_stored_as_a_png_of_its_pixels_without_its_metadata() {
         (34675, &profile),
     ];
     let input = tiff(60, 40, &tags, 6, 0);
-    let p = process(&input, 1_000_000).unwrap();
+    let p = process(&input, 1_000_000, None).unwrap();
     assert_eq!((p.width, p.height), (40, 60), "turned upright");
-    assert_eq!(sanitize::sniff(&p.original), Ok(Source::Png));
-    assert!(!p.original.windows(6).any(|w| w == b"secret"));
+    assert_eq!(sanitize::sniff(&p.clean), Ok(Source::Png));
+    assert!(!p.clean.windows(6).any(|w| w == b"secret"));
 
-    let stored = image::load_from_memory(&p.original).unwrap();
+    let stored = image::load_from_memory(&p.clean).unwrap();
     assert_eq!(stored.color(), image::ColorType::Rgb16);
     assert_eq!(stored, image::load_from_memory(&input).unwrap());
-    let mut decoder = decoder(&p.original, Source::Png).unwrap();
+    let mut decoder = decoder(&p.clean, Source::Png).unwrap();
     assert_eq!(decoder.icc_profile().unwrap(), Some(profile));
     assert_eq!(decoder.orientation().unwrap(), Orientation::Rotate90);
 }
@@ -50,8 +50,8 @@ fn a_tiff_is_stored_as_a_png_of_its_pixels_without_its_metadata() {
 fn a_tiff_profile_for_other_colours_is_left_off() {
     let mut profile = vec![0u8; 128];
     profile[16..20].copy_from_slice(b"CMYK");
-    let p = process(&tiff(8, 8, &[(34675, &profile)], 1, 0), 1_000_000).unwrap();
-    let mut decoder = decoder(&p.original, Source::Png).unwrap();
+    let p = process(&tiff(8, 8, &[(34675, &profile)], 1, 0), 1_000_000, None).unwrap();
+    let mut decoder = decoder(&p.clean, Source::Png).unwrap();
     assert_eq!(decoder.icc_profile().unwrap(), None);
 }
 
@@ -59,8 +59,8 @@ fn a_tiff_profile_for_other_colours_is_left_off() {
 fn a_small_tiff_keeps_a_profile_larger_than_its_pixels() {
     let mut profile = vec![0u8; 3000];
     profile[16..20].copy_from_slice(b"RGB ");
-    let p = process(&tiff(8, 8, &[(34675, &profile)], 1, 0), 1_000_000).unwrap();
-    let mut decoder = decoder(&p.original, Source::Png).unwrap();
+    let p = process(&tiff(8, 8, &[(34675, &profile)], 1, 0), 1_000_000, None).unwrap();
+    let mut decoder = decoder(&p.clean, Source::Png).unwrap();
     assert_eq!(decoder.icc_profile().unwrap(), Some(profile));
 }
 
@@ -84,12 +84,12 @@ fn a_tiff_premultiplied_by_its_alpha_is_stored_straight() {
     use tiff::tags::Tag;
     for (extra, colour) in [(1, [255, 128, 0, 128]), (2, [128, 64, 0, 128])] {
         let input = four_channels([128, 64, 0, 128], &[(Tag::ExtraSamples, extra)]);
-        let p = process(&input, 1_000_000).unwrap();
-        let stored = image::load_from_memory(&p.original).unwrap().into_rgba8();
+        let p = process(&input, 1_000_000, None).unwrap();
+        let stored = image::load_from_memory(&p.clean).unwrap().into_rgba8();
         assert_eq!(stored.get_pixel(3, 3).0, colour, "ExtraSamples {extra}");
     }
     let clear = four_channels([0; 4], &[(Tag::ExtraSamples, 1)]);
-    assert!(process(&clear, 1_000_000).is_ok());
+    assert!(process(&clear, 1_000_000, None).is_ok());
 }
 
 #[test]
@@ -104,7 +104,7 @@ fn a_tiff_tag_too_long_is_refused_unread() {
             .position(|w| w[..4] == [0xBC, 0x02, 1, 0] && w[4..] == (len as u32).to_le_bytes())
             .unwrap();
         input[at..at + 2].copy_from_slice(&(tag as u16).to_le_bytes());
-        let err = process(&input, 1_000_000).err().unwrap();
+        let err = process(&input, 1_000_000, None).err().unwrap();
         assert!(err.to_string().contains("too "), "{tag}: {err}");
     }
     assert!(tiff_tags(b"II*\0\x08\0\0\0\x01\0").is_err());
@@ -161,7 +161,7 @@ fn a_tiff_row_of_extra_channels_too_long_to_hold_is_refused() {
         image.write_data(&vec![9; width as usize * 40]).unwrap();
         out.into_inner()
     };
-    assert!(process(&wide(1000), 1_000_000).is_ok());
+    assert!(process(&wide(1000), 1_000_000, None).is_ok());
     let long = wide((TIFF_ROW / 40 + 1) as u32);
     assert!(matches!(
         cost(&long, long.len() as u64, 1_000_000),
@@ -221,8 +221,8 @@ fn a_tiff_profile_counts_towards_its_cost_and_one_too_long_is_left_off() {
     assert_eq!(cost_with(&profile) - cost_with(&[0]), 8 * ((1 << 20) - 1));
     profile.resize(TIFF_PROFILE as usize + 1, 0);
     let input = tiff(8, 8, &[(34675, &profile)], 1, 0);
-    let p = process(&input, 1_000_000).unwrap();
-    let mut decoder = decoder(&p.original, Source::Png).unwrap();
+    let p = process(&input, 1_000_000, None).unwrap();
+    let mut decoder = decoder(&p.clean, Source::Png).unwrap();
     assert_eq!(decoder.icc_profile().unwrap(), None);
 }
 
@@ -240,7 +240,7 @@ fn thirty_two_bit_integers_are_not_taken_for_floating_point() {
         .position(|w| w == [0x53, 0x01, 3, 0, 3, 0, 0, 0])
         .unwrap();
     input[at..at + 2].copy_from_slice(&340u16.to_le_bytes());
-    let err = process(&input, 1_000_000).err().unwrap();
+    let err = process(&input, 1_000_000, None).err().unwrap();
     assert!(matches!(err, Reject::Unsupported(_)), "{err}");
 }
 
@@ -257,15 +257,15 @@ fn a_tiff_the_decoder_would_misread_is_refused_as_unsupported() {
         &[(Tag::ExtraSamples, 0), (Tag::PhotometricInterpretation, 6)],
     ];
     for tags in refused {
-        let err = process(&four_channels([9; 4], tags), 1_000_000)
+        let err = process(&four_channels([9; 4], tags), 1_000_000, None)
             .err()
             .unwrap();
         assert!(matches!(err, Reject::Unsupported(_)), "{tags:?}: {err}");
     }
     // The same channel with no predictor is only left out.
     let plain = four_channels([9, 8, 7, 6], &[(Tag::ExtraSamples, 0)]);
-    let p = process(&plain, 1_000_000).unwrap();
-    let stored = image::load_from_memory(&p.original).unwrap().into_rgb8();
+    let p = process(&plain, 1_000_000, None).unwrap();
+    let stored = image::load_from_memory(&p.clean).unwrap().into_rgb8();
     assert_eq!(stored.get_pixel(3, 3).0, [9, 8, 7]);
 }
 
@@ -276,8 +276,8 @@ fn a_floating_point_tiff_is_stored_at_sixteen_bits() {
     DynamicImage::ImageRgb32F(img)
         .write_to(&mut input, image::ImageFormat::Tiff)
         .unwrap();
-    let p = process(input.get_ref(), 1_000_000).unwrap();
-    let stored = image::load_from_memory(&p.original).unwrap();
+    let p = process(input.get_ref(), 1_000_000, None).unwrap();
+    let stored = image::load_from_memory(&p.clean).unwrap();
     assert_eq!(stored.color(), image::ColorType::Rgb16);
     assert_eq!(stored.into_rgb16().get_pixel(0, 0).0, [0, 32768, 65535]);
 }
@@ -288,7 +288,7 @@ fn a_camera_raw_file_is_refused_rather_than_shown_as_its_preview() {
         tiff(16, 12, &[], 1, 1),
         tiff(16, 12, &[(50706, &[1, 4, 0, 0])], 1, 0),
     ] {
-        let err = process(&raw, 1_000_000).err().unwrap();
+        let err = process(&raw, 1_000_000, None).err().unwrap();
         assert!(matches!(err, Reject::Unsupported(_)), "{err}");
         assert!(matches!(
             cost(&raw, raw.len() as u64, 1_000_000),

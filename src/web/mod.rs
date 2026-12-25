@@ -1,9 +1,10 @@
-//! HTTP: the app behind sign-in, the public pages and image files, and the
-//! JSON the uploader speaks.
+//! HTTP: the app behind sign-in, the public pages, photos' files, and the
+//! JSON the uploader and the app speak.
 //!
-//! A page's address, and an action's, is a type in the file of [`routes`] named
-//! for it, and `sdo` writes the router of those. [`router`] puts beside it every
-//! other route, whose path is formatted by [`paths`].
+//! [`router`] declares every route, in one place. The app's pages are modules
+//! of [`page`], named as the header and the title name them, and an action is
+//! a handler in its page's module; the address of either is a type there, which
+//! the router reads its path from. Every other path is formatted by [`paths`].
 //!
 //! One router serves both hosts. While the public pages share the app's
 //! hostname that is the whole story; once they have a domain of their own,
@@ -14,6 +15,7 @@
 pub mod api;
 pub mod assets;
 pub mod client;
+mod files;
 mod layers;
 pub mod layout;
 pub mod live;
@@ -61,8 +63,12 @@ pub fn router(state: AppState) -> Router {
     let writer = Router::new()
         .route(paths::ALBUM_META, post(writer::albums::id::meta))
         .route(paths::ALBUM_ORDER, post(writer::albums::id::order))
-        .route(paths::EFFECT, post(writer::images::id::effect))
-        .route(paths::CAPTION, post(writer::images::id::caption))
+        .route(paths::EFFECT, post(writer::photos::id::effect))
+        .route(paths::CAPTION, post(writer::photos::id::caption))
+        .route(paths::SHARE_GIVES, post(writer::shares::id::gives))
+        // Their copies, and the files they came as
+        .route(paths::COPY, get(files::library_copy))
+        .route(paths::FILE, get(files::library_file))
         // The uploader's JSON
         .route(paths::API_UPLOADS, post(api::begin))
         .route(
@@ -84,12 +90,24 @@ pub fn router(state: AppState) -> Router {
         )
         .route(paths::API_ALBUM_ORDER, put(api::library::order))
         .route(paths::API_ALBUM_COVER, put(api::library::cover))
+        .route(paths::API_ALBUM_PHOTOS, post(api::library::add))
+        .route(paths::API_ALBUM_REMOVE, post(api::library::remove))
+        .route(paths::API_ALBUM_SHARES, post(api::library::share_album))
+        .route(paths::API_PHOTOS, get(api::library::photos))
+        .route(paths::API_PHOTOS_KNOWN, post(api::library::known))
+        .route(paths::API_PHOTOS_TRASH, post(api::library::trash))
+        .route(paths::API_PHOTOS_RESTORE, post(api::library::restore))
+        .route(paths::API_PHOTOS_PURGE, post(api::library::purge))
         .route(
-            paths::API_IMAGE,
-            get(api::library::image).patch(api::library::caption),
+            paths::API_PHOTO,
+            get(api::library::photo).patch(api::library::caption),
         )
-        .route(paths::API_IMAGES_MOVE, post(api::library::move_images))
-        .route(paths::API_IMAGES_DELETE, post(api::library::delete_images))
+        .route(paths::API_PHOTO_SHARES, post(api::library::share_photo))
+        .route(
+            paths::API_SHARE,
+            axum::routing::patch(api::library::edit_share).delete(api::library::end_share),
+        )
+        .route(paths::API_LIBRARY, get(api::library::library))
         .route(paths::API_CHANGES, get(api::changes::changes));
     let admin = Router::new()
         .route(paths::API_BROADCAST, get(live::details).post(live::change))
@@ -126,24 +144,26 @@ pub fn router(state: AppState) -> Router {
             paths::HEART,
             post(public::pages::heart).layer(middleware::from_fn(layers::marked_writes)),
         )
-        .route(paths::PUBLIC_ALBUM, get(public::pages::album))
-        .route(paths::THUMB, get(public::files::thumb))
-        .route(paths::DISPLAY, get(public::files::display))
-        .route(paths::PREVIEW, get(public::files::preview))
-        .route(paths::WASH, get(public::files::wash))
-        .route(paths::IMAGE, get(public::pages::image))
+        .route(paths::SHARED_ALBUM, get(public::pages::album))
+        .route(paths::SHARED_IN_ALBUM, get(files::in_album))
+        .route(paths::SHARED_THUMB, get(files::thumb))
+        .route(paths::SHARED_DISPLAY, get(files::display))
+        .route(paths::SHARED_PREVIEW, get(files::preview))
+        .route(paths::SHARED_WASH, get(files::wash))
+        .route(paths::SHARED_FILE, get(files::shared_file))
+        .route(paths::SHARED_PHOTO, get(files::alone))
         .route("/healthz", get(|| async { "ok" }))
-        .route("/robots.txt", get(public::files::robots))
+        .route("/robots.txt", get(files::robots))
         .route(
             paths::APPLE_APP_SITE_ASSOCIATION,
-            get(public::files::apple_app_site_association),
+            get(files::apple_app_site_association),
         )
         .route("/favicon.ico", get(assets::favicon))
         .datastar()
         .route("/assets/geist-mono.woff2", get(koan_kit_web::font::serve))
         .route(paths::WASH_JS, get(koan_kit_web::wash::serve))
         .route("/assets/{name}", get(assets::serve))
-        .fallback(public::files::not_found)
+        .fallback(files::not_found)
         .layer(SecurityHeaders::new(&app_policy()))
         .layer(middleware::from_fn_with_state(
             state.clone(),

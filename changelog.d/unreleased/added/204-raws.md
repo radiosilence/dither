@@ -1,0 +1,1 @@
+- **Raws and HEIC.** A raw is shown by the picture its camera put in it. The viewer says when, where and with what each photo was taken, and downloads every file as it was uploaded.

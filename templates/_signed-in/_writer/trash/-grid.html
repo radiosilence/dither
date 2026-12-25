@@ -1,0 +1,9 @@
+<div id="grid" class="tiles">
+  {% for tile in tiles %}
+    {{ tile }}
+  {% endfor %}
+  {% if tiles.is_empty() %}
+    {#- With no id it would be made into the first tile that comes, which keeps the class it has. #}
+    {{ kit::Empty::new(__("Nothing in the trash.")).id("no-photos").class("col-span-full") }}
+  {% endif %}
+</div>

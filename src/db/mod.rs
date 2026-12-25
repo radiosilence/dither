@@ -1,5 +1,5 @@
-//! SQLite: accounts and sessions (koan-auth's tables), albums, images and
-//! uploads in progress.
+//! SQLite: accounts and sessions (koan-auth's tables), libraries with their
+//! photos, albums and shares, and uploads in progress.
 //!
 //! One file in the state directory, reached through a small pool of rusqlite
 //! connections as slsk-mcp reaches its own. rusqlite blocks, so every
@@ -8,14 +8,18 @@
 //! writes opens with `BEGIN IMMEDIATE`, so it waits for the lock up front
 //! rather than failing when it upgrades a read.
 //!
-//! Each edit to album content or settings takes the owner and checks it, so
-//! a handler cannot forget to: a request naming someone else's album changes
-//! nothing and reads as not found.
+//! Every row belongs to a library, and every call that is made for someone
+//! takes their account: a read joins `members` ([`READS`]), and a write asks
+//! [`Write::edits`] first, in its own transaction, which gives the library
+//! only to those who may change it. So a handler cannot forget to check, and
+//! an id from another library changes nothing and reads as not found.
 //!
-//! Timestamps are milliseconds since the epoch. Each write bumps a counter
-//! ([`Db::writes`]) that the snapshotter watches. A write to someone's albums
-//! says what of them it changed to the open pages that show it
-//! ([`Db::topics`]), and whose they are to the app's feed ([`Db::changes`]).
+//! Timestamps are milliseconds since the epoch. A write to a library takes
+//! the next of its change numbers ([`Write::change`]) and marks the rows it
+//! touched, which is how a client asks for what it missed ([`Db::since`]). It
+//! also says what it changed to the open pages that show it ([`Db::topics`]),
+//! to the app's feed ([`Db::changes`]) and to the snapshotter
+//! ([`Db::writes`]).
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -29,6 +33,7 @@ use koan_auth::users::UserRow;
 use rusqlite::{Connection, OptionalExtension, Row, TransactionBehavior, params};
 use tokio::sync::{broadcast, watch};
 
+use crate::format::Task;
 use crate::sanitize::Kind;
 use crate::topics::{Topic, Topics};
 
@@ -36,8 +41,11 @@ pub use rusqlite::Result;
 
 mod accounts;
 mod albums;
-mod images;
+mod files;
 mod jobs;
+mod libraries;
+mod photos;
+mod shares;
 mod strays;
 #[cfg(test)]
 pub mod tests;
@@ -45,8 +53,11 @@ mod uploads;
 mod views;
 
 pub use albums::*;
-pub use images::*;
+pub use files::*;
 pub use jobs::*;
+pub use libraries::*;
+pub use photos::*;
+pub use shares::*;
 pub use uploads::*;
 
 const MIGRATIONS: &[&str] = &[
@@ -63,6 +74,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../../migrations/0011_hearts.sql"),
     include_str!("../../migrations/0012_dot_size.sql"),
     include_str!("../../migrations/0013_looks.sql"),
+    include_str!("../../migrations/0014_library.sql"),
 ];
 
 /// Idle connections kept: more than the service's usual concurrency, so the
@@ -89,36 +101,101 @@ pub fn now() -> i64 {
 #[derive(Clone)]
 pub struct Db(Arc<Pool>);
 
-impl Pool {
-    fn changed(&self, owner: Arc<str>) {
-        *self.counts.lock().entry(owner.clone()).or_default() += 1;
-        let _ = self.changes.send(owner);
-    }
-}
-
 struct Pool {
     path: PathBuf,
     idle: parking_lot::Mutex<Vec<Connection>>,
     writes: watch::Sender<u64>,
     topics: Topics,
     changes: broadcast::Sender<Arc<str>>,
-    /// How many calls have changed each owner's albums or images since the
-    /// process started.
-    counts: parking_lot::Mutex<std::collections::HashMap<Arc<str>, u64>>,
-    /// Drawn at random as the process starts, so a count from before a
-    /// restart, which a page may still hold, never matches one from after.
-    boot: u64,
 }
 
-/// Who hears that a call changed something.
-enum Announce {
-    /// Nobody: upload progress, and the database's own bookkeeping.
-    Quiet,
-    /// The snapshotter.
-    Writes,
-    /// The snapshotter, the app's feed of this person's changes, and what
-    /// shows a list of their albums.
-    Owner(Arc<str>),
+/// The libraries account `?1` is in.
+const READS: &str = "SELECT library FROM members WHERE account = ?1";
+
+/// What a call may change, by its id.
+#[derive(Clone, Copy)]
+enum Of {
+    Album,
+    Photo,
+    Share,
+}
+
+/// A write to libraries, on its way: its transaction, and what it has changed.
+struct Write<'c> {
+    tx: rusqlite::Transaction<'c>,
+    /// The number of this change to each library it has touched.
+    numbers: std::collections::HashMap<String, i64>,
+    topics: Vec<Topic>,
+}
+
+impl std::ops::Deref for Write<'_> {
+    type Target = Connection;
+
+    fn deref(&self) -> &Connection {
+        &self.tx
+    }
+}
+
+impl Write<'_> {
+    /// The number of this change to `library`, which every row it touches
+    /// there is marked with.
+    fn change(&mut self, library: &str) -> Result<i64> {
+        if let Some(n) = self.numbers.get(library) {
+            return Ok(*n);
+        }
+        let n = self.tx.query_row(
+            "UPDATE libraries SET change = change + 1 WHERE id = ?1 RETURNING change",
+            [library],
+            |r| r.get(0),
+        )?;
+        self.numbers.insert(library.to_string(), n);
+        Ok(n)
+    }
+
+    /// Whether `who` may change `library`.
+    fn may(&self, who: i64, library: &str) -> Result<bool> {
+        self.tx
+            .prepare_cached(
+                "SELECT 1 FROM members WHERE account = ?1 AND library = ?2 AND role <> 'viewer'",
+            )?
+            .exists(params![who, library])
+    }
+
+    /// The library that `id` is in and the number of this change to it, if
+    /// `who` may change it. Everything someone writes asks this first.
+    fn edits(&mut self, who: i64, of: Of, id: &str) -> Result<Option<(String, i64)>> {
+        let table = match of {
+            Of::Album => "albums",
+            Of::Photo => "photos",
+            Of::Share => "shares",
+        };
+        let library: Option<String> = self
+            .tx
+            .prepare_cached(&format!(
+                "SELECT t.library FROM {table} t JOIN members m ON m.library = t.library \
+                 WHERE t.id = ?1 AND m.account = ?2 AND m.role <> 'viewer'"
+            ))?
+            .query_row(params![id, who], |r| r.get(0))
+            .optional()?;
+        library
+            .map(|library| self.change(&library).map(|n| (library, n)))
+            .transpose()
+    }
+
+    /// Record that `id` has gone from `library`, for whoever was away.
+    fn gone(&mut self, library: &str, kind: &str, id: &str) -> Result<()> {
+        let n = self.change(library)?;
+        self.tx
+            .prepare_cached(
+                "INSERT INTO deletions (library, change, kind, id) VALUES (?1, ?2, ?3, ?4)",
+            )?
+            .execute(params![library, n, kind, id])
+            .map(drop)
+    }
+
+    fn tell(&mut self, topics: impl IntoIterator<Item = Topic>) {
+        self.topics.extend(topics);
+    }
 }
 
 fn configure(conn: &Connection) -> Result<()> {
@@ -150,14 +227,13 @@ impl Db {
             // After dither's own, the last of which drops the tables
             // these replace.
             koan_auth::schema::migrate(&conn)?;
+            libraries::furnish(&conn)?;
             Ok(Self(Arc::new(Pool {
                 path,
                 idle: parking_lot::Mutex::new(vec![conn]),
                 writes: watch::channel(0).0,
                 topics: Topics::default(),
                 changes: broadcast::channel(1024).0,
-                counts: Default::default(),
-                boot: rand::random(),
             })))
         })
         .await?
@@ -192,7 +268,7 @@ impl Db {
                     koan_auth::users::create_user(c, name, "a test password", role)?;
                 }
             }
-            Ok(())
+            libraries::furnish(c)
         })
         .await
         .expect("test accounts")
@@ -212,20 +288,11 @@ impl Db {
         &self.0.topics
     }
 
-    /// The owner of each album or image a call changed, once per call, for
-    /// the app's feed. A receiver that falls behind is told it lagged, and
-    /// takes it that something changed.
+    /// Each library a call changed, once per call, for the app's feed. A
+    /// receiver that falls behind is told it lagged, and takes it that
+    /// something changed.
     pub fn changes(&self) -> broadcast::Receiver<Arc<str>> {
         self.0.changes.subscribe()
-    }
-
-    /// How far `owner`'s albums and images have changed: this process's boot
-    /// and how many calls have changed them since. The app keeps the last it
-    /// read, as a page does of a long list, and reads again only once it
-    /// moves, so one kept from before a restart always differs.
-    pub fn seen(&self, owner: &str) -> String {
-        let count = self.0.counts.lock().get(owner).copied().unwrap_or(0);
-        format!("{:016x}.{count}", self.0.boot)
     }
 
     /// Run `f` on a pooled connection, on the blocking pool.
@@ -234,7 +301,49 @@ impl Db {
         T: Send + 'static,
         F: FnOnce(&mut Connection) -> Result<T> + Send + 'static,
     {
-        self.exec(Announce::Writes, |c, _| f(c)).await
+        let pool = self.0.clone();
+        self.run_quiet(move |c| {
+            let before = c.total_changes();
+            let out = f(c);
+            if c.total_changes() != before {
+                pool.writes.send_modify(|n| *n += 1);
+            }
+            out
+        })
+        .await
+    }
+
+    /// Run `f` in a transaction that takes the write lock up front, and once
+    /// it is committed say what it changed.
+    async fn write<T, F>(&self, f: F) -> Result<T>
+    where
+        T: Send + 'static,
+        F: FnOnce(&mut Write) -> Result<T> + Send + 'static,
+    {
+        let pool = self.0.clone();
+        self.run(move |c| {
+            let mut w = Write {
+                tx: c.transaction_with_behavior(TransactionBehavior::Immediate)?,
+                numbers: Default::default(),
+                topics: Vec::new(),
+            };
+            let out = f(&mut w)?;
+            let Write {
+                tx,
+                numbers,
+                mut topics,
+            } = w;
+            tx.commit()?;
+            if topics.iter().any(Topic::is_on_a_card) {
+                topics.extend(numbers.keys().cloned().map(Topic::Cards));
+            }
+            for library in numbers.keys() {
+                let _ = pool.changes.send(library.as_str().into());
+            }
+            pool.topics.changed(topics);
+            Ok(out)
+        })
+        .await
     }
 
     /// [`run`](Self::run) for a write nothing watches: an upload's progress,
@@ -244,40 +353,6 @@ impl Db {
     where
         T: Send + 'static,
         F: FnOnce(&mut Connection) -> Result<T> + Send + 'static,
-    {
-        self.exec(Announce::Quiet, |c, _| f(c)).await
-    }
-
-    /// [`run`](Self::run) for a change to `owner`'s albums or images. `f`
-    /// adds what of them it changed, which is told once `f` has ended well.
-    async fn run_as<T, F>(&self, owner: &str, f: F) -> Result<T>
-    where
-        T: Send + 'static,
-        F: FnOnce(&mut Connection, &mut Vec<Topic>) -> Result<T> + Send + 'static,
-    {
-        self.exec(Announce::Owner(owner.into()), f).await
-    }
-
-    /// [`run_as`](Self::run_as) in a transaction that takes the write lock up
-    /// front.
-    async fn write_as<T, F>(&self, owner: &str, f: F) -> Result<T>
-    where
-        T: Send + 'static,
-        F: FnOnce(&rusqlite::Transaction, &mut Vec<Topic>) -> Result<T> + Send + 'static,
-    {
-        self.run_as(owner, move |c, changed| {
-            let tx = c.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            let out = f(&tx, changed)?;
-            tx.commit()?;
-            Ok(out)
-        })
-        .await
-    }
-
-    async fn exec<T, F>(&self, announce: Announce, f: F) -> Result<T>
-    where
-        T: Send + 'static,
-        F: FnOnce(&mut Connection, &mut Vec<Topic>) -> Result<T> + Send + 'static,
     {
         let pool = self.0.clone();
         match tokio::task::spawn_blocking(move || {
@@ -289,28 +364,7 @@ impl Db {
                     c
                 }
             };
-            let before = conn.total_changes();
-            let mut changed = Vec::new();
-            let out = f(&mut conn, &mut changed);
-            if let Announce::Owner(owner) = &announce
-                && changed.iter().any(Topic::is_on_a_card)
-            {
-                changed.push(Topic::Cards(owner.to_string()));
-            }
-            if conn.total_changes() != before {
-                match announce {
-                    Announce::Quiet => {}
-                    Announce::Writes => pool.writes.send_modify(|n| *n += 1),
-                    Announce::Owner(owner) => {
-                        pool.writes.send_modify(|n| *n += 1);
-                        pool.changed(owner);
-                    }
-                }
-            }
-            // After the count of changes, which a page that is told reads.
-            if out.is_ok() {
-                pool.topics.changed(changed);
-            }
+            let out = f(&mut conn);
             let mut idle = pool.idle.lock();
             if idle.len() < KEEP_IDLE {
                 idle.push(conn);
@@ -325,44 +379,16 @@ impl Db {
     }
 }
 
-/// Record copies of images `ids` as no row's, for the sweep, should the store
-/// not confirm them gone.
-fn strays(tx: &rusqlite::Transaction, ids: &[String]) -> Result<()> {
-    let mut insert =
-        tx.prepare_cached("INSERT OR REPLACE INTO strays (id, since) VALUES (?1, ?2)")?;
-    for id in ids {
-        insert.execute(params![id, now()])?;
+/// `ids` as JSON, for `json_each` to list in a statement.
+fn listed(ids: &[String]) -> String {
+    serde_json::to_string(ids).expect("serialisable")
+}
+
+/// An id someone made for a thing of their own, or a new one: `None` when
+/// theirs is no id.
+fn id_or_new(id: Option<String>) -> Option<String> {
+    match id {
+        Some(id) => crate::id::valid(&id).then_some(id),
+        None => Some(crate::id::new()),
     }
-    Ok(())
-}
-
-/// Forget the view counts of images or albums `ids`.
-fn forget_views(tx: &rusqlite::Transaction, ids: &[String]) -> Result<()> {
-    for table in ["views", "visitors", "referrers", "fetchers"] {
-        let mut delete = tx.prepare_cached(&format!("DELETE FROM {table} WHERE target = ?1"))?;
-        for id in ids {
-            delete.execute([id])?;
-        }
-    }
-    Ok(())
-}
-
-/// Positions reserved at the end of an album, or `None` if `owner` does not
-/// own it.
-fn reserve(tx: &rusqlite::Transaction, owner: &str, album: &str, n: usize) -> Result<Option<i64>> {
-    tx.query_row(
-        "UPDATE albums SET next_position = next_position + ?1, updated_at = ?2 \
-         WHERE id = ?3 AND owner = ?4 RETURNING next_position - ?1",
-        params![n as i64, now(), album, owner],
-        |r| r.get(0),
-    )
-    .optional()
-}
-
-/// `?`-list placeholders for an `IN` over `ids`, numbered from `from`.
-fn placeholders(from: usize, n: usize) -> String {
-    (from..from + n)
-        .map(|i| format!("?{i}"))
-        .collect::<Vec<_>>()
-        .join(",")
 }

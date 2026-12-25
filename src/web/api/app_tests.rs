@@ -8,7 +8,9 @@ use http_body_util::BodyExt;
 use serde_json::{Value, json};
 use tower::ServiceExt;
 
-use super::answers::{AlbumAnswer, Albums, ApiError, ImageAnswer, Me, SignedIn};
+use super::answers::{
+    AlbumAnswer, Albums, ApiError, LibraryAnswer, Me, PhotoAnswer, Photos, ShareOut, SignedIn,
+};
 use crate::web::fixture::*;
 
 /// A request as the app sends one: its token, the marker header every write
@@ -89,308 +91,261 @@ async fn a_token_is_never_redirected_to_sign_in() {
     assert_eq!(lapsed.status, StatusCode::UNAUTHORIZED);
 }
 
+/// The app signed in as someone, sending what an app does.
+struct Client<'a> {
+    app: &'a App,
+    token: String,
+}
+
+impl Client<'_> {
+    async fn new<'a>(app: &'a App, username: &str) -> Client<'a> {
+        let token = signed_in(app, username).await;
+        Client { app, token }
+    }
+
+    async fn send(&self, method: &str, uri: &str, body: Option<Value>) -> Reply {
+        let request = request(method, uri, Some(&self.token), body);
+        self.app.send(request).await
+    }
+
+    async fn get<T: serde::de::DeserializeOwned>(&self, uri: &str) -> T {
+        let reply = self.send("GET", uri, None).await;
+        assert_eq!(reply.status, StatusCode::OK, "{uri}: {}", reply.text());
+        reply.answer()
+    }
+
+    async fn post<T: serde::de::DeserializeOwned>(&self, uri: &str, body: Value) -> T {
+        let reply = self.send("POST", uri, Some(body)).await;
+        assert!(reply.status.is_success(), "{uri}: {}", reply.text());
+        reply.answer()
+    }
+}
+
 #[tokio::test]
-async fn an_app_reads_its_albums_and_their_images() {
+async fn an_app_reads_its_albums_and_their_photos() {
     let app = app().await;
     let (album, done) = app.upload(&[&jpeg(3000, 2000), &jpeg(40, 30)]).await;
-    let ids: Vec<String> = done
-        .iter()
-        .map(|r| r.json()["image"]["id"].as_str().unwrap().to_string())
-        .collect();
-    let token = signed_in(&app, "dev").await;
+    let ids: Vec<String> = done.iter().map(photo_id).collect();
+    let link = app.share(&album).await;
+    let client = Client::new(&app, "dev").await;
 
-    let albums = app
-        .send(request("GET", "/api/albums", Some(&token), None))
-        .await;
-    assert_eq!(albums.status, StatusCode::OK, "{}", albums.text());
-    let albums: Albums = albums.answer();
+    let albums: Albums = client.get("/api/albums").await;
     let listed = &albums.albums[0];
-    assert_eq!(listed.id, album);
-    assert_eq!(listed.title, "trip");
-    assert_eq!(listed.count, 2);
     assert_eq!(
-        listed.thumb.as_deref(),
-        Some(format!("/t/{}.webp", ids[0]).as_str())
+        (listed.id.as_str(), listed.title.as_str()),
+        (&*album, "trip")
     );
+    assert_eq!((listed.count, albums.usage.photos), (2, 2));
     assert_eq!(listed.href, format!("/api/albums/{album}"));
-    assert_eq!(listed.uploads, format!("/api/albums/{album}/uploads"));
-    assert_eq!(listed.reorder, format!("/api/albums/{album}/order"));
-    assert_eq!(listed.share, format!("http://app.test/a/{album}"));
-    assert_eq!(albums.usage.images, 2);
+    let share = format!("http://app.test/a/{link}");
+    assert_eq!(listed.share.as_ref(), Some(&share));
 
-    let one = app
-        .send(request(
-            "GET",
-            &format!("/api/albums/{album}"),
-            Some(&token),
-            None,
-        ))
-        .await;
-    assert_eq!(one.status, StatusCode::OK, "{}", one.text());
-    let one: AlbumAnswer = one.answer();
-    let first = &one.images[0];
-    assert_eq!(first.id, ids[0]);
-    assert_eq!(first.kind, "picture");
-    assert_eq!(first.effect, Effect::Original);
-    assert_eq!(first.dot_size, 4);
+    let one: AlbumAnswer = client.get(&listed.href).await;
+    assert_eq!((one.views.all.views, one.shares.len()), (0, 1));
+    assert_eq!(one.shares[0].url, share);
+    let first = &one.photos[0];
+    assert_eq!((&first.id, first.kind.as_str()), (&ids[0], "picture"));
+    assert_eq!((first.effect, first.dot_size), (Effect::Original, 4));
     let url = first.set_effect.as_ref().unwrap();
     for preset in [Effect::Ham, Effect::Original] {
-        let saved = app
-            .send(request(
-                "POST",
-                url,
-                Some(&token),
-                Some(json!({"effect":preset})),
-            ))
-            .await;
+        let effect = Some(json!({ "effect": preset }));
+        let saved = client.send("POST", url, effect).await;
         assert_eq!(saved.status, StatusCode::NO_CONTENT);
-        let read = app
-            .send(request("GET", &first.href, Some(&token), None))
-            .await;
-        assert_eq!(read.answer::<ImageAnswer>().image.effect, preset);
+        let read: PhotoAnswer = client.get(&first.href).await;
+        assert_eq!(read.photo.effect, preset);
     }
-    assert_eq!(first.status, "ready");
-    assert_eq!(first.width, 3000);
-    assert_eq!(first.display, format!("/d/{}.webp", ids[0]));
-    assert_eq!(first.file, format!("/{}.jpg", ids[0]));
-    assert_eq!(first.share.page, format!("http://app.test/{}", ids[0]));
-    assert_eq!(
-        first.share.bbcode.trim(),
-        format!("[img]http://app.test/{}.jpg[/img]", ids[0])
-    );
-    // A picture with no display copy is shown by its file.
-    assert_eq!(one.images[1].display, format!("/{}.jpg", ids[1]));
-    assert_eq!(one.views.all.views, 0);
-
-    let image = app
-        .send(request(
-            "GET",
-            &format!("/api/images/{}", ids[1]),
-            Some(&token),
-            None,
-        ))
-        .await;
-    assert_eq!(image.answer::<ImageAnswer>().image.album, album);
-}
-
-#[tokio::test]
-async fn a_token_reaches_its_private_albums_files() {
-    let app = app().await;
-    let (album, done) = app.upload(&[&jpeg(40, 30)]).await;
-    let id = done[0].json()["image"]["id"].as_str().unwrap().to_string();
-    let token = signed_in(&app, "dev").await;
-    let private = app
-        .send(request(
-            "PATCH",
-            &format!("/api/albums/{album}"),
-            Some(&token),
-            Some(json!({ "private": true })),
-        ))
-        .await;
-    assert_eq!(private.status, StatusCode::NO_CONTENT);
-    let thumb = app
-        .send(request("GET", &format!("/t/{id}.webp"), Some(&token), None))
-        .await;
-    assert_eq!(thumb.status, StatusCode::OK);
-    let bob = signed_in(&app, "bob").await;
-    let theirs = app
-        .send(request("GET", &format!("/t/{id}.webp"), Some(&bob), None))
-        .await;
-    assert_eq!(theirs.status, StatusCode::NOT_FOUND);
-}
-
-#[tokio::test]
-async fn nobody_reaches_someone_elses_album_through_the_api() {
-    let app = app().await;
-    let (album, done) = app.upload(&[&jpeg(40, 30)]).await;
-    let id = done[0].json()["image"]["id"].as_str().unwrap().to_string();
-    let bob = signed_in(&app, "bob").await;
-    let tries = [
-        ("GET", format!("/api/albums/{album}"), None),
-        (
-            "PATCH",
-            format!("/api/albums/{album}"),
-            Some(json!({ "title": "mine" })),
-        ),
-        (
-            "PUT",
-            format!("/api/albums/{album}/order"),
-            Some(json!({ "ids": [id] })),
-        ),
-        (
-            "PUT",
-            format!("/api/albums/{album}/cover"),
-            Some(json!({ "image": id })),
-        ),
-        ("DELETE", format!("/api/albums/{album}"), None),
-        ("GET", format!("/api/images/{id}"), None),
-        (
-            "PATCH",
-            format!("/api/images/{id}"),
-            Some(json!({ "caption": "mine" })),
-        ),
-        (
-            "POST",
-            "/api/images/move".into(),
-            Some(json!({ "ids": [id], "to": album })),
-        ),
-    ];
-    for (method, uri, body) in tries {
-        let reply = app.send(request(method, &uri, Some(&bob), body)).await;
-        assert_eq!(
-            reply.status,
-            StatusCode::NOT_FOUND,
-            "{method} {uri}: {}",
-            reply.text()
-        );
+    assert_eq!((first.status.as_str(), first.width), ("ready", 3000));
+    // Every address it is told of is there for the asking.
+    let small = &one.photos[1];
+    for (uri, kind) in [
+        (&first.thumb, "image/webp"),
+        (&first.display, "image/webp"),
+        (&first.clean, "image/jpeg"),
+        // A picture with no display copy is shown by itself.
+        (&small.display, "image/jpeg"),
+        (&listed.thumb, "image/webp"),
+    ] {
+        let reply = client.send("GET", uri.as_ref().unwrap(), None).await;
+        assert_eq!(reply.header("content-type"), kind, "{uri:?}");
     }
-    let stolen = app
-        .send(request(
-            "POST",
-            "/api/images/move",
-            Some(&bob),
-            Some(json!({ "ids": [id] })),
-        ))
-        .await;
-    assert_eq!(stolen.json()["moved"], 0);
-    let deleted = app
-        .send(request(
-            "POST",
-            "/api/images/delete",
-            Some(&bob),
-            Some(json!({ "ids": [id] })),
-        ))
-        .await;
-    assert_eq!(deleted.json()["deleted"], json!([]));
-    let bobs = app
-        .send(request("GET", "/api/albums", Some(&bob), None))
-        .await;
-    assert_eq!(
-        bobs.json()["albums"].as_array().unwrap().len(),
-        1,
-        "the new, empty album"
-    );
-    // Everything of the owner's is where it was.
-    assert_eq!(app.state.db.images(&album).await.unwrap().len(), 1);
-    assert_eq!(
-        app.state.db.album(&album).await.unwrap().unwrap().title,
-        "trip"
-    );
+    let links = first.links.as_ref().unwrap();
+    assert_eq!(links.page, format!("{share}/{}", ids[0]));
+    let snippet = format!("[img]{share}/{}.jpg[/img]", ids[0]);
+    assert_eq!(links.bbcode.trim(), snippet);
+
+    let photo: PhotoAnswer = client.get(&small.href).await;
+    assert_eq!(photo.albums, std::slice::from_ref(&album));
+    assert_eq!(photo.files.len(), 1);
+    let file = client.send("GET", &photo.files[0].href, None).await;
+    assert_eq!(file.body[..], jpeg(40, 30)[..]);
 }
 
+/// An app that keeps a copy of the library reads it whole once, and after
+/// that only what has changed.
 #[tokio::test]
-async fn an_app_edits_reorders_moves_and_deletes() {
+async fn an_app_follows_its_library() {
     let app = app().await;
-    let (album, done) = app
-        .upload(&[&jpeg(40, 30), &jpeg(30, 40), &jpeg(20, 20)])
-        .await;
-    let ids: Vec<String> = done
-        .iter()
-        .map(|r| r.json()["image"]["id"].as_str().unwrap().to_string())
-        .collect();
-    let token = signed_in(&app, "dev").await;
-    let send = |method: &'static str, uri: String, body: Option<Value>| {
-        let (app, token) = (&app, token.clone());
-        async move { app.send(request(method, &uri, Some(&token), body)).await }
+    let (album, done) = app.upload(&[&located_jpeg(), &jpeg(40, 30)]).await;
+    let ids: Vec<String> = done.iter().map(photo_id).collect();
+    let client = Client::new(&app, "dev").await;
+    let whole: LibraryAnswer = client.get("/api/library").await;
+    assert!(!whole.more && whole.gone.is_empty());
+    assert_eq!((whole.photos.len(), whole.shares.len()), (2, 1));
+    assert_eq!(whole.albums[0].photos, ids);
+    let first = whole.photos.iter().find(|p| p.photo.id == ids[0]).unwrap();
+    assert_eq!(first.photo.details.iso, Some(400));
+    assert_eq!(first.files.len(), 1);
+
+    let since = async |change: i64| -> LibraryAnswer {
+        client.get(&format!("/api/library?since={change}")).await
     };
+    let same = since(whole.change).await;
+    assert_eq!(same.change, whole.change);
+    assert!(same.photos.is_empty() && same.albums.is_empty() && same.shares.is_empty());
 
-    let edited = send(
-        "PATCH",
-        format!("/api/albums/{album}"),
-        Some(json!({ "title": "  renamed ", "description": "*hello*" })),
-    )
-    .await;
-    assert_eq!(edited.status, StatusCode::NO_CONTENT);
-    let a = app.state.db.album(&album).await.unwrap().unwrap();
-    assert_eq!(
-        (a.title.as_str(), a.description.as_str()),
-        ("renamed", "*hello*")
-    );
+    let caption = Some(json!({ "caption": "a cat" }));
+    client.send("PATCH", &first.photo.href, caption).await;
+    let next = since(whole.change).await;
+    assert!(next.change > whole.change && next.albums.is_empty());
+    let changed: Vec<_> = next.photos.iter().map(|p| &p.photo.id).collect();
+    assert_eq!(changed, [&ids[0]]);
+    assert_eq!(next.photos[0].photo.caption, "a cat");
 
-    let ordered = send(
-        "PUT",
-        format!("/api/albums/{album}/order"),
-        Some(json!({ "ids": [ids[2], ids[0]] })),
-    )
-    .await;
-    assert_eq!(ordered.status, StatusCode::NO_CONTENT);
-    let now: Vec<String> = app
-        .state
-        .db
-        .images(&album)
-        .await
-        .unwrap()
+    client
+        .send("DELETE", &format!("/api/albums/{album}"), None)
+        .await;
+    let last = since(next.change).await;
+    let mut gone: Vec<_> = last.gone.iter().map(|g| g.kind.as_str()).collect();
+    gone.sort_unstable();
+    assert_eq!(gone, ["album", "share"]);
+}
+
+/// Its photos are read a page at a time, the newest first.
+#[tokio::test]
+async fn an_app_reads_its_photos_by_pages() {
+    let app = app().await;
+    let ids = crate::db::tests::photos(&app.state.db, &app.dev, None, 201).await;
+    let client = Client::new(&app, "dev").await;
+    let first: Photos = client.get("/api/photos").await;
+    assert_eq!(first.photos.len(), 200);
+    let second: Photos = client.get(&first.next.unwrap()).await;
+    assert_eq!((second.photos.len(), second.next), (1, None));
+    let mut all: Vec<_> = first
+        .photos
         .into_iter()
-        .map(|i| i.id)
+        .chain(second.photos)
+        .map(|p| p.id)
         .collect();
-    assert_eq!(now, [ids[2].clone(), ids[0].clone(), ids[1].clone()]);
+    all.sort();
+    all.dedup();
+    assert_eq!(all.len(), ids.len());
+    let bad = client.send("GET", "/api/photos?after=soon", None).await;
+    assert_eq!(bad.status, StatusCode::BAD_REQUEST);
+}
 
-    let cover = send(
-        "PUT",
-        format!("/api/albums/{album}/cover"),
-        Some(json!({ "image": ids[1] })),
-    )
-    .await;
-    assert_eq!(cover.status, StatusCode::NO_CONTENT);
-    assert_eq!(
-        app.state.db.album(&album).await.unwrap().unwrap().cover,
-        Some(ids[1].clone())
+/// Sending a file again is saved by asking first whether the library has it.
+#[tokio::test]
+async fn an_app_asks_which_files_are_there_already() {
+    use sha2::{Digest as _, Sha256};
+    let app = app().await;
+    let file = jpeg(40, 30);
+    let id = photo_id(&app.send_files(None, &[&file], true).await[0]);
+    let client = Client::new(&app, "dev").await;
+    let (there, not) = (
+        crate::hex::encode(&Sha256::digest(&file)),
+        crate::hex::encode(&Sha256::digest(b"another")),
     );
+    let asked = json!({ "sha256": [there, not] });
+    let known: Value = client.post("/api/photos/known", asked).await;
+    assert_eq!(known, json!({ "known": { there: id } }));
+    let odd = Some(json!({ "sha256": ["nonsense"] }));
+    let odd = client.send("POST", "/api/photos/known", odd).await;
+    assert_eq!(odd.status, StatusCode::BAD_REQUEST);
+}
 
-    let captioned = send(
-        "PATCH",
-        format!("/api/images/{}", ids[0]),
-        Some(json!({ "caption": "a cat" })),
-    )
-    .await;
-    assert_eq!(captioned.status, StatusCode::NO_CONTENT);
-    let read = send("GET", format!("/api/images/{}", ids[0]), None)
-        .await
-        .json();
-    assert_eq!(read["image"]["caption"], "a cat");
-    assert!(
-        read["image"]["share"]["markdown"]
-            .as_str()
-            .unwrap()
-            .starts_with("![a cat](")
-    );
+#[tokio::test]
+async fn an_app_edits_reorders_shares_and_deletes() {
+    let app = app().await;
+    let files = [&jpeg(40, 30)[..], &jpeg(30, 40), &jpeg(20, 20)];
+    let (album, done) = app.upload(&files).await;
+    let ids: Vec<String> = done.iter().map(photo_id).collect();
+    let client = Client::new(&app, "dev").await;
+    let uri = format!("/api/albums/{album}");
+    let read = async || -> AlbumAnswer { client.get(&uri).await };
+    for (method, uri, body) in [
+        (
+            "PATCH",
+            uri.clone(),
+            json!({ "title": "  renamed ", "description": "*hello*" }),
+        ),
+        (
+            "PUT",
+            format!("{uri}/order"),
+            json!({ "ids": [ids[2], ids[0]] }),
+        ),
+        ("PUT", format!("{uri}/cover"), json!({ "photo": ids[1] })),
+        (
+            "PATCH",
+            format!("/api/photos/{}", ids[0]),
+            json!({ "caption": "a cat" }),
+        ),
+    ] {
+        let reply = client.send(method, &uri, Some(body)).await;
+        assert_eq!(reply.status, StatusCode::NO_CONTENT, "{uri}");
+    }
+    let now = read().await;
+    let said = (now.album.title.as_str(), now.album.description.as_str());
+    assert_eq!(said, ("renamed", "*hello*"));
+    assert_eq!(now.album.cover.as_ref(), Some(&ids[1]));
+    let order: Vec<_> = now.photos.iter().map(|p| &p.id).collect();
+    assert_eq!(order, [&ids[2], &ids[0], &ids[1]]);
+    let markdown = &now.photos[1].links.as_ref().unwrap().markdown;
+    assert!(markdown.starts_with("![a cat]("), "{markdown}");
 
-    let moved = send(
-        "POST",
-        "/api/images/move".into(),
-        Some(json!({ "ids": [ids[1]], "title": "elsewhere" })),
-    )
-    .await;
-    assert_eq!(moved.status, StatusCode::OK, "{}", moved.text());
-    let moved = moved.json();
-    assert_eq!(moved["moved"], 1);
-    let to = moved["album"].as_str().unwrap();
-    assert_eq!(
-        app.state.db.album(to).await.unwrap().unwrap().title,
-        "elsewhere"
-    );
+    // To another album: as well as this one, then instead of it.
+    let other = client.post::<Value>("/api/albums", json!({})).await;
+    let to = format!("{}/photos", other["api"].as_str().unwrap());
+    let added = json!({ "ids": [ids[1]] });
+    assert_eq!(client.post::<Value>(&to, added).await["count"], 1);
+    assert_eq!(read().await.photos.len(), 3);
+    let moved = json!({ "ids": [ids[2]], "from": album });
+    assert_eq!(client.post::<Value>(&to, moved).await["count"], 1);
+    let removed = json!({ "ids": [ids[1]] });
+    let out = format!("{uri}/photos/remove");
+    assert_eq!(client.post::<Value>(&out, removed).await["count"], 1);
+    let now = read().await;
+    assert_eq!(now.photos.len(), 1);
     // The cover left with it.
-    assert_eq!(
-        app.state.db.album(&album).await.unwrap().unwrap().cover,
-        None
-    );
+    assert_eq!(now.album.cover, None);
 
-    let deleted = send(
-        "POST",
-        "/api/images/delete".into(),
-        Some(json!({ "ids": [ids[0]] })),
-    )
-    .await;
-    assert_eq!(deleted.json()["deleted"], json!([ids[0]]));
-    assert_eq!(app.state.db.images(&album).await.unwrap().len(), 1);
+    // A link of its own, that gives more, then nothing.
+    let shares = format!("/api/photos/{}/shares", ids[0]);
+    let share: ShareOut = client.post(&shares, json!({})).await;
+    assert!(!share.metadata && !share.originals);
+    let page = share.url.strip_prefix("http://app.test").unwrap();
+    assert_eq!(app.get_anonymous(page).await.status, StatusCode::OK);
+    let gives = Some(json!({ "originals": true }));
+    let given = client.send("PATCH", &share.href, gives).await;
+    let given: ShareOut = given.answer();
+    assert!(given.metadata && given.originals);
+    let ended = client.send("DELETE", &share.href, None).await;
+    assert_eq!(ended.status, StatusCode::NO_CONTENT);
+    let page = app.get_anonymous(page).await;
+    assert_eq!(page.status, StatusCode::NOT_FOUND);
 
-    let gone = send("DELETE", format!("/api/albums/{album}"), None).await;
+    let gone = client.send("DELETE", &uri, None).await;
     assert_eq!(gone.status, StatusCode::NO_CONTENT);
-    assert!(app.state.db.album(&album).await.unwrap().is_none());
-    assert_eq!(
-        app.get(&format!("/{}.jpg", ids[2])).await.status,
-        StatusCode::NOT_FOUND
-    );
+    let all: Photos = client.get("/api/photos").await;
+    assert_eq!(all.photos.len(), 3, "deleting an album deletes no photo");
+    let one = json!({ "ids": [ids[0]] });
+    for (what, left) in [("trash", 2), ("restore", 3), ("trash", 2), ("purge", 2)] {
+        let done: Value = client
+            .post(&format!("/api/photos/{what}"), one.clone())
+            .await;
+        assert_eq!(done, one, "{what}");
+        let all: Photos = client.get("/api/photos").await;
+        assert_eq!(all.photos.len(), left, "{what}");
+    }
 }
 
 #[tokio::test]
@@ -498,11 +453,12 @@ async fn the_change_feed_says_at_once_whether_anything_moved() {
     let token = signed_in(&app, "dev").await;
     let fresh = opening(&app, &token, None).await;
     assert_eq!(fresh.len(), 1, "{fresh:?}");
-    assert_eq!(fresh[0]["mine"], true);
-    let seen = fresh[0]["seen"].as_str().unwrap().to_string();
-    assert_eq!(seen, app.state.db.seen("dev"));
-    let held = opening(&app, &token, Some(&seen)).await;
-    assert_eq!(held[0]["mine"], false, "{held:?}");
+    assert_eq!(fresh[0]["changed"], true);
+    let latest = app.state.db.change(app.dev.id, &app.dev.library).await;
+    let latest = latest.unwrap().unwrap();
+    assert_eq!(fresh[0]["change"], latest);
+    let held = opening(&app, &token, Some(&latest.to_string())).await;
+    assert_eq!(held[0]["changed"], false, "{held:?}");
 }
 
 #[tokio::test]
@@ -514,7 +470,7 @@ async fn a_video_is_shown_by_its_poster_and_played_by_its_file() {
     let dir = tempfile::tempdir().unwrap();
     let phone = std::fs::read(crate::video::tests::phone_clip(dir.path())).unwrap();
     let (album, done) = app.upload(&[&phone, &jpeg(40, 30)]).await;
-    let id = done[0].json()["image"]["id"].as_str().unwrap().to_string();
+    let id = photo_id(&done[0]);
     assert!(made(&app, &id).await.ready());
     let token = signed_in(&app, "dev").await;
 
@@ -527,16 +483,14 @@ async fn a_video_is_shown_by_its_poster_and_played_by_its_file() {
         ))
         .await
         .json();
-    let video = &one["images"][0];
+    let video = &one["photos"][0];
     assert_eq!(video["kind"], "video");
-    assert_eq!(video["file"], format!("/{id}.mp4"));
+    let file = app.get(video["clean"].as_str().unwrap()).await;
+    assert_eq!(file.header("content-type"), "video/mp4");
     // What a window can draw, since it cannot draw the file.
-    assert_eq!(video["poster"], format!("/p/{id}.jpg"));
-    assert_eq!(
-        app.get(&format!("/p/{id}.jpg")).await.status,
-        StatusCode::OK
-    );
-    assert!(one["images"][1]["poster"].is_null(), "a picture has none");
+    let poster = app.get(video["poster"].as_str().unwrap()).await;
+    assert_eq!(poster.header("content-type"), "image/jpeg");
+    assert!(one["photos"][1]["poster"].is_null(), "a picture has none");
 }
 
 #[tokio::test]
@@ -569,7 +523,7 @@ async fn a_video_converted_though_kept_as_recorded_says_so() {
         ))
         .await
         .json();
-    let video = &one["images"][0];
+    let video = &one["photos"][0];
     assert_eq!(video["status"], "ready");
     assert_eq!(video["as_recorded"], true);
     assert_eq!(video["converted_from_recorded"], true);

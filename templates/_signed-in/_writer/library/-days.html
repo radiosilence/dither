@@ -1,0 +1,18 @@
+<div id="grid" class="days">
+  {% for day in days %}
+    <section id="day-{{ day.date }}">
+      <h2><time datetime="{{ day.date }}">{{ day.date }}</time></h2>
+      <div class="tiles">
+        {% for tile in day.tiles %}
+          {{ tile }}
+        {% endfor %}
+      </div>
+    </section>
+  {% endfor %}
+  {% if let Some(more) = more %}
+    <p id="more-photos"><a{{ more }}>{{ __p("Link: more of the list", "more") }}</a></p>
+  {% endif %}
+  {% if days.is_empty() %}
+    {{ kit::Empty::new(__("Nothing here yet.")).id("no-photos") }}
+  {% endif %}
+</div>

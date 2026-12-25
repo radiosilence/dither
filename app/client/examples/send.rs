@@ -1,5 +1,5 @@
-//! Sends files to a new album through the uploader the app uses, converting
-//! here as the app would, and says where each ended:
+//! Sends files to a new album through the uploader the app uses, and says
+//! where each ended:
 //! `DITHER_PASSWORD=… cargo run -p dither-client --example send -- <server> <username> <title> <files…>`.
 //! For trying the client against a server from a terminal.
 
@@ -7,7 +7,6 @@ use std::sync::mpsc;
 use std::time::Duration;
 
 use dither_client::Client;
-use dither_client::api::Album;
 use dither_client::config::{Encoding, scratch};
 use dither_client::upload::Uploads;
 
@@ -24,11 +23,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     client.sign_in(&username, &password)?;
     let me = client.me()?;
     let made = client.create_album(&me, &title)?;
-    let album = Album {
-        id: made.id.clone(),
-        uploads: made.uploads.clone(),
-        ..Album::default()
-    };
     let (tx, rx) = mpsc::channel();
     let uploads = Uploads::new(
         client.clone(),
@@ -39,7 +33,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let _ = tx.send(());
         },
     );
-    uploads.add(&album, files);
+    uploads.add(&made.id, files);
     while rx.recv_timeout(Duration::from_secs(600)).is_ok() {
         let items = uploads.items();
         if items.iter().all(|i| i.phase.ended()) {
@@ -58,14 +52,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     for _ in 0..120 {
         let detail = client.album(&made.href)?;
         if detail
-            .images
+            .photos
             .iter()
             .all(|i| i.status != dither_client::api::Status::Processing)
         {
-            for image in detail.images {
+            for photo in detail.photos {
                 println!(
                     "kept {} {} {}x{} {} bytes {:?}",
-                    image.name, image.kind, image.width, image.height, image.bytes, image.status
+                    photo.name, photo.kind, photo.width, photo.height, photo.bytes, photo.status
                 );
             }
             break;

@@ -2,13 +2,17 @@
 
 # dïther
 
-A self-hosted image and video host. Upload to albums behind a sign-in, and share
-them by unlisted links that preview in chat apps and on social sites. Accounts
-are by invite; there is no feed, no public sign-up, no ads and no tracking.
+A self-hosted photo library and image host. Photos and videos go into a library
+behind a sign-in, each file kept exactly as it was uploaded, and are shared by
+unlisted links that preview in chat apps and on social sites. Accounts are by
+invite; there is no feed, no public sign-up, no ads and no tracking.
 
-- JPEG, PNG, GIF, WebP and TIFF, and video from phones and cameras
-- GPS, camera details and all other metadata removed from what is shared
-- Images kept at full quality; videos converted to play in every browser
+- Camera raws, JPEG, HEIC, AVIF, PNG, GIF, WebP and TIFF, and video from phones and cameras
+- A raw, its JPEG and the sidecar an editor wrote kept together as one photo
+- When, where and with what each photo was taken, read from its files
+- Location, camera details and all other metadata left out of what a link gives,
+  unless whoever shares it says otherwise
+- Albums that list photos rather than hold them, so one photo can be in several
 - Uploads that resume after a dropped connection
 - View counts that store nothing about visitors
 - A [desktop and iOS app](app/README.md) and a [JSON API](docs/api.md)
@@ -22,8 +26,8 @@ mise run dev
 ```
 
 Open <http://127.0.0.1:8080> and create the first admin with the code printed in
-the log. Everything is discarded on exit. Videos need `ffmpeg` and `ffprobe` on
-`PATH`.
+the log. Everything is discarded on exit. Videos, HEIC and AVIF need `ffmpeg` and
+`ffprobe` on `PATH`.
 
 ## Deploying
 
@@ -31,10 +35,10 @@ dïther is one binary that runs as two processes:
 
 - `dither serve` is the web UI, public pages and API. It keeps a SQLite database
   on local disk, so run exactly one.
-- `dither worker` makes thumbnails and converts videos. Run at least one, on any
+- `dither worker` reads what files say, makes thumbnails and converts videos. Run at least one, on any
   machine that can reach the web process. Without one, uploads wait in the queue.
 
-Images go in an S3-compatible bucket, such as Garage, MinIO, Cloudflare R2 or
+Files go in an S3-compatible bucket, such as Garage, MinIO, Cloudflare R2 or
 Hetzner Object Storage.
 
 ```sh
@@ -63,8 +67,9 @@ For Kubernetes, the Pulumi package `@radiosilence/dither-pulumi` provides `creat
 ### Backups
 
 Back up the bucket and, separately, `SIGNING_KEY`. The database is copied to the
-bucket shortly after it changes, with hourly copies kept for three days, and a
-server that starts without a database restores the latest one.
+bucket within seconds of a change, or within a minute once it is large, with hourly
+copies kept for three days. A server that starts without a database restores the
+latest one.
 
 ### Moving to another bucket
 
@@ -74,8 +79,7 @@ dither copy-store s3://<from> s3://<to>
 
 Both buckets are reached with the same `AWS_*` settings. The copy skips what is
 already there, so point `STORAGE` at the new bucket and then run it once more to
-pick up uploads made in between. Versions before 0.10 could store images in a
-directory; for those, the source is `file:///data/objects`.
+pick up uploads made in between.
 
 ### A separate domain for shared links
 
@@ -99,28 +103,47 @@ If your reverse proxy discards the CDN's `X-Forwarded-For`, also set
 `CF-Connecting-IP`). In that case, trust only proxies that set the header: any
 other would let a client choose its own address.
 
-Shared caches keep public files for ten minutes, so a deleted or newly private
-image can still be served for that long. Requests the CDN answers itself are
+Shared caches keep public files for ten minutes, so a photo can still be served for
+that long after it is deleted, its album made private or its link ended. Requests the CDN answers itself are
 missing from the view counts.
 
 ## What happens to an upload
 
-### Images
+Every file is kept as it arrived, byte for byte, metadata included, and is what the
+library's *files* links download. What pages show is made from it and can be made
+again. Files uploaded together whose names differ only in their extensions, such as
+`DSC_1.NEF`, `DSC_1.JPG` and `DSC_1.xmp`, are one photo. A picture and a video of one
+name are too, shown by the picture. A file the library has already is not stored twice.
 
-Files are rebuilt from only the parts that draw the picture: image data, colour
-profile, animation and orientation. EXIF, GPS, XMP, comments, embedded thumbnails
-and depth maps are dropped, as is anything unrecognised. The picture itself is not
-re-encoded. A thumbnail and, for large pictures, a 2048-pixel copy are made beside
-it.
+Deleting a photo puts it in the trash, which is emptied of what has been there for
+thirty days. Deleting an album deletes no photo.
 
-The default limits are 64 MB and 100 megapixels. HEIC, AVIF, SVG and BMP are
-refused, though an iPhone converts HEIC to JPEG when uploading from Photos, and
-the app converts HEIC and AVIF itself.
+### Pictures
 
-A TIFF is shown as a PNG of its first page, since only Safari draws TIFFs. **The
-original TIFF is also kept, metadata included**, and only the album's owner can
-download it. Camera raw files and some less common TIFF encodings, such as
-palette, JPEG-compressed, YCbCr and Lab, are refused.
+A worker reads the time, place, camera, lens and exposure from a photo's files, and
+its rating and keywords where an editor recorded them. It then makes a clean copy: the
+picture at full size, rebuilt from only the parts that draw it (image data, colour
+profile, animation and orientation), without re-encoding. EXIF, GPS, XMP, comments,
+embedded thumbnails and depth maps are left out, as is anything unrecognised. A
+thumbnail and, for large pictures, a 2048-pixel copy are made beside it.
+
+| File | Shown as |
+|---|---|
+| JPEG, PNG, GIF, WebP | Itself, cleaned |
+| HEIC, HEIF and AVIF | A JPEG, converted by ffmpeg |
+| TIFF | A PNG of its first page |
+| Camera raw | The JPEG the camera put in it, or the JPEG uploaded with it |
+| DNG without a JPEG | A plain development of its picture, where it is stored already demosaiced |
+
+Raws from Canon (CR2, CR3), Nikon, Sony, Fujifilm, Panasonic, Olympus, Pentax, Ricoh,
+Leica, Hasselblad, Phase One, Samsung, Minolta and Epson, and DNGs from phones and
+drones, are known to work. A raw with no picture in it that dïther can show, such as
+GoPro's GPR, is kept with its details and says so. Serial numbers and lenses that a
+maker writes only in its own notes are not read.
+
+The default limits are 256 MB and 120 megapixels. SVG and BMP are refused.
+Some less common TIFF encodings, such as palette, JPEG-compressed, YCbCr and Lab, are
+kept but cannot be shown.
 
 ### Videos
 
@@ -134,27 +157,41 @@ this choice across albums. The video then plays only
 in browsers that support its codec. One that does not decode cleanly, or whose
 codec MP4 cannot hold, is converted anyway and its owner is told.
 
-Metadata is removed either way, including location tracks and data embedded in the
-video stream. Only the finished copy is kept, not the file as uploaded.
+Metadata is left out of what plays either way, including location tracks and data
+embedded in the video stream. The file as uploaded is kept beside it, so a converted
+video takes room for both.
 
 ## Sharing
 
+A photo has no public address until it is in a public album or has a link of its own.
+
 | Address | |
 |---|---|
-| `/a/<id>` | An album |
-| `/<id>` | One image or video |
-| `/<id>.jpg` | The file itself (or `.png`, `.gif`, `.webp`, `.mp4`) |
+| `/a/<link>` | An album |
+| `/a/<link>/<photo>` | One photo or video of it |
+| `/<link>` | A photo or video shared by itself |
+| `….jpg` on either of those | The file itself (or `.png`, `.gif`, `.webp`, `.mp4`) |
 
-Ids are ten random characters, too many to enumerate, and pages are marked
-`noindex`. Anyone with a link can open it unless the album is private, when only
-its owner can.
+Links are ten random characters, too many to enumerate, and pages are marked
+`noindex`. Anyone with a link can open it. An album or a photo can have several, each
+ended separately, and an ended link never answers again.
+
+A new album has a link and is public. Everything in it can be seen by anyone with the
+link, photos added later included. While an album is private none of its links answer;
+made public again, they answer at the same addresses.
+
+A link gives clean copies, with no metadata. For each link, whoever shares it can:
+
+- *include metadata*, which offers each picture as it was uploaded, location included;
+- *offer the originals*, which offers every file, raws among them, and implies the
+  first.
 
 Captions and descriptions are Markdown, without raw HTML or embedded images.
 
 ### View counts
 
-Owners see views, visitors, bandwidth, referring sites and link previews for each
-image and album. Visitors are told apart by a hash of address and user agent,
+Views, visitors, bandwidth, referring sites and link previews are shown for each
+album and photo, across all of its links. Visitors are told apart by a hash of address and user agent,
 salted with a random value replaced daily. The hashes and salt exist only in
 memory; the database holds daily totals. An owner's own visits are not counted,
 except on a separate public domain, where they cannot be recognised.
@@ -162,11 +199,11 @@ except on a separate public domain, where they cannot be recognised.
 ## Accounts
 
 An admin creates an account and sends its invite link, which works once and
-expires after a week. Each account sees only its own albums. A read-only account
-can change nothing but its password.
+expires after a week. Each account has a library of its own, which nobody else can
+see. A read-only account can change nothing but its password.
 
 Resetting a password signs the account out everywhere and cancels earlier invite
-links. Deleting an account deletes its albums.
+links. Deleting an account deletes its library.
 
 ## Security
 
@@ -175,10 +212,13 @@ links. Deleting an account deletes its albums.
 - ffmpeg runs under Landlock and seccomp, with no network and access only to its
   own programs, its working directory and the file it is given. Landlock depends
   on the kernel; the worker logs what is in force when it starts.
-- File types are decided by content, not name. Images are served with a sandboxing
+- An uploaded file is served as it came only to its library, or through a link that
+  says so. Everything else a link serves is rebuilt or converted.
+- File types are decided by content, not name. Pictures are served with a sandboxing
   Content-Security-Policy, and pages allow no inline script.
-- Every edit to album content or settings checks ownership in the same database statement, and needs a header
-  that a cross-site form cannot send.
+- Every read and write of a library checks in the same database statement that the
+  account belongs to it, and every write needs a header that a cross-site form cannot
+  send.
 - Passwords are hashed with argon2id, and sign-in attempts are limited by address
   and by account.
 
@@ -200,13 +240,13 @@ Set through environment variables. A missing or malformed value stops startup.
 | `AWS_ALLOW_HTTP` | `false` | `true` for a bucket reached over plain HTTP, such as one in the same cluster. |
 | `STATE_DIR` | `data/state` | The database, uploads in progress and the disk cache. Must be a local disk. The image sets `/data/state`. |
 | `MIN_FREE_BYTES` | 15% of the disk | Uploads are refused below this much free space. It also limits what ffmpeg may write on a worker's disk. |
-| `CACHE_BYTES` | 256 MiB | Recently served images kept in memory. |
+| `CACHE_BYTES` | 256 MiB | Recently served pictures kept in memory. |
 | `DISK_CACHE_BYTES` | 0 | Recently used files kept on disk, for a bucket that is far away. |
 | `TRUSTED_PROXIES` | none | Comma-separated addresses or CIDR ranges. See [Behind a CDN](#behind-a-cdn). |
 | `ADDRESS_HEADER` | none | Read only on requests from `TRUSTED_PROXIES`. |
-| `MAX_UPLOAD_BYTES`, `MAX_PIXELS` | 64 000 000, 100 000 000 | Per image. |
+| `MAX_UPLOAD_BYTES`, `MAX_PIXELS` | 256 000 000, 120 000 000 | Per picture or raw. An uncompressed 40-megapixel raw is about 87 MB. |
 | `MAX_VIDEO_BYTES`, `MAX_VIDEO_SECONDS` | 1 000 000 000, 1800 | Per video. |
-| `VIDEO` | `auto` | `auto` takes videos when ffmpeg and ffprobe run, `on` fails startup without them, `off` takes none. |
+| `VIDEO` | `auto` | `auto` takes videos when ffmpeg and ffprobe run, `on` fails startup without them, `off` takes none. HEIC and AVIF are kept whatever it says, and shown when a worker has ffmpeg. |
 | `FFMPEG`, `FFPROBE` | `ffmpeg`, `ffprobe` | By path or on `PATH`. The image sets both. |
 | `WORKER_ADDR` | `127.0.0.1:8081` | Where the web process serves the worker API. Anything but loopback requires `WORKER_TOKEN`. |
 | `WORKER_TOKEN` | none | Shared by the web process and its workers. |
@@ -274,7 +314,7 @@ Save the effect to show it on the shared album and picture pages. Save original 
 
 ## Album hearts
 
-Turn on *allow hearts* to let visitors send a heart from a shared album. The album shows the total. Private albums never accept hearts. Switching hearts off hides the public count and preserves it for the owner. The browser remembers a tap locally. The count measures reactions, not unique visitors.
+Turn on *allow hearts* to let visitors send a heart from any of a public album's links. The album shows the total. Private albums never accept hearts. Switching hearts off hides the public count and preserves it for the owner. The browser remembers a tap locally. The count measures reactions, not unique visitors.
 
 On iOS and desktop, open a public album to see its heart count and toggle *allow hearts*. The control appears when the server supports reactions. Visitors send hearts on the shared page.
 

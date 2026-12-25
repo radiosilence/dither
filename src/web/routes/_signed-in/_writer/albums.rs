@@ -20,6 +20,8 @@ pub async fn create(
     Extension(session): Extension<Session>,
     _: New,
 ) -> Result<Redirect> {
-    let album = state.db.create_album(&session.username, "").await;
-    Ok(Album::at(&album.map_err(AppError::from)?.id).redirect())
+    let (who, library) = (session.user_id, &session.library);
+    let album = state.db.create_album(who, library, None, "").await;
+    let album = album.map_err(AppError::from)?.ok_or(AppError::NotFound)?;
+    Ok(Album::at(&album.id).redirect())
 }

@@ -12,7 +12,7 @@ use super::AppState;
 use super::client::{fetcher, forwarded, on_public_host};
 
 /// Count what a public route served, as its handler marked the response
-/// ([`crate::views::Counted`]), unless the album's owner asked for it. GET
+/// ([`crate::views::Counted`]), unless the share's maker asked for it. GET
 /// only: a HEAD is answered by the same handlers and carries nothing. The
 /// outermost layer, so the bytes counted are the ones sent, compressed or
 /// not.
@@ -60,7 +60,7 @@ pub async fn count(State(state): State<AppState>, request: Request, next: Next) 
             .await
             .ok()
             .flatten()
-            .is_some_and(|u| u.username == counted.owner)
+            .is_some_and(|(user, _)| user.id == counted.account)
     {
         return response;
     }
@@ -163,7 +163,7 @@ pub async fn app_host_only(
     next: Next,
 ) -> Response {
     if on_public_host(&state.config, request.headers()) {
-        return super::public::files::not_found().await.into_response();
+        return super::files::not_found().await.into_response();
     }
     next.run(request).await
 }

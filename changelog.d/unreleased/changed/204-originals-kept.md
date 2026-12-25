@@ -1,0 +1,1 @@
+- **Uploads are kept as they came.** Metadata is no longer taken out of what is stored, only out of the copies that links serve. The app sends originals too, and converts videos first only when set to.

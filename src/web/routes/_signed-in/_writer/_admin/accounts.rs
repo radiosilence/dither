@@ -87,7 +87,7 @@ struct Row {
     id: i64,
     username: String,
     role: Role,
-    albums: u64,
+    photos: u64,
     size: String,
     /// The admin looking.
     me: bool,
@@ -169,7 +169,7 @@ async fn list(state: &AppState, session: &Session) -> AppResult<Html> {
             id: a.id,
             username: a.username,
             role: a.role,
-            albums: a.albums,
+            photos: a.photos,
             size: human(a.bytes),
         })
         .collect();
@@ -291,13 +291,12 @@ pub async fn delete(
     if id == session.user_id {
         return Err(refused(Problem::Yourself).into());
     }
-    let images = match state.db.delete_account(id).await {
-        Ok(images) => images,
+    let files = match state.db.delete_account(id).await {
+        Ok(files) => files,
         Err(e) => return Err(refused(problem(e)?).into()),
     };
-    let count = images.len();
-    state.uploads.jobs.forget(&images).await;
-    crate::store::discard(&state.store, &state.db, images).await;
-    tracing::info!(account = id, images = count, by = %session.username, "account deleted");
+    let count = files.len();
+    crate::store::discard(&state.store, &state.db, files).await;
+    tracing::info!(account = id, files = count, by = %session.username, "account deleted");
     Ok(Accounts::at().redirect())
 }

@@ -1,0 +1,1 @@
+- **Photos belong to a library.** They are uploaded to it with or without an album, shown by date on their own page, and can be in several albums while being stored once. The files of one photo (a raw, the JPEG taken with it and the `.xmp` beside them) stay together.

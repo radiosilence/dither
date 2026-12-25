@@ -16,7 +16,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::Duration;
 
-use dither_client::api::{Album, AlbumDetail, AlbumEdit, Albums, ImageDetail, Me, Status};
+use dither_client::api::{Album, AlbumDetail, AlbumEdit, Albums, Me, PhotoDetail, Status};
 use dither_client::cache::Cache;
 use dither_client::changes::{self, Change};
 use dither_client::config::{self, Account, Config, Encoding};
@@ -85,15 +85,15 @@ pub struct Library {
     /// The server has answered for the kept session since it was started
     /// on what was kept: until it has, a refresh asks it again.
     confirmed: bool,
-    /// Each picture as last read, by id.
-    pub images: HashMap<String, ImageDetail>,
+    /// Each photo as last read, by id.
+    pub photos: HashMap<String, PhotoDetail>,
     /// Videos' progress on the server, in thousandths, by image.
     pub progress: HashMap<String, u16>,
     uploads: Option<Arc<Uploads>>,
     /// The uploads as last told: what the pages draw.
     pub sending: Vec<Item>,
     /// How many things chosen from Photos it is still handing over, which
-    /// it may be converting first (`photos`).
+    /// may be coming from iCloud (`photos`).
     pub fetching: usize,
     /// How many requests to the server are in flight: a page pulled to
     /// refresh is held open while any is.
@@ -144,7 +144,7 @@ impl Library {
             reading_ahead: HashSet::new(),
             keeping: None,
             confirmed: false,
-            images: HashMap::new(),
+            photos: HashMap::new(),
             progress: HashMap::new(),
             uploads: None,
             sending: Vec::new(),
@@ -449,7 +449,7 @@ impl Library {
         self.sending.clear();
         self.albums = None;
         self.details.clear();
-        self.images.clear();
+        self.photos.clear();
         self.problem = problem;
         if let Err(e) = self.config.set_account(None) {
             self.problem = Some(e);
@@ -613,18 +613,18 @@ impl Library {
     fn changed(&mut self, change: Change, cx: &mut Context<Self>) {
         // An event carries the videos that moved since the last one; the
         // rest keep their figures until they are made.
-        if change.mine {
+        if change.changed {
             let making: HashSet<&str> = self
                 .details
                 .values()
-                .flat_map(|d| d.images.iter())
+                .flat_map(|d| d.photos.iter())
                 .filter(|i| i.status == Status::Processing)
                 .map(|i| i.id.as_str())
                 .collect();
             self.progress.retain(|id, _| making.contains(id.as_str()));
         }
         self.progress.extend(change.progress);
-        if change.mine {
+        if change.changed {
             self.refresh(cx);
         }
         cx.notify();
@@ -651,7 +651,7 @@ impl Library {
             .values()
             .filter(|d| {
                 self.opened.contains(&d.album.id)
-                    || d.images
+                    || d.photos
                         .iter()
                         .any(|i| !matches!(i.status, Status::Ready | Status::Failed))
             })
@@ -660,9 +660,9 @@ impl Library {
         for href in albums {
             self.fetch_album(&href, cx);
         }
-        let images: Vec<String> = self.images.values().map(|d| d.image.href.clone()).collect();
-        for href in images {
-            self.read_image(&href, cx);
+        let photos: Vec<String> = self.photos.values().map(|d| d.photo.href.clone()).collect();
+        for href in photos {
+            self.read_photo(&href, cx);
         }
     }
 
@@ -847,21 +847,21 @@ impl Library {
         );
     }
 
-    pub fn read_image(&mut self, href: &str, cx: &mut Context<Self>) {
+    pub fn read_photo(&mut self, href: &str, cx: &mut Context<Self>) {
         let href = href.to_string();
         let id = href.rsplit('/').next().unwrap_or_default().to_string();
         self.call(
             cx,
-            move |s| match s.client.image(&href) {
+            move |s| match s.client.photo(&href) {
                 Err(Error::NotFound) => Ok(None),
                 read => read.map(Some),
             },
             move |lib, detail, _| match detail {
                 Some(detail) => {
-                    lib.images.insert(detail.image.id.clone(), detail);
+                    lib.photos.insert(detail.photo.id.clone(), detail);
                 }
                 None => {
-                    lib.images.remove(&id);
+                    lib.photos.remove(&id);
                 }
             },
         );
@@ -932,7 +932,7 @@ impl Library {
     fn holding(&self, ids: &[String]) -> Vec<String> {
         self.details
             .values()
-            .filter(|d| d.images.iter().any(|i| ids.contains(&i.id)))
+            .filter(|d| d.photos.iter().any(|i| ids.contains(&i.id)))
             .map(|d| d.album.href.clone())
             .collect()
     }
@@ -971,11 +971,10 @@ impl Library {
                 let album = lib.album(&new.id).cloned().unwrap_or_else(|| Album {
                     id: new.id.clone(),
                     href: new.href.clone(),
-                    uploads: new.uploads.clone(),
                     ..Album::default()
                 });
                 if let (Some(uploads), false) = (&lib.uploads, files.paths.is_empty()) {
-                    uploads.add(&album, files);
+                    uploads.add(&album.id, files);
                 }
                 lib.opened.insert(album.id.clone());
                 // Not read back: its page opens on it empty, not as gone.
@@ -1007,7 +1006,7 @@ impl Library {
                 detail.album.private = private;
             }
             if let Some(accepts) = edit.accepts_hearts {
-                detail.album.accepts_hearts = Some(accepts);
+                detail.album.accepts_hearts = accepts;
             }
         }
         self.write(
@@ -1028,7 +1027,7 @@ impl Library {
             return;
         };
         // Drawn in the new order at once.
-        detail.images.sort_by_key(|image| {
+        detail.photos.sort_by_key(|image| {
             ids.iter()
                 .position(|id| *id == image.id)
                 .unwrap_or(usize::MAX)
@@ -1046,9 +1045,9 @@ impl Library {
         cx.notify();
     }
 
-    /// Deletes album `id`, then `then` once the albums' list is read
-    /// without it; `failed` when it was not deleted. One already gone is
-    /// as good as deleted.
+    /// Deletes album `id`, whose photos stay in the library, then `then`
+    /// once the albums' list is read without it; `failed` when it was not
+    /// deleted. One already gone is as good as deleted.
     pub fn delete_album(
         &mut self,
         id: &str,
@@ -1083,27 +1082,25 @@ impl Library {
         if let Some(albums) = &mut self.albums
             && let Some(at) = albums.albums.iter().position(|a| a.id == id)
         {
-            let album = albums.albums.remove(at);
-            albums.usage.images = albums.usage.images.saturating_sub(album.count);
-            albums.usage.bytes = albums.usage.bytes.saturating_sub(album.bytes);
+            albums.albums.remove(at);
             let albums = albums.clone();
             self.keep(albums, |cache, albums| cache.keep_albums(&albums));
         }
     }
 
-    /// As [`Library::take_out_album`], for pictures deleted from albums.
-    fn take_out_images(&mut self, ids: &[String]) {
-        self.images.retain(|id, _| !ids.contains(id));
+    /// As [`Library::take_out_album`], for photos put in the trash.
+    fn drop_photos(&mut self, ids: &[String]) {
+        self.photos.retain(|id, _| !ids.contains(id));
         let holding: Vec<AlbumDetail> = self
             .details
             .values()
-            .filter(|d| d.images.iter().any(|i| ids.contains(&i.id)))
+            .filter(|d| d.photos.iter().any(|i| ids.contains(&i.id)))
             .cloned()
             .collect();
         for mut detail in holding {
-            let had = detail.images.len();
-            detail.images.retain(|i| !ids.contains(&i.id));
-            let taken = (had - detail.images.len()) as u64;
+            let had = detail.photos.len();
+            detail.photos.retain(|i| !ids.contains(&i.id));
+            let taken = (had - detail.photos.len()) as u64;
             detail.album.count = detail.album.count.saturating_sub(taken);
             self.landed(detail);
         }
@@ -1125,14 +1122,14 @@ impl Library {
     }
 
     pub fn set_caption(&mut self, image: &str, caption: String, cx: &mut Context<Self>) {
-        let Some(detail) = self.images.get_mut(image) else {
+        let Some(detail) = self.photos.get_mut(image) else {
             return;
         };
-        if detail.image.caption == caption {
+        if detail.photo.caption == caption {
             return;
         }
-        detail.image.caption = caption.clone();
-        let image = detail.image.clone();
+        detail.photo.caption = caption.clone();
+        let image = detail.photo.clone();
         self.call(
             cx,
             move |s| s.client.set_caption(&image, &caption),
@@ -1140,33 +1137,82 @@ impl Library {
         );
     }
 
-    /// Moves `ids` to album `to`, or to a new album titled `title`, then
-    /// `then` once both albums are read again.
-    pub fn move_images(
+    /// Moves `ids` from album `here` to album `to`, or to a new album titled
+    /// `title`, then `then` once both albums are read again.
+    pub fn move_photos(
         &mut self,
+        here: String,
         ids: Vec<String>,
         to: Option<String>,
         title: String,
         cx: &mut Context<Self>,
         then: impl FnOnce(&mut App) + 'static,
     ) {
-        let from = self.holding(&ids);
+        let Some(from) = self.album(&here).map(|a| a.href.clone()) else {
+            return;
+        };
+        let to = match to {
+            Some(to) => match self.album(&to).cloned() {
+                Some(to) => Some(to),
+                None => return,
+            },
+            None => None,
+        };
         self.write(
             cx,
             move |s| {
-                let moved = s.client.move_images(&s.me, &ids, to.as_deref(), &title)?;
-                let mut touched = from;
-                touched.push(moved.href);
-                Ok(((), touched))
+                let to = match to {
+                    Some(to) => to,
+                    None => {
+                        let made = s.client.create_album(&s.me, &title)?;
+                        s.client.album(&made.href)?.album
+                    }
+                };
+                s.client.move_photos(&to, &ids, Some(&here))?;
+                Ok(((), vec![from, to.href]))
             },
             |_, (), cx| cx.defer(then),
             |_| {},
         );
     }
 
-    /// Deletes `ids`, then `then` once the albums they were in are read
-    /// again without them; `failed` when they were not deleted.
-    pub fn delete_images(
+    /// Makes a link to photo `id` alone.
+    pub fn share_photo(&mut self, id: &str, cx: &mut Context<Self>) {
+        let Some(photo) = self.photos.get(id).map(|d| d.photo.clone()) else {
+            return;
+        };
+        self.call(
+            cx,
+            move |s| s.client.share(&photo).map(|_| photo.href),
+            |lib, href, cx| lib.read_photo(&href, cx),
+        );
+    }
+
+    /// Takes photo `id`, sent into `album`, back out: into the trash, unless
+    /// the library had it already.
+    pub fn take_back(&mut self, album: &str, id: String, cx: &mut Context<Self>) {
+        let Some(detail) = self.details.get(album) else {
+            return;
+        };
+        if detail.brought().any(|p| p.id == id) {
+            self.trash_photos(vec![id], cx, |_| {}, |_| {});
+            return;
+        }
+        let album = detail.album.clone();
+        self.write(
+            cx,
+            move |s| {
+                s.client.take_out(&album, &[id])?;
+                Ok(((), vec![album.href]))
+            },
+            |_, (), _| {},
+            |_| {},
+        );
+    }
+
+    /// Puts `ids` in the trash, then `then` once the albums they were in are
+    /// read again without them; `failed` when they were not.
+    pub fn trash_photos(
         &mut self,
         ids: Vec<String>,
         cx: &mut Context<Self>,
@@ -1176,9 +1222,9 @@ impl Library {
         let from = self.holding(&ids);
         self.write(
             cx,
-            move |s| Ok((s.client.delete_images(&s.me, &ids)?, from)),
+            move |s| Ok((s.client.trash(&s.me, &ids)?, from)),
             |lib, gone, cx| {
-                lib.take_out_images(&gone);
+                lib.drop_photos(&gone);
                 cx.defer(then);
             },
             failed,
@@ -1190,7 +1236,7 @@ impl Library {
         let (Some(uploads), Some(album)) = (&self.uploads, self.album(album)) else {
             return;
         };
-        uploads.add(album, files);
+        uploads.add(&album.id, files);
         cx.notify();
     }
 

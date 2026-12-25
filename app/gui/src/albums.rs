@@ -158,7 +158,7 @@ impl Render for AlbumsPage {
                             1 => "1 album".to_string(),
                             n => format!("{n} albums"),
                         },
-                        count(albums.usage.images),
+                        count(albums.usage.photos),
                         human(albums.usage.bytes)
                     )),
             );

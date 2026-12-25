@@ -1,5 +1,41 @@
-{# Why an upload could not be made (`jobs::Failure`). #}
+{# Why there is nothing to show of a photo (`jobs::Failure`). Its files are kept whatever the reason. #}
 {% macro failure(why) %}{% match why %}
-    {% when crate::jobs::Failure::Unreadable %}{{ __("It can't be read: it may be damaged, or of a kind this server doesn't take.") }}{% when crate::jobs::Failure::TooLong %}{{ __("It's longer than this server takes.") }}{% when crate::jobs::Failure::TooLarge %}{{ __("It's larger than this server takes.") }}{% when crate::jobs::Failure::Unsupported %}{{ __("This server can't process videos.") }}{% when crate::jobs::Failure::Unattended %}{{ __("The server had nothing running to process it. Delete it and upload it again later.") }}{% when crate::jobs::Failure::Other %}{{ __("It couldn't be processed. Delete it and upload it again.") }}{% endmatch %}{% endmacro %}
-{# How many images, and what they take when they take anything. #}
-{% macro images(count, size) %}{{ __n("%{count} image", "%{count} images", *count) }}{% if let Some(size) = size %} · {{ size }}{% endif %}{% endmacro %}
+    {% when crate::jobs::Failure::Unreadable %}{{ __("It can't be read: it may be damaged, or of a kind this server doesn't know.") }}{% when crate::jobs::Failure::TooLong %}{{ __("It's longer than this server converts.") }}{% when crate::jobs::Failure::TooLarge %}{{ __("It's larger than this server converts.") }}{% when crate::jobs::Failure::Unsupported %}{{ __("This server can't process videos.") }}{% when crate::jobs::Failure::Unattended %}{{ __("The server had nothing running to process it.") }}{% when crate::jobs::Failure::Other %}{{ __("It couldn't be processed.") }}{% endmatch %}{% endmacro %}
+{# How many photos, and what they take when they take anything. #}
+{% macro photos(count, size) %}{{ __n("%{count} photo", "%{count} photos", *count) }}{% if let Some(size) = size %} · {{ size }}{% endif %}{% endmacro %}
+{# What can be uploaded, and what becomes of it, under the button that chooses files. #}
+{% macro takes(shell) %}
+  <p class="m-0 text-fine text-muted">
+    {% if let Some(video) = shell.max_video_label() %}
+      {{
+          __(
+              "Photos up to %{max} each, raws and their XMP sidecars included, and videos up to %{video}.",
+          )
+          .with("max", shell.max_label())
+          .with("video", video)
+      }}
+    {% else %}
+      {{
+          __("Photos up to %{max} each, raws and their XMP sidecars included.")
+              .with("max", shell.max_label())
+      }}{% endif %}
+    {{
+        __(
+            "Each file is kept exactly as it came. What a link shows leaves out where and with what it was taken, unless you choose otherwise for that link.",
+        )
+    }}
+  </p>
+{% endmacro %}
+{# Whether videos are converted. The browser remembers it. #}
+{% macro as_recorded() %}{{
+    kit::Check::new("as-recorded", __("don't convert videos"))
+        .class("text-fine")
+        .attr(
+            "title",
+            __(
+                "Otherwise a copy in H.264, at the video's own size, is made to play and share, since that plays everywhere. The video itself is kept either way.",
+            ),
+        )
+        .data("as-recorded", "")
+        .datastar("init", "window.dither?.remember(el)")
+}}{% endmacro %}

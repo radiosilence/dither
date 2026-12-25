@@ -136,10 +136,10 @@ impl Store {
     }
 }
 
-/// Whether `key` is worth keeping on disk: not an upload waiting for a
-/// worker, nor a TIFF, each read about once.
+/// Whether `key` is worth keeping on disk: not a file as it arrived, which is
+/// read about once, nor a copy on its way into place.
 pub(super) fn cacheable(key: &Path) -> bool {
-    !["upload/", "tiff/"]
+    !["f/", "work/"]
         .iter()
         .any(|prefix| key.as_ref().starts_with(prefix))
 }

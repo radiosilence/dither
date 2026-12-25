@@ -48,8 +48,8 @@ pub mod _signed_in {
                 pub use __file::*;
 
                 #[path = "$id"]
-                pub mod mover {
-                    #[path = "mover.rs"]
+                pub mod shares {
+                    #[path = "shares.rs"]
                     mod __file;
                     pub use __file::*;
                 }
@@ -57,17 +57,58 @@ pub mod _signed_in {
         }
 
         #[path = "_writer"]
-        pub mod images {
-            #[path = "images.rs"]
+        pub mod library {
+            #[path = "library.rs"]
+            mod __file;
+            pub use __file::*;
+        }
+
+        #[path = "_writer"]
+        pub mod photos {
+            #[path = "photos.rs"]
             mod __file;
             pub use __file::*;
 
-            #[path = "images"]
+            #[path = "photos/-tile.rs"]
+            pub mod _tile;
+
+            #[path = "photos"]
+            pub mod id {
+                #[path = "$id.rs"]
+                mod __file;
+                pub use __file::*;
+
+                #[path = "$id"]
+                pub mod shares {
+                    #[path = "shares.rs"]
+                    mod __file;
+                    pub use __file::*;
+                }
+            }
+
+            #[path = "photos"]
+            pub mod mover {
+                #[path = "mover.rs"]
+                mod __file;
+                pub use __file::*;
+            }
+        }
+
+        #[path = "_writer"]
+        pub mod shares {
+            #[path = "shares"]
             pub mod id {
                 #[path = "$id.rs"]
                 mod __file;
                 pub use __file::*;
             }
+        }
+
+        #[path = "_writer"]
+        pub mod trash {
+            #[path = "trash.rs"]
+            mod __file;
+            pub use __file::*;
         }
     }
 
@@ -102,21 +143,30 @@ pub mod index {
 #[rustfmt::skip]
 pub fn router(state: &__root::Context) -> ::axum::Router<__root::Context> {
     ::axum::Router::new()
-        .page::<index::Albums>()                                        // GET  /
+        .page::<index::Albums>()                                         // GET  /
         .merge(_signed_in::layer(::axum::Router::new()
-            .page::<_signed_in::account::Account>()                     // GET  /account
-            .handle(_signed_in::account::change_password)               // POST /account/password
+            .page::<_signed_in::account::Account>()                      // GET  /account
+            .handle(_signed_in::account::change_password)                // POST /account/password
             .merge(_signed_in::_writer::layer(::axum::Router::new()
-                .handle(_signed_in::_writer::albums::create)            // POST /albums
-                .handle(_signed_in::_writer::albums::id::cover_chosen)  // POST /albums/{id}/cover
-                .handle(_signed_in::_writer::albums::id::cover)         // POST /albums/{id}/cover/{image}
-                .handle(_signed_in::_writer::albums::id::delete)        // POST /albums/{id}/delete
-                .handle(_signed_in::_writer::albums::id::mover::mover)  // GET  /albums/{id}/mover
-                .handle(_signed_in::_writer::images::delete_chosen)     // POST /images/delete
-                .handle(_signed_in::_writer::images::move_images)       // POST /images/move
-                .handle(_signed_in::_writer::images::id::delete_image)  // POST /images/{id}/delete
-                .handle(_signed_in::_writer::images::id::tiff)          // GET  /images/{id}/tiff
-                .handle(_signed_in::_writer::images::id::view)          // GET  /images/{id}/view
+                .handle(_signed_in::_writer::albums::create)             // POST /albums
+                .handle(_signed_in::_writer::albums::id::cover_chosen)   // POST /albums/{id}/cover
+                .handle(_signed_in::_writer::albums::id::cover)          // POST /albums/{id}/cover/{photo}
+                .handle(_signed_in::_writer::albums::id::delete)         // POST /albums/{id}/delete
+                .handle(_signed_in::_writer::albums::id::remove_chosen)  // POST /albums/{id}/remove
+                .handle(_signed_in::_writer::albums::id::remove_one)     // POST /albums/{id}/remove/{photo}
+                .handle(_signed_in::_writer::albums::id::shares::share_album)  // POST /albums/{id}/shares
+                .page::<_signed_in::_writer::library::Library>()         // GET  /library
+                .handle(_signed_in::_writer::photos::move_photos)        // POST /photos/move
+                .handle(_signed_in::_writer::photos::mover::mover)       // GET  /photos/mover
+                .handle(_signed_in::_writer::photos::trash_chosen)       // POST /photos/trash
+                .handle(_signed_in::_writer::photos::id::again)          // POST /photos/{id}/again
+                .handle(_signed_in::_writer::photos::id::shares::share_photo)  // POST /photos/{id}/shares
+                .handle(_signed_in::_writer::photos::id::trash_one)      // POST /photos/{id}/trash
+                .handle(_signed_in::_writer::photos::id::view)           // GET  /photos/{id}/view
+                .handle(_signed_in::_writer::shares::id::end)            // POST /shares/{id}/end
+                .page::<_signed_in::_writer::trash::Trash>()             // GET  /trash
+                .handle(_signed_in::_writer::trash::purge)               // POST /trash/delete
+                .handle(_signed_in::_writer::trash::restore)             // POST /trash/restore
                 .merge(_signed_in::_writer::_admin::layer(::axum::Router::new()
                     .page::<_signed_in::_writer::_admin::accounts::Accounts>()  // GET  /accounts
                     .handle(_signed_in::_writer::_admin::accounts::create)  // POST /accounts
@@ -128,6 +178,6 @@ pub fn router(state: &__root::Context) -> ::axum::Router<__root::Context> {
             ))
         , state))
         .merge(albums::id::layer(::axum::Router::new()
-            .page::<albums::id::Album>()                                // GET  /albums/{id}
+            .page::<albums::id::Album>()                                 // GET  /albums/{id}
         , state))
 }

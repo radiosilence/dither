@@ -1,4 +1,5 @@
 {% extends "layout.html" %}
+{% import "macros.html" as m %}
 {% block title %}{{ __("albums") }} · dïther{% endblock %}
 {% block main %}
 <div class="flex items-baseline justify-between gap-4">
@@ -11,37 +12,15 @@
   {{ kit::Button::quiet(__("new album")).icon(kit::icon::PLUS).post(New::at()) }}
 </div>
 {#- The box ticked is remembered by the browser. #}
-<div class="dropzone"{{ askamastar::keep("dropzone") }} data-dropzone>
-  {{ kit::Button::primary(__("choose images")).data("pick", "") }}
-  <p class="m-0 text-meta text-muted">{{ __("or drop them anywhere, or paste. Each batch becomes an album.") }}</p>
-  {% if frame.shell.max_video.is_some() %}
-  <p class="m-0 text-fine text-muted">{{
+<div class="dropzone"{{ askamastar::keep("dropzone") }} data-dropzone="album">
+  {{ kit::Button::primary(__("choose photos")).data("pick", "") }}
+  <p class="m-0 text-meta text-muted">{{
       __(
-          "JPEG, PNG, GIF, WebP or TIFF up to %{max} each, and videos up to %{video}. Where a photo or video was taken and what took it are removed before anything is stored, except in a TIFF itself, which only you can download.",
+          "or drop them anywhere, or paste. Each batch becomes an album, which anyone with its link can see until you make it private.",
       )
-      .with("max", self.max_label())
-      .with("video", self.max_video_label())
   }}</p>
-  {{
-      kit::Check::new("as-recorded", __("keep videos as recorded"))
-          .class("text-fine")
-          .attr(
-              "title",
-              __(
-                  "Otherwise a video is converted to H.264 at its own size, which plays everywhere.",
-              ),
-          )
-          .data("as-recorded", "")
-          .datastar("init", "window.dither?.remember(el)")
-  }}
-  {% else %}
-  <p class="m-0 text-fine text-muted">{{
-      __(
-          "JPEG, PNG, GIF, WebP or TIFF, up to %{max} each. Where a photo was taken and what took it are removed before anything is stored, except in a TIFF itself, which only you can download.",
-      )
-      .with("max", self.max_label())
-  }}</p>
-  {% endif %}
+  {% call m::takes(frame.shell) %}{% endcall %}
+  {% if frame.shell.max_video.is_some() %}{% call m::as_recorded() %}{% endcall %}{% endif %}
 </div>
 <div id="albums" class="@container">
 <div class="albums">
@@ -50,7 +29,7 @@
 {% endfor %}
 {% if first.is_empty() %}
   {{
-      kit::Empty::new(__("No albums yet. Drop some images in to start one.")).class("col-span-full")
+      kit::Empty::new(__("No albums yet. Drop some photos in to start one.")).class("col-span-full")
   }}
 {% endif %}
 </div>

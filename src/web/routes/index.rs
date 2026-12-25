@@ -1,4 +1,4 @@
-//! Albums, at `/`: a person's albums, the place to drop images into a new
+//! Albums, at `/`: a library's albums, the place to drop photos into a new
 //! one, and what they add up to. It is live: it follows which albums there
 //! are, and each card, and the usage line, what it says. It opens with the
 //! newest albums. The link to all of them brings the rest, a piece at a time,
@@ -16,10 +16,12 @@ use crate::auth::session::Session;
 use crate::db::{self, Card};
 use crate::error::AppError;
 use crate::topics::Topic;
+use crate::web::AppState;
 use crate::web::layout::{Frame, Helpers as _, Name, human};
+use crate::web::paths::{self, Copies};
+use crate::web::routes::__root::Who;
 use crate::web::routes::_signed_in::_writer::albums::New;
 use crate::web::routes::albums::id::Album;
-use crate::web::{AppState, paths};
 
 /// Albums in a piece of the list, of which the page opens with one: more than
 /// a large window shows. Each is a grid of its own, so this divides by every
@@ -43,16 +45,6 @@ pub struct AlbumsPage {
     usage: Live<Usage>,
 }
 
-impl AlbumsPage {
-    fn max_label(&self) -> String {
-        human(self.frame.shell.max_upload)
-    }
-
-    fn max_video_label(&self) -> String {
-        self.frame.shell.max_video.map(human).unwrap_or_default()
-    }
-}
-
 /// An album as a card leading to its page. The move dialog offers one as a
 /// choice.
 #[view("index/-card.html")]
@@ -60,7 +52,7 @@ pub struct CardView {
     pub id: String,
     pub title: String,
     pub count: u64,
-    /// What its images take, when they take anything.
+    /// What its photos take, when they take anything.
     pub size: Option<String>,
     pub cover: Option<String>,
     pub private: bool,
@@ -73,7 +65,7 @@ impl CardView {
             title: c.album.title,
             count: c.count,
             size: (c.bytes > 0).then(|| human(c.bytes)),
-            cover: c.cover.map(|i| paths::thumb(&i.id)),
+            cover: c.cover.map(|p| Copies::Library.thumb(&p)),
             private: c.album.private,
         }
     }
@@ -81,20 +73,20 @@ impl CardView {
 
 impl Part for CardView {
     type Key = String;
-    type Cx = Home;
+    type Cx = Who;
 
     fn key(&self) -> String {
         self.id.clone()
     }
 
-    async fn load(id: String, Home { state, session }: &Home) -> Result<Self> {
+    async fn load(id: String, Who { state, session }: &Who) -> Result<Self> {
         session.stands()?;
-        let card = state.db.card(&session.username, &id).await;
+        let card = state.db.card(session.user_id, &id).await;
         let card = card.map_err(AppError::from)?.ok_or(AppError::NotFound)?;
         Ok(Self::new(card))
     }
 
-    fn changes(id: String, Home { state, .. }: &Home) -> Changes {
+    fn changes(id: String, Who { state, .. }: &Who) -> Changes {
         let topics = state.db.topics();
         topics.follow([Topic::Album(id.clone()), Topic::Holds(id)])
     }
@@ -109,11 +101,10 @@ struct All {
 }
 
 impl All {
-    fn of(usage: &db::Usage, Home { state, session }: &Home) -> Self {
-        let link = (usage.albums > PIECE as u64).then(|| {
-            let version = state.db.seen(&session.username);
-            Albums::at().whole(true).rest("rest", version)
-        });
+    /// `change` is the library's latest, which any card changing moves.
+    fn of(usage: &db::Usage, change: i64) -> Self {
+        let link =
+            (usage.albums > PIECE as u64).then(|| Albums::at().whole(true).rest("rest", change));
         Self {
             count: usage.albums,
             link,
@@ -123,27 +114,35 @@ impl All {
 
 impl Part for All {
     type Key = ();
-    type Cx = Home;
+    type Cx = Who;
 
     fn key(&self) {}
 
-    async fn load((): (), cx: &Home) -> Result<Self> {
-        cx.session.stands()?;
-        let usage = cx.state.db.usage(&cx.session.username).await;
-        Ok(Self::of(&usage.map_err(AppError::from)?, cx))
+    async fn load((): (), Who { state, session }: &Who) -> Result<Self> {
+        session.stands()?;
+        // Before the count, so that a change between is one more to come.
+        let change = latest(state, session).await?;
+        let usage = state.db.usage(session.user_id, &session.library).await;
+        Ok(Self::of(&usage.map_err(AppError::from)?, change))
     }
 
-    fn changes((): (), Home { state, session }: &Home) -> Changes {
-        let cards = Topic::Cards(session.username.clone());
+    fn changes((): (), Who { state, session }: &Who) -> Changes {
+        let cards = Topic::Cards(session.library.clone());
         state.db.topics().follow([cards])
     }
 }
 
-/// What the albums add up to.
+/// The number of the library's latest change.
+async fn latest(state: &AppState, session: &Session) -> Result<i64> {
+    let change = state.db.change(session.user_id, &session.library).await;
+    Ok(change.map_err(AppError::from)?.unwrap_or_default())
+}
+
+/// What the library adds up to.
 #[view("index/-usage.html")]
-struct Usage {
+pub struct Usage {
     albums: u64,
-    images: u64,
+    photos: u64,
     size: String,
 }
 
@@ -151,7 +150,7 @@ impl From<db::Usage> for Usage {
     fn from(usage: db::Usage) -> Self {
         Self {
             albums: usage.albums,
-            images: usage.images,
+            photos: usage.photos,
             size: human(usage.bytes),
         }
     }
@@ -159,32 +158,28 @@ impl From<db::Usage> for Usage {
 
 impl Part for Usage {
     type Key = ();
-    type Cx = Home;
+    type Cx = Who;
 
     fn key(&self) {}
 
-    async fn load((): (), Home { state, session }: &Home) -> Result<Self> {
+    async fn load((): (), Who { state, session }: &Who) -> Result<Self> {
         session.stands()?;
-        let usage = state.db.usage(&session.username).await;
+        let usage = state.db.usage(session.user_id, &session.library).await;
         Ok(usage.map_err(AppError::from)?.into())
     }
 
-    fn changes((): (), Home { state, session }: &Home) -> Changes {
-        let owner = || session.username.clone();
+    fn changes((): (), Who { state, session }: &Who) -> Changes {
+        let library = || session.library.clone();
         let topics = state.db.topics();
-        topics.follow([Topic::Albums(owner()), Topic::Usage(owner())])
+        topics.follow([Topic::Albums(library()), Topic::Usage(library())])
     }
 }
 
 crate::i18n::translated!(AlbumsPage, CardView, All, Usage);
 
-/// Whose albums `/` shows. On the public domain it is a page that says
+/// Whose library `/` shows. On the public domain it is a page that says
 /// nothing, and someone who is not signed in is sent to do so.
-#[derive(Clone)]
-pub struct Home {
-    state: AppState,
-    session: Session,
-}
+pub struct Home(Who);
 
 impl FromRequestParts<AppState> for Home {
     type Rejection = Response;
@@ -194,10 +189,10 @@ impl FromRequestParts<AppState> for Home {
             return Err(crate::web::public::pages::landing().await);
         }
         match crate::auth::extract::current(state, &parts.headers).await {
-            Some(session) => Ok(Self {
+            Some(session) => Ok(Self(Who {
                 state: state.clone(),
                 session,
-            }),
+            })),
             None if crate::auth::extract::is_page_load(&parts.headers) => {
                 Err(Redirect::to(paths::LOGIN).into_response())
             }
@@ -210,27 +205,31 @@ impl Page for Albums {
     type Cx = Home;
     type View = AlbumsPage;
 
-    async fn load(&self, cx: &Home) -> Result<AlbumsPage> {
-        let Home { state, session } = cx;
+    async fn load(&self, Home(cx): &Home) -> Result<AlbumsPage> {
+        let Who { state, session } = cx;
         session.stands()?;
+        let change = latest(state, session).await?;
         let limit = if self.whole { u32::MAX } else { PIECE as u32 };
-        let cards = state.db.first_cards(&session.username, limit).await;
+        let cards = state
+            .db
+            .first_cards(session.user_id, &session.library, limit)
+            .await;
         let cards = cards.map_err(AppError::from)?.into_iter();
         let mut cards = cards.map(|c| CardView::new(c).into_live(cx));
-        let usage = state.db.usage(&session.username).await;
+        let usage = state.db.usage(session.user_id, &session.library).await;
         let usage = usage.map_err(AppError::from)?;
         Ok(AlbumsPage {
             frame: Frame::new(state, session, Name::Albums),
             broadcasts: session.admin() && state.config.live.is_some(),
             first: cards.by_ref().take(PIECE).collect(),
             rest: cards.collect(),
-            all: (!self.whole).then(|| All::of(&usage, cx).into_live(cx)),
+            all: (!self.whole).then(|| All::of(&usage, change).into_live(cx)),
             usage: Usage::from(usage).into_live(cx),
         })
     }
 
-    fn changes(&self, Home { state, session }: &Home) -> Changes {
-        let albums = Topic::Albums(session.username.clone());
+    fn changes(&self, Home(Who { state, session }): &Home) -> Changes {
+        let albums = Topic::Albums(session.library.clone());
         state.db.topics().follow([albums]).or(session.changed())
     }
 }

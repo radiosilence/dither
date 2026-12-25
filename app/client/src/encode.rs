@@ -1,13 +1,12 @@
-//! What is done to a file here before it is sent.
+//! A video converted here before it is sent, where that is asked for.
 //!
-//! dither's worker converts any video that is not already H.264, 8-bit and
-//! SDR within level 5.2, and refuses HEIC and AVIF photos outright. A
-//! machine with ffmpeg can do both here instead: a video is converted with
-//! the worker's own recipe (`src/video.rs` on the server: x264 at CRF 18,
-//! scaled by the same rule, HDR tone-mapped the same way), so the worker
-//! finds it compatible and only remuxes it; a HEIC or AVIF photo becomes a
-//! JPEG. What the server keeps is then what it would have made itself, from
-//! a faster machine.
+//! dither keeps every file as it came, and its worker makes the copy of a
+//! video that is shown: H.264, 8-bit and SDR within level 5.2. A machine with
+//! ffmpeg can make that copy here instead, with the worker's own recipe
+//! (`src/video.rs` on the server: x264 at CRF 18, scaled by the same rule, HDR
+//! tone-mapped the same way), so the worker finds it compatible and only
+//! remuxes it. The server then has the copy and not the original, so it is
+//! off unless the person turns it on.
 //!
 //! Nothing here is trusted by the server: it still probes, strips and checks
 //! every file as it would one from a browser.
@@ -28,11 +27,12 @@ use crate::Stop;
 pub enum Sniffed {
     /// JPEG, PNG, GIF or WebP: dither takes these as they are.
     Picture,
-    /// HEIC or AVIF: dither refuses these, so they are converted here.
+    /// HEIC or AVIF.
     Heif,
     /// A video in MP4, QuickTime or Matroska (WebM).
     Video(Container),
-    /// Anything else: sent as it is, for the server to say why it refuses.
+    /// Anything else, a raw or a sidecar among them: sent as it is, for the
+    /// server to know or refuse.
     Other,
 }
 
@@ -75,6 +75,8 @@ pub fn sniff(head: &[u8]) -> Sniffed {
     if atom == b"ftyp" {
         return match head.get(8..12) {
             Some(brand) if HEIF_BRANDS.iter().any(|b| b.as_slice() == brand) => Sniffed::Heif,
+            // Canon's raw, in a video's container.
+            Some(b"crx ") => Sniffed::Other,
             Some(_) => Sniffed::Video(Container::Mp4),
             None => Sniffed::Other,
         };
@@ -548,82 +550,6 @@ fn run(
     Ok(())
 }
 
-/// A HEIC or AVIF photo as a JPEG at `to`: with the system's own converter
-/// on macOS (`sips`, which reads every HEIC an iPhone writes), else
-/// libheif's `heif-convert`, else ffmpeg's. Its orientation and the rest of
-/// its metadata travel with it, for the server to apply and strip.
-pub fn heif_to_jpeg(from: &Path, to: &Path, tools: Option<&Tools>) -> Result<(), String> {
-    let (from_s, to_s) = (
-        from.to_str().ok_or("its path isn't text")?,
-        to.to_str().ok_or("its path isn't text")?,
-    );
-    let mut tried = Vec::new();
-    #[cfg(target_os = "ios")]
-    match crate::imageio::to_jpeg(from, to) {
-        Ok(()) => return Ok(()),
-        Err(e) => tried.push(e),
-    }
-    if let Some(sips) = locate("sips", None) {
-        match output(
-            &sips,
-            &[
-                "-s",
-                "format",
-                "jpeg",
-                "-s",
-                "formatOptions",
-                "92",
-                from_s,
-                "--out",
-                to_s,
-            ],
-        ) {
-            Ok(_) if to.is_file() => return Ok(()),
-            Ok(_) => tried.push("sips wrote nothing".to_string()),
-            Err(e) => tried.push(e),
-        }
-    }
-    if let Some(convert) = locate("heif-convert", None) {
-        match output(&convert, &["-q", "92", from_s, to_s]) {
-            Ok(_) if to.is_file() => return Ok(()),
-            Ok(_) => tried.push("heif-convert wrote nothing".to_string()),
-            Err(e) => tried.push(e),
-        }
-    }
-    if let Some(tools) = tools {
-        match output(
-            &tools.ffmpeg,
-            &[
-                "-nostdin",
-                "-hide_banner",
-                "-v",
-                "error",
-                "-y",
-                "-i",
-                from_s,
-                "-frames:v",
-                "1",
-                "-q:v",
-                "2",
-                "-f",
-                "image2",
-                "-c:v",
-                "mjpeg",
-                to_s,
-            ],
-        ) {
-            Ok(_) if to.is_file() => return Ok(()),
-            Ok(_) => tried.push("ffmpeg wrote nothing".to_string()),
-            Err(e) => tried.push(e),
-        }
-    }
-    let _ = std::fs::remove_file(to);
-    Err(match tried.last() {
-        Some(why) => format!("it couldn't be made a JPEG here: {why}"),
-        None => "nothing here converts HEIC: install ffmpeg or libheif".into(),
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -652,6 +578,7 @@ mod tests {
             Sniffed::Video(Container::Matroska)
         );
         assert_eq!(sniff(b"\0\0\0\x08wide...."), Sniffed::Video(Container::Mp4));
+        assert_eq!(sniff(&ftyp(b"crx ")), Sniffed::Other);
         assert_eq!(sniff(b"<svg"), Sniffed::Other);
         assert_eq!(sniff(b""), Sniffed::Other);
     }

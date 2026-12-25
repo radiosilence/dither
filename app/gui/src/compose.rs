@@ -6,7 +6,7 @@
 //! and "discard" puts it all away. The sending, posting and putting away are
 //! `crate::shared`'s.
 
-use dither_client::api::{Image, Status};
+use dither_client::api::{Photo, Status};
 use dither_client::upload::human;
 use koan_kit::app::*;
 use koan_kit::components::choice::{self, Item as Choice, Trigger};
@@ -41,13 +41,13 @@ pub struct ComposePage {
 /// What a share holds now: the pictures and videos in its album, and the
 /// uploads not there yet.
 struct Holding {
-    images: Vec<Image>,
+    photos: Vec<Photo>,
     sending: usize,
 }
 
 impl Holding {
     fn count(&self) -> usize {
-        self.images.len() + self.sending
+        self.photos.len() + self.sending
     }
 }
 
@@ -106,15 +106,15 @@ impl ComposePage {
 
     fn holding(&self, share: &Share, cx: &App) -> Holding {
         let lib = self.library.read(cx);
-        let images = share
+        let photos = share
             .album
             .as_ref()
             .and_then(|a| lib.details.get(&a.id))
-            .map(|d| d.images.clone())
+            .map(|d| d.photos.clone())
             .unwrap_or_default();
         let sending =
-            shared::still_sending(share, &lib.sending, |id| images.iter().any(|i| i.id == id));
-        Holding { images, sending }
+            shared::still_sending(share, &lib.sending, |id| photos.iter().any(|i| i.id == id));
+        Holding { photos, sending }
     }
 
     fn post(&mut self, cx: &mut Context<Self>) {
@@ -169,7 +169,7 @@ impl ComposePage {
                 title: "discard this post?".into(),
                 verb: "discard".into(),
                 destructive: true,
-                lines: vec!["what was sent goes from the server, and the rest isn't sent".into()],
+                lines: vec!["what was sent goes to the trash, and the rest isn't sent".into()],
                 note: None,
             },
             window,
@@ -184,14 +184,14 @@ impl ComposePage {
     /// One picture or video already in the album, with its way out.
     fn image_row(
         &self,
-        image: &Image,
+        image: &Photo,
         look: &Look,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let side = look.spaced(56.0);
         let art = match image.status {
-            Status::Ready => art(Some(&image.thumb), side, true, window, cx).cover,
+            Status::Ready => art(image.thumb.as_deref(), side, true, window, cx).cover,
             Status::Failed => CoverArt::Missing,
             _ => CoverArt::Loading,
         };
@@ -201,6 +201,12 @@ impl ComposePage {
             _ => "sent: the server is making it".into(),
         };
         let id = image.id.clone();
+        let album = self
+            .shares
+            .read(cx)
+            .get(&self.name)
+            .and_then(|s| s.album.clone())
+            .map(|a| a.id);
         div()
             .flex()
             .items_center()
@@ -233,9 +239,9 @@ impl ComposePage {
                         s.take_out(&name, &id, &uploads);
                         cx.notify();
                     });
-                    let ids = vec![id.clone()];
+                    let Some(album) = album.clone() else { return };
                     page.library
-                        .update(cx, |lib, cx| lib.delete_images(ids, cx, |_| {}, |_| {}));
+                        .update(cx, |lib, cx| lib.take_back(&album, id.clone(), cx));
                 })),
             )
             .into_any_element()
@@ -416,7 +422,7 @@ impl Render for ComposePage {
         }
         let mut things = FormSection::titled("pictures and videos");
         let posted = share.posted.is_some();
-        for image in &holding.images {
+        for image in &holding.photos {
             things = things.row(if posted {
                 FormRow::data(image.name.clone()).into_any_element()
             } else {

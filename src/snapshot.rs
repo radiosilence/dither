@@ -1,10 +1,12 @@
 //! The database, copied into the object store as it changes.
 //!
-//! The store is the one thing to keep: it holds every image and, beside them,
-//! a compacted, gzipped copy of the database written a couple of seconds after
-//! each burst of changes, plus one an hour for the last three days. A node
-//! that starts with no database restores the latest copy, so with a bucket the
-//! pod's own disk is a cache and losing it loses at most those seconds.
+//! The store is the one thing to keep: it holds every file and, beside them,
+//! a compacted, gzipped copy of the database written shortly after each burst
+//! of changes, plus one an hour for the last three days. A node that starts
+//! with no database restores the latest copy, so with a bucket the pod's own
+//! disk is a cache and losing it loses at most what changed since: a couple of
+//! seconds' changes while the database is small, up to a minute's once a copy
+//! takes longer to make ([`wait`]).
 //!
 //! Each copy carries a generation, bumped as it is taken. A database on disk
 //! whose generation is behind the latest copy's is one an older run left (a
@@ -16,7 +18,7 @@
 
 use std::io::{Read as _, Write as _};
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
 use futures_util::StreamExt;
@@ -30,9 +32,20 @@ use crate::store::Store;
 const LATEST: &str = "state/dither.db.gz";
 const HOURLY: &str = "state/hourly";
 const KEEP_HOURLY: usize = 72;
-/// How long after a change the copy is taken, so a burst of changes (an
-/// upload of three hundred images) is one copy rather than three hundred.
+/// How long after a change the copy is taken at the least, so a burst of
+/// changes (an upload of three hundred photos) is one copy rather than three
+/// hundred.
 const SETTLE: Duration = Duration::from_secs(2);
+/// The longest a change waits to be copied.
+const LONGEST: Duration = Duration::from_secs(60);
+
+/// How long to wait after a change when the last copy took `took`. A copy is
+/// of the whole database, which a library of a hundred thousand photos makes
+/// over a hundred megabytes, so an import that goes on for an hour spends a
+/// tenth of it copying rather than all of it.
+fn wait(took: Duration) -> Duration {
+    (took * 10).clamp(SETTLE, LONGEST)
+}
 
 /// Put the latest copy at `path` when there is no database there, or when the
 /// one there is behind it. True when it restored one.
@@ -169,7 +182,9 @@ pub async fn run(db: Db, store: Store, mut stop: tokio::sync::watch::Receiver<bo
     let mut writes = db.writes();
     // The copy at the start holds whatever landed before this was watching,
     // and puts this run's generation in the store.
+    let mut started = Instant::now();
     let mut pending = !copy(&db, &store).await;
+    let mut took = started.elapsed();
     loop {
         tokio::select! {
             changed = writes.changed() => {
@@ -178,7 +193,7 @@ pub async fn run(db: Db, store: Store, mut stop: tokio::sync::watch::Receiver<bo
                 }
                 pending = true;
                 tokio::select! {
-                    () = tokio::time::sleep(SETTLE) => {}
+                    () = tokio::time::sleep(wait(took)) => {}
                     _ = stop.changed() => {}
                 }
             }
@@ -192,7 +207,9 @@ pub async fn run(db: Db, store: Store, mut stop: tokio::sync::watch::Receiver<bo
         }
         if pending {
             writes.borrow_and_update();
+            started = Instant::now();
             pending = !copy(&db, &store).await;
+            took = started.elapsed();
         }
         if *stop.borrow() {
             break;
@@ -203,12 +220,14 @@ pub async fn run(db: Db, store: Store, mut stop: tokio::sync::watch::Receiver<bo
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::db::tests::{album, person};
 
     #[tokio::test]
     async fn a_snapshot_restores_into_an_empty_directory() {
         let db = Db::temp().await;
         let store = Store::memory();
-        let album = db.create_album("ann", "holiday").await.unwrap();
+        let ann = person(&db, "ann").await;
+        let made = album(&db, &ann, "holiday").await;
         snapshot(&db, &store).await.unwrap();
 
         let dir = tempfile::tempdir().unwrap();
@@ -216,7 +235,12 @@ mod tests {
         assert!(restore(&store, &path).await.unwrap());
         let restored = Db::open(&path).await.unwrap();
         assert_eq!(
-            restored.album(&album.id).await.unwrap().unwrap().title,
+            restored
+                .album(ann.id, &made.id)
+                .await
+                .unwrap()
+                .unwrap()
+                .title,
             "holiday"
         );
         // A database as new as the copy is kept.
@@ -227,19 +251,20 @@ mod tests {
     async fn a_database_behind_the_latest_copy_is_replaced_and_kept_aside() {
         let store = Store::memory();
         let live = Db::temp().await;
-        live.create_album("ann", "first").await.unwrap();
+        let ann = person(&live, "ann").await;
+        album(&live, &ann, "first").await;
         snapshot(&live, &store).await.unwrap();
         // Another disk, left holding that copy.
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("dither.db");
         assert!(restore(&store, &path).await.unwrap());
         // The live database carries on and is copied again.
-        let later = live.create_album("ann", "later").await.unwrap();
+        let later = album(&live, &ann, "later").await;
         snapshot(&live, &store).await.unwrap();
         // The old disk comes back: it is behind, so the copy replaces it.
         assert!(restore(&store, &path).await.unwrap());
         let restored = Db::open(&path).await.unwrap();
-        assert!(restored.album(&later.id).await.unwrap().is_some());
+        assert!(restored.album(ann.id, &later.id).await.unwrap().is_some());
         assert!(std::fs::read_dir(dir.path()).unwrap().any(|e| {
             e.unwrap()
                 .file_name()
@@ -284,7 +309,7 @@ mod tests {
         let store = Store::memory();
         let (stop_tx, stop) = tokio::sync::watch::channel(false);
         let task = tokio::spawn(run(db.clone(), store.clone(), stop));
-        db.create_album("ann", "x").await.unwrap();
+        album(&db, &person(&db, "ann").await, "x").await;
         stop_tx.send(true).unwrap();
         task.await.unwrap();
         assert!(store.read(&Key::from(LATEST)).await.unwrap().is_some());

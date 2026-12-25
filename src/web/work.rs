@@ -4,15 +4,15 @@
 //! beyond the machine. Each request names its worker in `x-worker`.
 //!
 //! ```text
-//! POST /work/claim                 {pictures, videos, makes_videos} → Job | 204 after a wait
+//! POST /work/claim                 {now, makes, making} → Job | 204 after a wait
 //! POST /work/{id}/renew            {done?}            → 204 | 410 when it is no longer the worker's
-//! GET  /work/{id}/source           Range: bytes=n-    → the upload, from n | 410 | 404 when it is lost
+//! GET  /work/{id}/source/{file}    Range: bytes=n-    → one of the photo's files, from n | 410 | 404 when it is lost
 //! PUT  /work/{id}/files/{variant}  the bytes          → 204 | 410
 //! POST /work/{id}/files/{variant}/url                 → {url} to put it in the store | 404 when it does not sign
-//! POST /work/{id}/files/{variant}/done {bytes, sha256} → 204 once what was put there is placed
+//! POST /work/{id}/files/{variant}/done {bytes}        → 204 once what was put there is placed
 //! POST /work/{id}/end              {outcome, ms}      → 204
 //! POST /work/release               (stopping)         → 204
-//! GET  /work/unwashed                                 → [id], images with no wash yet
+//! GET  /work/unwashed                                 → [id], photos with no wash yet
 //! GET  /work/{id}/thumb                               → its thumbnail, empty when lost | 404 unless it has none
 //! PUT  /work/{id}/wash             the colours        → 204, with none when it cannot be read
 //! ```
@@ -51,7 +51,7 @@ pub fn router(work: Work) -> Router {
         .route("/work/claim", post(claim))
         .route("/work/release", post(release))
         .route("/work/{id}/renew", post(renew))
-        .route("/work/{id}/source", get(source))
+        .route("/work/{id}/source/{file}", get(source))
         .route(
             "/work/{id}/files/{variant}",
             put(file).layer(DefaultBodyLimit::max(work.limit)),
@@ -128,33 +128,34 @@ async fn renew(
     }
     let done = body.done.map(|d| d.min(1000));
     match work.hub.renew(&worker, &id, done).await {
-        Ok(true) => StatusCode::NO_CONTENT.into_response(),
-        Ok(false) => StatusCode::GONE.into_response(),
+        Ok(Some(_)) => StatusCode::NO_CONTENT.into_response(),
+        Ok(None) => StatusCode::GONE.into_response(),
         Err(e) => failed(e),
     }
 }
 
-/// The upload, from the offset a `Range: bytes=n-` asks for, so a fetch cut
+/// One of the files of the photo a job is for, from the offset a `Range: bytes=n-` asks for, so a fetch cut
 /// short carries on where it stopped. A worker given a signed URL fetches it
 /// from the store instead.
 async fn source(
     State(work): State<Work>,
     Extension(Named(worker)): Extension<Named>,
-    Path(id): Path<String>,
+    Path((id, file)): Path<(String, String)>,
     headers: HeaderMap,
 ) -> Response {
-    if !crate::id::valid(&id) {
+    if !crate::id::valid(&id) || !crate::id::valid(&file) {
         return StatusCode::NOT_FOUND.into_response();
     }
     match work.hub.renew(&worker, &id, None).await {
-        Ok(true) => {}
-        Ok(false) => return StatusCode::GONE.into_response(),
+        Ok(Some(_)) => {}
+        Ok(None) => return StatusCode::GONE.into_response(),
         Err(e) => return failed(e),
     }
-    let tiff = match work.hub.tiff(&id).await {
-        Ok(tiff) => tiff,
+    match work.hub.db().job_file(&worker, &id, &file).await {
+        Ok(Some(_)) => {}
+        Ok(None) => return StatusCode::NOT_FOUND.into_response(),
         Err(e) => return failed(e),
-    };
+    }
     let from = headers
         .get(header::RANGE)
         .and_then(|v| v.to_str().ok())
@@ -166,7 +167,7 @@ async fn source(
         .hub
         .store()
         .get_range(
-            &crate::jobs::queued(&id, tiff),
+            &crate::store::file(&file),
             object_store::GetRange::Offset(from),
         )
         .await;
@@ -201,7 +202,7 @@ async fn source(
         Ok(Some(crate::store::Part::Outside { .. })) => {
             StatusCode::RANGE_NOT_SATISFIABLE.into_response()
         }
-        // The job is the worker's, but its upload is gone: 404, which the
+        // The job is the worker's, but the file is gone: 404, which the
         // worker takes as the job's end rather than as losing it.
         Ok(None) => StatusCode::NOT_FOUND.into_response(),
         Err(e) => failed(e),
@@ -250,8 +251,6 @@ async fn put_url(
 #[derive(serde::Deserialize)]
 struct Done {
     bytes: u64,
-    /// Hex.
-    sha256: String,
 }
 
 async fn put_done(
@@ -263,14 +262,7 @@ async fn put_done(
     let (true, Some(variant)) = (crate::id::valid(&id), Variant::named(&variant)) else {
         return StatusCode::NOT_FOUND.into_response();
     };
-    let Some(sha256) = crate::hex::decode32(&done.sha256) else {
-        return (StatusCode::BAD_REQUEST, "sha256 is 64 hex digits").into_response();
-    };
-    match work
-        .hub
-        .put_done(&worker, &id, variant, done.bytes, sha256)
-        .await
-    {
+    match work.hub.put_done(&worker, &id, variant, done.bytes).await {
         Ok(crate::jobs::Placed::Yes) => StatusCode::NO_CONTENT.into_response(),
         Ok(crate::jobs::Placed::NotYours) => StatusCode::GONE.into_response(),
         Ok(crate::jobs::Placed::Short(held)) => {
@@ -303,7 +295,7 @@ async fn end(
     }
 }
 
-/// Images a worker is told of at a time.
+/// Photos a worker is told of at a time.
 const UNWASHED: u32 = 50;
 
 async fn unwashed(State(work): State<Work>) -> Response {
@@ -313,23 +305,18 @@ async fn unwashed(State(work): State<Work>) -> Response {
     }
 }
 
-/// An image's thumbnail, for a worker to make its wash from: only while it
-/// has none.
+/// A photo's thumbnail, for a worker to make its wash from: only while it has
+/// none.
 async fn thumb(State(work): State<Work>, Path(id): Path<String>) -> Response {
     if !crate::id::valid(&id) {
         return StatusCode::NOT_FOUND.into_response();
     }
-    match work.hub.db().image(&id).await {
-        Ok(Some((image, _))) if image.ready() && image.wash.is_none() => {}
-        Ok(_) => return StatusCode::NOT_FOUND.into_response(),
+    let photo = match work.hub.db().to_wash(&id).await {
+        Ok(Some(photo)) => photo,
+        Ok(None) => return StatusCode::NOT_FOUND.into_response(),
         Err(e) => return failed(e),
-    }
-    match work
-        .hub
-        .store()
-        .get(&crate::store::key(Variant::Thumb, &id))
-        .await
-    {
+    };
+    match work.hub.store().get(&photo.key(Variant::Thumb)).await {
         Ok(Some(crate::store::Body::Bytes(bytes))) => bytes.into_response(),
         Ok(Some(crate::store::Body::Stream { stream, .. })) => {
             Body::from_stream(stream).into_response()

@@ -3,7 +3,7 @@
 //! write. Answers are read leniently: a field this version does not know is
 //! ignored, and one it expects but does not find takes its default, so the
 //! app and the server release apart. Addresses come from the answers (an
-//! album's `href`, `uploads`, `reorder`; `/api/me`'s `links`): the app formats
+//! album's `href`, `add`, `reorder`; `/api/me`'s `links`): the app formats
 //! none but `/api/session` and `/api/me`.
 
 use std::io::Read;
@@ -109,13 +109,12 @@ pub struct Limits {
 #[serde(default)]
 pub struct Links {
     pub broadcast: Option<String>,
+    /// Where files are declared, into an album or none.
+    pub uploads: String,
     pub albums: String,
-    #[serde(rename = "move")]
-    pub move_images: String,
-    pub delete: String,
+    pub trash: String,
     pub changes: String,
     pub session: String,
-    /// Where the session is renewed; empty from a server too old to.
     pub renew: String,
 }
 
@@ -130,6 +129,13 @@ pub struct Me {
     pub limits: Limits,
 }
 
+impl Me {
+    /// Whether the server that said this speaks the API this app does.
+    pub fn current(&self) -> bool {
+        !self.links.uploads.is_empty()
+    }
+}
+
 #[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq, Serialize)]
 #[serde(default)]
 pub struct Album {
@@ -137,7 +143,7 @@ pub struct Album {
     pub title: String,
     pub description: String,
     pub private: bool,
-    pub accepts_hearts: Option<bool>,
+    pub accepts_hearts: bool,
     pub hearts: u64,
     pub cover: Option<String>,
     pub thumb: Option<String>,
@@ -146,16 +152,21 @@ pub struct Album {
     pub created_at: i64,
     pub updated_at: i64,
     pub href: String,
-    pub uploads: String,
+    /// Where photos of the library are listed in it.
+    pub add: String,
+    /// Where they are taken out of it, and stay in the library.
+    pub remove: String,
     pub reorder: String,
     pub set_cover: String,
-    pub share: String,
+    /// The address people are given; `None` while it is private or has no
+    /// link.
+    pub share: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq, Serialize)]
 #[serde(default)]
 pub struct Usage {
-    pub images: u64,
+    pub photos: u64,
     pub bytes: u64,
 }
 
@@ -168,7 +179,7 @@ pub struct Albums {
 
 #[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq, Serialize)]
 #[serde(default)]
-pub struct Share {
+pub struct ShareLinks {
     pub page: String,
     pub file: String,
     pub markdown: String,
@@ -196,12 +207,11 @@ fn or_default<'de, D: serde::Deserializer<'de>, T: DeserializeOwned + Default>(
     Ok(serde_json::from_value(value).unwrap_or_default())
 }
 
-impl Image {
+impl Photo {
     /// How its shared pages draw it.
     pub fn look(&self) -> Look {
         Look {
             effect: self.effect,
-            // An older server sends none.
             dot_size: self.dot_size.clamp(*DOT_SIZES.start(), *DOT_SIZES.end()),
             tweaks: self.tweaks,
         }
@@ -218,9 +228,8 @@ impl Image {
 
 #[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq, Serialize)]
 #[serde(default)]
-pub struct Image {
+pub struct Photo {
     pub id: String,
-    pub album: String,
     /// `picture` or `video`.
     pub kind: String,
     pub ext: String,
@@ -240,40 +249,45 @@ pub struct Image {
     pub audio: bool,
     pub as_recorded: bool,
     /// A video asked to be kept as recorded and converted instead, since the
-    /// original could not be kept (MP4 cannot hold it, or it did not decode cleanly): [`Image::converted_note`].
+    /// original could not be kept (MP4 cannot hold it, or it did not decode cleanly): [`Photo::converted_note`].
     pub converted_from_recorded: bool,
-    pub created_at: i64,
+    pub added_at: i64,
     pub status: Status,
     /// A video being made: thousandths done.
     pub progress: Option<u16>,
     /// Why it could not be made, as a key the app words ([`failure`]).
     pub failure: Option<String>,
     pub href: String,
-    pub thumb: String,
+    /// Where a link to it alone is made.
+    pub shares: String,
+    /// This and the copies below are there once they are made.
+    pub thumb: Option<String>,
     /// What to show it large by: a picture's display copy, or a video's
     /// playing copy, which is no picture.
-    pub display: String,
+    pub display: Option<String>,
     /// A video's still, as large as a display copy.
-    #[serde(default)]
     pub poster: Option<String>,
-    pub file: String,
-    pub share: Share,
+    /// The whole picture or video without what its file says of where and
+    /// with what it was made: what is handed to others.
+    pub clean: Option<String>,
+    /// How it is given to others; `None` where no link reaches it.
+    pub links: Option<ShareLinks>,
 }
 
-impl Image {
+impl Photo {
     pub fn is_video(&self) -> bool {
         self.kind == "video"
     }
 
     /// The picture to draw it large by: a picture's display copy, a video's
     /// poster, or its thumbnail where it has neither.
-    pub fn still(&self) -> &str {
+    pub fn still(&self) -> Option<&str> {
         let large = if self.is_video() {
-            self.poster.as_deref().unwrap_or_default()
+            &self.poster
         } else {
             &self.display
         };
-        if large.is_empty() { &self.thumb } else { large }
+        large.as_deref().or(self.thumb.as_deref())
     }
 
     /// What its owner is told of a video they asked to keep as recorded and
@@ -317,14 +331,24 @@ pub struct Views {
 #[serde(default)]
 pub struct AlbumDetail {
     pub album: Album,
-    pub images: Vec<Image>,
+    pub photos: Vec<Photo>,
     pub views: Views,
+}
+
+impl AlbumDetail {
+    /// The photos that came to the library since the album was made: sent
+    /// into it, where the others were in the library already.
+    pub fn brought(&self) -> impl Iterator<Item = &Photo> {
+        self.photos
+            .iter()
+            .filter(|p| p.added_at >= self.album.created_at)
+    }
 }
 
 #[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq, Serialize)]
 #[serde(default)]
-pub struct ImageDetail {
-    pub image: Image,
+pub struct PhotoDetail {
+    pub photo: Photo,
     pub views: Views,
 }
 
@@ -336,7 +360,14 @@ pub struct NewAlbum {
     /// Its address in the API, as `Album::href` is.
     #[serde(rename = "api")]
     pub href: String,
-    pub uploads: String,
+}
+
+/// A link to one photo or an album, as making it answers.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[cfg_attr(test, derive(Serialize))]
+#[serde(default)]
+pub struct Share {
+    pub url: String,
 }
 
 /// Ephemeral broadcast details are never written to the library cache.
@@ -373,13 +404,12 @@ pub struct AlbumEdit {
     pub accepts_hearts: Option<bool>,
 }
 
+/// The photos a request was done to.
 #[derive(Debug, Clone, Default, Deserialize)]
 #[cfg_attr(test, derive(Serialize))]
 #[serde(default)]
-pub struct Moved {
-    pub moved: u64,
-    pub album: String,
-    pub href: String,
+struct Ids {
+    ids: Vec<String>,
 }
 
 /// A file declared in a batch: what `begin` is told of it.
@@ -390,6 +420,20 @@ pub struct Declared {
     /// The MIME type, which holds a video to the video limit.
     #[serde(rename = "type")]
     pub mime: String,
+    /// The photo it is a file of, by an id made here: a raw, its JPEG and
+    /// their `.xmp` are declared one at a time and are one photo.
+    pub photo: String,
+}
+
+/// Where declared files go, and how.
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct Into {
+    /// The album that is to list them; `None` for the library alone.
+    pub album: Option<String>,
+    /// The import they are more of, as the first [`Batch`] of it named it.
+    pub import: Option<String>,
+    /// Show a video as it was recorded rather than converted.
+    pub as_recorded: bool,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -406,6 +450,7 @@ pub struct Begun {
 #[cfg_attr(test, derive(Serialize))]
 #[serde(default)]
 pub struct Batch {
+    pub import: String,
     pub uploads: Vec<Begun>,
     pub chunk: u64,
 }
@@ -416,15 +461,15 @@ pub struct Batch {
 pub struct UploadState {
     pub received: u64,
     pub size: u64,
-    pub image: Option<String>,
+    pub photo: Option<String>,
     pub error: Option<String>,
 }
 
 /// What finishing an upload came to.
 #[derive(Debug)]
 pub enum Finished {
-    /// The id of the image it made, which may still be processing.
-    Image(String),
+    /// The id of the photo it is a file of, which may still be processing.
+    Photo(String),
     /// The server has fewer bytes than the file: send from `received`.
     Incomplete { received: u64 },
 }
@@ -436,18 +481,18 @@ pub enum Sent {
     Received(u64),
 }
 
-/// The answer to finishing an upload: the image made (200), how much the
+/// The answer to finishing an upload: the photo it is of (200), how much the
 /// server holds of an upload that is not all there (409), or why not.
 #[derive(Debug, Default, Deserialize)]
 #[cfg_attr(test, derive(Serialize))]
 #[serde(default)]
 struct FinishAnswer {
-    image: Option<Made>,
+    photo: Option<Made>,
     received: Option<u64>,
     error: Option<String>,
 }
 
-/// The image an upload made, as finishing names it; the rest is read with
+/// The photo an upload is of, as finishing names it; the rest is read with
 /// its album.
 #[derive(Debug, Default, Deserialize)]
 #[cfg_attr(test, derive(Serialize))]
@@ -664,16 +709,24 @@ impl Client {
     }
 
     pub fn me(&self) -> Result<Me> {
-        self.get(ME)
+        let me: Me = self.get(ME)?;
+        if !me.current() {
+            return Err(Error::Refused {
+                status: 404,
+                message: "this server is older than the app, which needs dïther 0.30 or later"
+                    .into(),
+                retry: false,
+            });
+        }
+        Ok(me)
     }
 
     /// Renew the session in its last week (`api::session::renew`), keeping
     /// the new token for every request after. `Some` with a new session to
-    /// keep; `None` while the one held has longer to run, or where the
-    /// server cannot renew. The old session is left running: end it, with a
+    /// keep; `None` while the one held has longer to run. The old session is left running: end it, with a
     /// client of its own, once the new token is kept.
     pub fn renew(&mut self, me: &Me) -> Result<Option<SignedIn>> {
-        if me.links.renew.is_empty() || self.token.is_none() {
+        if self.token.is_none() {
             return Ok(None);
         }
         let signed: SignedIn = self.write(
@@ -709,7 +762,7 @@ impl Client {
         self.get(href)
     }
 
-    pub fn image(&self, href: &str) -> Result<ImageDetail> {
+    pub fn photo(&self, href: &str) -> Result<PhotoDetail> {
         self.get(href)
     }
 
@@ -738,12 +791,12 @@ impl Client {
         )
     }
 
-    /// `image`, one of the album's ready images, as its cover.
-    pub fn set_cover(&self, album: &Album, image: &str) -> Result<()> {
+    /// `photo`, one of the album's that is ready, as its cover.
+    pub fn set_cover(&self, album: &Album, photo: &str) -> Result<()> {
         self.act(
             reqwest::Method::PUT,
             &album.set_cover,
-            Some(&serde_json::json!({ "image": image })),
+            Some(&serde_json::json!({ "photo": photo })),
         )
     }
 
@@ -751,42 +804,46 @@ impl Client {
         self.act(reqwest::Method::POST, url, Some(&look))
     }
 
-    pub fn set_caption(&self, image: &Image, caption: &str) -> Result<()> {
+    pub fn set_caption(&self, photo: &Photo, caption: &str) -> Result<()> {
         self.act(
             reqwest::Method::PATCH,
-            &image.href,
+            &photo.href,
             Some(&serde_json::json!({ "caption": caption })),
         )
     }
 
-    /// `ids` to the end of album `to`, or of a new album titled `title`.
-    pub fn move_images(
-        &self,
-        me: &Me,
-        ids: &[String],
-        to: Option<&str>,
-        title: &str,
-    ) -> Result<Moved> {
-        self.write(
+    /// Lists `ids` at the end of `album`, and takes them out of `from`.
+    pub fn move_photos(&self, album: &Album, ids: &[String], from: Option<&str>) -> Result<()> {
+        self.act(
             reqwest::Method::POST,
-            &me.links.move_images,
-            &serde_json::json!({ "ids": ids, "to": to, "title": title }),
+            &album.add,
+            Some(&serde_json::json!({ "ids": ids, "from": from })),
         )
     }
 
-    /// The ids actually deleted.
-    pub fn delete_images(&self, me: &Me, ids: &[String]) -> Result<Vec<String>> {
-        #[derive(Deserialize)]
-        #[cfg_attr(test, derive(Serialize))]
-        struct Deleted {
-            deleted: Vec<String>,
-        }
-        let d: Deleted = self.write(
+    /// Takes `ids` out of `album`. They stay in the library.
+    pub fn take_out(&self, album: &Album, ids: &[String]) -> Result<()> {
+        self.act(
             reqwest::Method::POST,
-            &me.links.delete,
+            &album.remove,
+            Some(&serde_json::json!({ "ids": ids })),
+        )
+    }
+
+    /// Puts `ids` in the trash: the ids that went.
+    pub fn trash(&self, me: &Me, ids: &[String]) -> Result<Vec<String>> {
+        let gone: Ids = self.write(
+            reqwest::Method::POST,
+            &me.links.trash,
             &serde_json::json!({ "ids": ids }),
         )?;
-        Ok(d.deleted)
+        Ok(gone.ids)
+    }
+
+    /// A link to `photo` alone, which answers whether or not an album of it
+    /// is private.
+    pub fn share(&self, photo: &Photo) -> Result<Share> {
+        self.write(reqwest::Method::POST, &photo.shares, &serde_json::json!({}))
     }
 
     /// A file the server named (a thumbnail, a display copy), whole: what
@@ -857,11 +914,22 @@ impl Client {
 
     // Uploads: the browser's uploader's requests.
 
-    pub fn begin(&self, uploads: &str, files: &[Declared], as_recorded: bool) -> Result<Batch> {
+    pub fn begin(&self, me: &Me, into: &Into, files: &[Declared]) -> Result<Batch> {
+        #[derive(Serialize)]
+        struct Declares<'a> {
+            source: &'static str,
+            #[serde(flatten)]
+            into: &'a Into,
+            files: &'a [Declared],
+        }
         self.write(
             reqwest::Method::POST,
-            uploads,
-            &serde_json::json!({ "files": files, "as_recorded": as_recorded }),
+            &me.links.uploads,
+            &Declares {
+                source: "app",
+                into,
+                files,
+            },
         )
     }
 
@@ -914,9 +982,9 @@ impl Client {
             (
                 200,
                 FinishAnswer {
-                    image: Some(made), ..
+                    photo: Some(made), ..
                 },
-            ) => Ok(Finished::Image(made.id)),
+            ) => Ok(Finished::Photo(made.id)),
             (
                 409,
                 FinishAnswer {
@@ -942,11 +1010,11 @@ impl Client {
     pub(crate) fn open_changes(
         &self,
         me: &Me,
-        seen: Option<&str>,
+        seen: Option<i64>,
     ) -> Result<reqwest::blocking::Response> {
         let mut url = self.url(&me.links.changes)?;
         if let Some(seen) = seen {
-            url.query_pairs_mut().append_pair("seen", seen);
+            url.query_pairs_mut().append_pair("seen", &seen.to_string());
         }
         let path = match url.query() {
             Some(query) => format!("{}?{query}", url.path()),
@@ -1036,13 +1104,14 @@ mod tests {
         agrees::<Me>("me", &[]);
         agrees::<Albums>("albums", &[]);
         agrees::<AlbumDetail>("album", &[]);
-        agrees::<ImageDetail>("image", &[]);
+        agrees::<PhotoDetail>("photo", &[]);
         agrees::<NewAlbum>("made-album", &[]);
-        agrees::<Moved>("moved", &[]);
+        agrees::<Share>("share", &[]);
+        agrees::<Ids>("ids", &[]);
         agrees::<Batch>("begun", &[]);
         agrees::<UploadState>("upload-status", &[]);
         agrees::<FinishAnswer>("finished", &[".received", ".error"]);
-        agrees::<FinishAnswer>("incomplete", &[".image"]);
+        agrees::<FinishAnswer>("incomplete", &[".photo"]);
         agrees::<crate::changes::Change>("change", &[]);
     }
 
@@ -1119,25 +1188,38 @@ mod tests {
 
     #[test]
     fn answers_from_a_newer_server_still_read() {
-        let image: Image = serde_json::from_value(serde_json::json!({
+        let photo: Photo = serde_json::from_value(serde_json::json!({
             "id": "abc", "status": "sideways", "something_new": [1, 2]
         }))
         .unwrap();
-        assert_eq!(image.status, Status::Unknown);
-        assert_eq!(image.id, "abc");
+        assert_eq!(photo.status, Status::Unknown);
+        assert_eq!(photo.id, "abc");
+    }
+
+    #[test]
+    fn an_album_tells_what_was_sent_into_it_from_what_was_there() {
+        let detail: AlbumDetail = serde_json::from_value(serde_json::json!({
+            "album": { "created_at": 1000 },
+            "photos": [
+                { "id": "before", "added_at": 999 },
+                { "id": "sent", "added_at": 1000 },
+            ],
+        }))
+        .unwrap();
+        let brought: Vec<&str> = detail.brought().map(|p| p.id.as_str()).collect();
+        assert_eq!(brought, ["sent"]);
     }
 
     #[test]
     fn a_video_converted_though_asked_as_recorded_says_so() {
-        let read = |v: serde_json::Value| serde_json::from_value::<Image>(v).unwrap();
+        let read = |v: serde_json::Value| serde_json::from_value::<Photo>(v).unwrap();
         let converted = read(serde_json::json!({
             "kind": "video", "as_recorded": true, "converted_from_recorded": true
         }));
         assert!(converted.converted_note().is_some());
-        // An older server never says, and a kept one has nothing to tell.
-        let older = read(serde_json::json!({ "kind": "video", "as_recorded": true }));
-        assert!(!older.converted_from_recorded);
-        assert!(older.converted_note().is_none());
+        // One kept as asked has nothing to tell.
+        let kept = read(serde_json::json!({ "kind": "video", "as_recorded": true }));
+        assert!(kept.converted_note().is_none());
     }
 
     /// A server answering one request with `body`, on loopback.

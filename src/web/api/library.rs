@@ -1,62 +1,80 @@
-//! An owner's albums and images as JSON: what the app's pages show and do,
-//! as the web UI's album page and viewer do. Every write goes through the
-//! same `Db` call the web UI's action does, which takes the owner and checks
-//! it in the same statement, so an album or image of someone else's is not
-//! found, as everywhere else.
+//! A library as JSON: its photos, albums and shares, as the web UI's pages
+//! show and change them. Every read and write goes through the `Db` call the
+//! web UI's does, which checks in the same statement that whoever asks is in
+//! the library, so what is in another is not found, as everywhere else.
 //!
 //! ```text
-//! GET    /api/albums                    → {albums: [album], usage: {images, bytes}}
-//! GET    /api/albums/{id}               → {album, images: [image], views}
+//! GET    /api/library?since=N           → {change, more, photos, albums, shares, gone}
+//! GET    /api/photos?after=…            → {photos: [photo], next?}
+//! POST   /api/photos/known              {sha256: [hex]} → {known: {hex: photo id}}
+//! POST   /api/photos/trash              {ids} → {ids}
+//! POST   /api/photos/restore            {ids} → {ids}
+//! POST   /api/photos/purge              {ids} → {ids}
+//! GET    /api/photos/{id}               → {photo, files, albums, shares, views}
+//! PATCH  /api/photos/{id}               {caption} → 204
+//! POST   /api/photos/{id}/shares        {metadata?, originals?} → share
+//! GET    /api/albums                    → {albums: [album], usage: {photos, bytes}}
+//! GET    /api/albums/{id}               → {album, photos: [photo], shares, views}
 //! PATCH  /api/albums/{id}               {title?, description?, private?, accepts_hearts?} → 204
-//! DELETE /api/albums/{id}                → 204
-//! PUT    /api/albums/{id}/order          {ids} → 204
-//! PUT    /api/albums/{id}/cover          {image: id | null} → 204
-//! GET    /api/images/{id}               → {image, views}
-//! PATCH  /api/images/{id}               {caption} → 204
-//! POST   /api/images/move                {ids, to?: id, title?} → {moved, album}
-//! POST   /api/images/delete              {ids} → {deleted}
+//! DELETE /api/albums/{id}               → 204
+//! PUT    /api/albums/{id}/order         {ids} → 204
+//! PUT    /api/albums/{id}/cover         {photo} → 204
+//! POST   /api/albums/{id}/photos        {ids, from?} → {count}
+//! POST   /api/albums/{id}/photos/remove {ids} → {count}
+//! POST   /api/albums/{id}/shares        {metadata?, originals?} → share
+//! PATCH  /api/shares/{id}               {metadata?, originals?} → share
+//! DELETE /api/shares/{id}               → 204
 //! ```
 //!
-//! An answer names every address that follows from it (`href`, `uploads`,
-//! `reorder`, `set_cover`, `thumb`, `display`, `poster`, `file`), relative to the
-//! app's own, and `/api/me` names the rest; share links are
-//! absolute, on the public address. A thumbnail or file of a private album
-//! is fetched with the bearer token like anything else.
+//! An answer names every address that follows from it (`href`, `thumb`,
+//! `file`), relative to the app's own, and `/api/me` names the rest; what is
+//! to be shared is absolute, on the public address. A photo's copies and
+//! files are fetched with the bearer token like anything else.
+//!
+//! `/api/library` is how a client keeps a copy of a library: everything that
+//! has changed since the number it has, each thing as it is now, and the ids
+//! of what has gone. Asked again from the `change` it answered until there is
+//! no `more`, it leaves the client with what reading it all from 0 would.
+
+use std::collections::HashMap;
 
 use axum::Json;
-use axum::extract::{Extension, Path, State};
+use axum::extract::{Extension, Path, Query, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use serde::Deserialize;
 
 use crate::auth::session::Session;
-use crate::db::{AlbumEdit, Image, Status, TEXT_MAX, TITLE_MAX, cut};
+use crate::db::{Album, AlbumEdit, File, Photo, Share, Status, TEXT_MAX, TITLE_MAX, Target, cut};
 use crate::error::{AppError, AppResult};
 use crate::views::{Stats, Totals};
-use crate::web::routes::_signed_in::_writer::images::id as viewer;
-use crate::web::routes::albums::id::owned;
+use crate::web::paths::Copies;
+use crate::web::routes::_signed_in::_writer::photos::id as photo;
 use crate::web::{AppState, paths};
 
 use super::answers::{
-    AlbumAnswer, AlbumOut, Albums, Deleted, ImageAnswer, ImageOut, Moved, TotalsOut, Usage,
+    AlbumAnswer, AlbumOut, Albums, Count, FileOut, GoneOut, Ids, Known, LibraryAlbum,
+    LibraryAnswer, LibraryPhoto, PhotoAnswer, PhotoOut, Photos, ShareOut, TotalsOut, Usage,
     ViewsOut,
 };
 
+/// Photos in one answer to `/api/photos`.
+const PAGE: u32 = 200;
+
 impl AlbumOut {
-    fn new(
-        state: &AppState,
-        a: crate::db::Album,
-        count: u64,
-        bytes: u64,
-        cover: Option<&Image>,
-    ) -> Self {
+    fn new(state: &AppState, a: Album, count: u64, bytes: u64, cover: Option<&Photo>) -> Self {
+        let href = paths::api_album(&a.id);
         Self {
-            href: paths::api_album(&a.id),
-            uploads: paths::api_uploads(&a.id),
-            reorder: paths::api_album_order(&a.id),
-            set_cover: paths::api_album_cover(&a.id),
-            share: paths::absolute(&state.config.public_url, &paths::public_album(&a.id)),
-            thumb: cover.map(|i| paths::thumb(&i.id)),
+            reorder: format!("{href}/order"),
+            set_cover: format!("{href}/cover"),
+            add: format!("{href}/photos"),
+            remove: format!("{href}/photos/remove"),
+            shares: format!("{href}/shares"),
+            href,
+            share: a
+                .open()
+                .map(|id| paths::absolute(&state.config.public_url, &paths::shared_album(id))),
+            thumb: cover.map(|p| Copies::Library.thumb(p)),
             id: a.id,
             title: a.title,
             description: a.description,
@@ -72,52 +90,88 @@ impl AlbumOut {
     }
 }
 
-impl ImageOut {
-    fn new(state: &AppState, i: Image) -> Self {
-        let file = paths::original(&i.id, i.kind.ext());
-        let display = if i.is_video() {
-            crate::web::public::clip::clip(&i).src
-        } else if i.display {
-            paths::display_image(&i.id)
-        } else {
-            file.clone()
-        };
+impl PhotoOut {
+    /// `share` is the one its links are for.
+    fn new(state: &AppState, p: Photo, share: Option<&Share>) -> Self {
+        let copies = Copies::Library;
+        let ready = p.ready();
+        let href = paths::api_photo(&p.id);
         Self {
-            share: viewer::links(&state.config.public_url, &i),
-            href: paths::api_image(&i.id),
-            set_effect: (!i.is_video() && !i.animated && i.status == Status::Ready)
-                .then(|| paths::effect(&i.id)),
-            thumb: paths::thumb(&i.id),
-            poster: i.is_video().then(|| paths::preview(&i.id)),
-            display,
-            file,
-            kind: if i.is_video() { "video" } else { "picture" }.into(),
-            ext: i.kind.ext().into(),
-            progress: (i.status == Status::Processing)
-                .then(|| state.uploads.jobs.progress(&i.id).unwrap_or(0)),
-            failure: i.failure.map(|f| f.key().into()),
-            status: match i.status {
+            links: share
+                .filter(|_| ready)
+                .map(|share| photo::links(&state.config.public_url, share, &p)),
+            set_effect: (!p.is_video() && !p.animated && ready).then(|| paths::effect(&p.id)),
+            thumb: ready.then(|| copies.thumb(&p)),
+            poster: (ready && p.is_video()).then(|| copies.preview(&p)),
+            display: ready.then(|| copies.shown(&p)),
+            clean: ready.then(|| copies.clean(&p)),
+            shares: format!("{href}/shares"),
+            href,
+            kind: if p.is_video() { "video" } else { "picture" }.into(),
+            ext: p.kind.ext().into(),
+            progress: (p.status == Status::Processing)
+                .then(|| state.uploads.jobs.progress(&p.id).unwrap_or(0)),
+            failure: p.failure.map(|f| f.key().into()),
+            status: match p.status {
                 Status::Ready => "ready",
                 Status::Processing => "processing",
                 Status::Failed => "failed",
             }
             .into(),
-            id: i.id,
-            album: i.album,
-            name: i.name,
-            caption: i.caption,
-            effect: i.look.effect,
-            dot_size: i.look.dot_size,
-            tweaks: i.look.tweaks,
-            width: i.width,
-            height: i.height,
-            bytes: i.bytes,
-            animated: i.animated,
-            duration_ms: i.duration_ms,
-            audio: i.audio,
-            as_recorded: i.as_recorded,
-            converted_from_recorded: i.converted_from_recorded,
-            created_at: i.created_at,
+            id: p.id,
+            name: p.name,
+            caption: p.caption,
+            effect: p.look.effect,
+            dot_size: p.look.dot_size,
+            tweaks: p.look.tweaks,
+            width: p.width,
+            height: p.height,
+            bytes: p.bytes,
+            animated: p.animated,
+            duration_ms: p.duration_ms,
+            audio: p.audio,
+            as_recorded: p.as_recorded,
+            converted_from_recorded: p.converted_from_recorded,
+            details: p.said,
+            at: p.at,
+            added_at: p.added_at,
+            trashed_at: p.trashed_at,
+        }
+    }
+}
+
+impl From<File> for FileOut {
+    fn from(f: File) -> Self {
+        Self {
+            href: paths::file(&f.id),
+            id: f.id,
+            role: f.role,
+            format: f.format.name().into(),
+            name: f.name,
+            folder: f.folder,
+            bytes: f.bytes,
+            sha256: crate::hex::encode(&f.sha256),
+            replaces: f.replaces,
+            added_at: f.added_at,
+        }
+    }
+}
+
+impl ShareOut {
+    fn new(state: &AppState, s: Share) -> Self {
+        let (album, photo, page) = match s.target {
+            Target::Album(id) => (Some(id), None, paths::shared_album(&s.id)),
+            Target::Photo(id) => (None, Some(id), paths::shared_photo(&s.id)),
+        };
+        Self {
+            href: paths::api_share(&s.id),
+            url: paths::absolute(&state.config.public_url, &page),
+            id: s.id,
+            album,
+            photo,
+            metadata: s.metadata,
+            originals: s.originals,
+            created_at: s.created_at,
         }
     }
 }
@@ -143,25 +197,132 @@ impl From<Stats> for ViewsOut {
     }
 }
 
-async fn views(state: &AppState, target: &str) -> AppResult<ViewsOut> {
+async fn views(state: &AppState, session: &Session, of: Target) -> AppResult<ViewsOut> {
     let since = crate::views::today() - crate::views::RECENT_DAYS + 1;
-    Ok(state.db.view_stats(target, since).await?.into())
+    let stats = state.db.view_stats(session.user_id, of, since).await?;
+    Ok(stats.into())
+}
+
+/// 204 for a change made, and not found for one that is not theirs to make.
+fn made(changed: bool) -> AppResult<StatusCode> {
+    if changed {
+        Ok(StatusCode::NO_CONTENT)
+    } else {
+        Err(AppError::NotFound)
+    }
+}
+
+#[derive(Deserialize)]
+pub struct Since {
+    #[serde(default)]
+    since: i64,
+}
+
+pub async fn library(
+    State(state): State<AppState>,
+    Extension(session): Extension<Session>,
+    Query(Since { since }): Query<Since>,
+) -> AppResult<Json<LibraryAnswer>> {
+    let since = state
+        .db
+        .since(session.user_id, &session.library, since)
+        .await?
+        .ok_or(AppError::NotFound)?;
+    let mut files: HashMap<String, Vec<FileOut>> = HashMap::new();
+    for file in since.files {
+        files
+            .entry(file.photo.clone())
+            .or_default()
+            .push(file.into());
+    }
+    let photos = since.photos.into_iter().map(|p| LibraryPhoto {
+        files: files.remove(&p.id).unwrap_or_default(),
+        photo: PhotoOut::new(&state, p, None),
+    });
+    let albums = since.albums.into_iter().map(|(a, photos)| LibraryAlbum {
+        href: paths::api_album(&a.id),
+        id: a.id,
+        title: a.title,
+        description: a.description,
+        private: a.private,
+        accepts_hearts: a.accepts_hearts,
+        hearts: a.hearts,
+        cover: a.cover,
+        created_at: a.created_at,
+        updated_at: a.updated_at,
+        photos,
+    });
+    let gone = since.gone.into_iter().map(|g| GoneOut {
+        kind: g.kind,
+        id: g.id,
+    });
+    Ok(Json(LibraryAnswer {
+        change: since.change,
+        more: since.more,
+        photos: photos.collect(),
+        albums: albums.collect(),
+        shares: since
+            .shares
+            .into_iter()
+            .map(|s| ShareOut::new(&state, s))
+            .collect(),
+        gone: gone.collect(),
+    }))
+}
+
+#[derive(Deserialize)]
+pub struct After {
+    /// The last photo a client has, as `next` wrote it.
+    after: Option<String>,
+}
+
+/// The newest first. The next of them are at `next`, for as long as there
+/// are any.
+pub async fn photos(
+    State(state): State<AppState>,
+    Extension(session): Extension<Session>,
+    Query(After { after }): Query<After>,
+) -> AppResult<Json<Photos>> {
+    let after = match &after {
+        Some(after) => {
+            let read = after
+                .split_once('.')
+                .and_then(|(at, id)| Some((at.parse().ok()?, id.to_string())));
+            Some(read.ok_or_else(|| AppError::BadRequest("after is not one of these".into()))?)
+        }
+        None => None,
+    };
+    let photos = state
+        .db
+        .library_photos(session.user_id, &session.library, after, PAGE)
+        .await?;
+    let next = photos
+        .last()
+        .filter(|_| photos.len() == PAGE as usize)
+        .map(|p| format!("{}?after={}.{}", paths::API_PHOTOS, p.at, p.id));
+    Ok(Json(Photos {
+        photos: photos
+            .into_iter()
+            .map(|p| PhotoOut::new(&state, p, None))
+            .collect(),
+        next,
+    }))
 }
 
 pub async fn albums(
     State(state): State<AppState>,
     Extension(session): Extension<Session>,
 ) -> AppResult<Json<Albums>> {
-    let cards = state.db.cards(&session.username).await?;
-    let usage = state.db.usage(&session.username).await?;
-    let albums: Vec<AlbumOut> = cards
+    let cards = state.db.cards(session.user_id, &session.library).await?;
+    let usage = state.db.usage(session.user_id, &session.library).await?;
+    let albums = cards
         .into_iter()
         .map(|c| AlbumOut::new(&state, c.album, c.count, c.bytes, c.cover.as_ref()))
         .collect();
     Ok(Json(Albums {
         albums,
         usage: Usage {
-            images: usage.images,
+            photos: usage.photos,
             bytes: usage.bytes,
         },
     }))
@@ -172,25 +333,29 @@ pub async fn album(
     Extension(session): Extension<Session>,
     Path(id): Path<String>,
 ) -> AppResult<Json<AlbumAnswer>> {
-    let album = owned(&state, &session.username, &id).await?;
-    let images = state.db.images(&album.id).await?;
-    let bytes = images.iter().map(|i| i.stored()).sum();
-    let cover = album
-        .cover
-        .as_deref()
-        .and_then(|c| images.iter().find(|i| i.id == c))
-        .or_else(|| images.iter().find(|i| i.ready()))
-        .cloned();
-    let views = views(&state, &album.id).await?;
-    let out = AlbumOut::new(&state, album, images.len() as u64, bytes, cover.as_ref());
-    let images: Vec<ImageOut> = images
-        .into_iter()
-        .map(|i| ImageOut::new(&state, i))
-        .collect();
+    let who = session.user_id;
+    let card = state.db.card(who, &id).await?.ok_or(AppError::NotFound)?;
+    let photos = state.db.album_photos(who, &id).await?;
+    let shares = state.db.shares(who, Target::Album(id.clone())).await?;
+    let open = shares.first().filter(|_| !card.album.private);
     Ok(Json(AlbumAnswer {
-        album: out,
-        images,
-        views,
+        photos: photos
+            .into_iter()
+            .map(|p| PhotoOut::new(&state, p, open))
+            .collect(),
+        shares: shares
+            .iter()
+            .cloned()
+            .map(|s| ShareOut::new(&state, s))
+            .collect(),
+        views: views(&state, &session, Target::Album(id)).await?,
+        album: AlbumOut::new(
+            &state,
+            card.album,
+            card.count,
+            card.bytes,
+            card.cover.as_ref(),
+        ),
     }))
 }
 
@@ -202,34 +367,38 @@ pub async fn edit_album(
 ) -> AppResult<StatusCode> {
     edit.title = edit.title.map(|t| cut(&t, TITLE_MAX));
     edit.description = edit.description.map(|d| cut(&d, TEXT_MAX));
-    if state.db.edit_album(&session.username, &id, edit).await? {
-        Ok(StatusCode::NO_CONTENT)
-    } else {
-        Err(AppError::NotFound)
-    }
+    made(state.db.edit_album(session.user_id, &id, edit).await?)
 }
 
+/// Its photos stay in the library.
 pub async fn delete_album(
     State(state): State<AppState>,
     Extension(session): Extension<Session>,
     Path(id): Path<String>,
 ) -> AppResult<StatusCode> {
-    let images = state
-        .db
-        .delete_album(&session.username, &id)
-        .await?
-        .ok_or(AppError::NotFound)?;
-    let count = images.len();
-    state.uploads.jobs.forget(&images).await;
-    crate::store::discard(&state.store, &state.db, images).await;
-    tracing::info!(album = %id, images = count, "album deleted");
-    Ok(StatusCode::NO_CONTENT)
+    made(state.db.delete_album(session.user_id, &id).await?)
 }
+
+/// More photos than this in one request is refused: as many as a batch of
+/// uploads.
+const IDS_MAX: usize = 1000;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct Order {
+pub struct Chosen {
     ids: Vec<String>,
+}
+
+impl Chosen {
+    /// The ids, when there are as many as one request may name.
+    fn some(ids: Vec<String>) -> AppResult<Vec<String>> {
+        if ids.is_empty() || ids.len() > IDS_MAX {
+            return Err(AppError::BadRequest(format!(
+                "name between 1 and {IDS_MAX} photos at a time"
+            )));
+        }
+        Ok(ids)
+    }
 }
 
 /// `ids` first, in that order, and the album's others after them as they
@@ -238,55 +407,96 @@ pub async fn order(
     State(state): State<AppState>,
     Extension(session): Extension<Session>,
     Path(id): Path<String>,
-    Json(order): Json<Order>,
+    Json(order): Json<Chosen>,
 ) -> AppResult<StatusCode> {
-    if state.db.reorder(&session.username, &id, order.ids).await? {
-        Ok(StatusCode::NO_CONTENT)
-    } else {
-        Err(AppError::NotFound)
-    }
+    made(state.db.reorder(session.user_id, &id, order.ids).await?)
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Cover {
-    image: String,
+    photo: String,
 }
 
-/// `image`, one of the album's ready images, as its cover.
+/// `photo`, one of those the album lists that there is something to show of,
+/// as its cover.
 pub async fn cover(
     State(state): State<AppState>,
     Extension(session): Extension<Session>,
     Path(id): Path<String>,
     Json(cover): Json<Cover>,
 ) -> AppResult<StatusCode> {
-    if state
-        .db
-        .set_cover(&session.username, &id, &cover.image)
-        .await?
-    {
-        Ok(StatusCode::NO_CONTENT)
-    } else {
-        Err(AppError::NotFound)
-    }
+    made(
+        state
+            .db
+            .set_cover(session.user_id, &id, &cover.photo)
+            .await?,
+    )
 }
 
-pub async fn image(
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Add {
+    ids: Vec<String>,
+    /// The album they are taken out of: a move. Without it they stay in every
+    /// album they are in.
+    #[serde(default)]
+    from: Option<String>,
+}
+
+/// Photos to the end of an album. `count` says how many: fewer when some
+/// were gone meanwhile, or not theirs.
+pub async fn add(
     State(state): State<AppState>,
     Extension(session): Extension<Session>,
     Path(id): Path<String>,
-) -> AppResult<Json<ImageAnswer>> {
-    if !crate::id::valid(&id) {
+    Json(Add { ids, from }): Json<Add>,
+) -> AppResult<Json<Count>> {
+    let ids = Chosen::some(ids)?;
+    let who = session.user_id;
+    if state.db.album(who, &id).await?.is_none() {
         return Err(AppError::NotFound);
     }
-    let (image, album) = state.db.image(&id).await?.ok_or(AppError::NotFound)?;
-    if album.owner != session.username {
+    let count = state.db.add_to_album(who, &id, ids, from).await?;
+    Ok(Json(Count { count }))
+}
+
+/// Photos out of an album, which stay in the library.
+pub async fn remove(
+    State(state): State<AppState>,
+    Extension(session): Extension<Session>,
+    Path(id): Path<String>,
+    Json(Chosen { ids }): Json<Chosen>,
+) -> AppResult<Json<Count>> {
+    let ids = Chosen::some(ids)?;
+    let who = session.user_id;
+    if state.db.album(who, &id).await?.is_none() {
         return Err(AppError::NotFound);
     }
-    let views = views(&state, &image.id).await?;
-    Ok(Json(ImageAnswer {
-        image: ImageOut::new(&state, image),
-        views,
+    let count = state.db.remove_from_album(who, &id, ids).await?;
+    Ok(Json(Count { count }))
+}
+
+pub async fn photo(
+    State(state): State<AppState>,
+    Extension(session): Extension<Session>,
+    Path(id): Path<String>,
+) -> AppResult<Json<PhotoAnswer>> {
+    let who = session.user_id;
+    let photo = state.db.photo(who, &id).await?.ok_or(AppError::NotFound)?;
+    let share = photo::address(&state, &session, &photo, None).await?;
+    let files = state.db.files(who, &id).await?;
+    let albums = state.db.albums_with(who, &id).await?;
+    let shares = state.db.shares(who, Target::Photo(id.clone())).await?;
+    Ok(Json(PhotoAnswer {
+        photo: PhotoOut::new(&state, photo, share.as_ref()),
+        files: files.into_iter().map(FileOut::from).collect(),
+        albums: albums.into_iter().map(|a| a.id).collect(),
+        shares: shares
+            .into_iter()
+            .map(|s| ShareOut::new(&state, s))
+            .collect(),
+        views: views(&state, &session, Target::Photo(id)).await?,
     }))
 }
 
@@ -302,84 +512,143 @@ pub async fn caption(
     Path(id): Path<String>,
     Json(body): Json<Caption>,
 ) -> AppResult<StatusCode> {
-    if state
+    let caption = cut(&body.caption, TEXT_MAX);
+    made(state.db.set_caption(session.user_id, &id, &caption).await?)
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Hashes {
+    sha256: Vec<String>,
+}
+
+/// Which of the files with these SHA-256s the library has, and as which
+/// photos, so that a client sends only the others.
+pub async fn known(
+    State(state): State<AppState>,
+    Extension(session): Extension<Session>,
+    Json(Hashes { sha256 }): Json<Hashes>,
+) -> AppResult<Json<Known>> {
+    if sha256.len() > IDS_MAX {
+        return Err(AppError::BadRequest(format!(
+            "ask of {IDS_MAX} files at a time at most"
+        )));
+    }
+    let hashes: Option<Vec<[u8; 32]>> = sha256.iter().map(|h| crate::hex::decode32(h)).collect();
+    let hashes =
+        hashes.ok_or_else(|| AppError::BadRequest("a SHA-256 is 64 hexadecimal digits".into()))?;
+    let known = state
         .db
-        .set_caption(&session.username, &id, &cut(&body.caption, TEXT_MAX))
+        .known(session.user_id, &session.library, hashes)
+        .await?;
+    Ok(Json(Known {
+        known: known
+            .into_iter()
+            .map(|(hash, photo)| (crate::hex::encode(&hash), photo))
+            .collect(),
+    }))
+}
+
+/// Into the trash, which is emptied of what has been there thirty days.
+pub async fn trash(
+    State(state): State<AppState>,
+    Extension(session): Extension<Session>,
+    Json(Chosen { ids }): Json<Chosen>,
+) -> AppResult<Json<Ids>> {
+    let ids = Chosen::some(ids)?;
+    let ids = state.db.trash(session.user_id, ids, true).await?;
+    Ok(Json(Ids { ids }))
+}
+
+/// Out of the trash, into the albums and shares they were in.
+pub async fn restore(
+    State(state): State<AppState>,
+    Extension(session): Extension<Session>,
+    Json(Chosen { ids }): Json<Chosen>,
+) -> AppResult<Json<Ids>> {
+    let ids = Chosen::some(ids)?;
+    let ids = state.db.trash(session.user_id, ids, false).await?;
+    Ok(Json(Ids { ids }))
+}
+
+/// Deleted for good, those that are in the trash.
+pub async fn purge(
+    State(state): State<AppState>,
+    Extension(session): Extension<Session>,
+    Json(Chosen { ids }): Json<Chosen>,
+) -> AppResult<Json<Ids>> {
+    let ids = Chosen::some(ids)?;
+    let (ids, keys) = state.db.purge(session.user_id, ids).await?;
+    tracing::info!(photos = ids.len(), "photos deleted for good");
+    crate::store::discard(&state.store, &state.db, keys).await;
+    Ok(Json(Ids { ids }))
+}
+
+/// What a share gives beyond the pictures, each as it was when left out.
+#[derive(Deserialize, Default)]
+#[serde(deny_unknown_fields)]
+pub struct Gives {
+    #[serde(default)]
+    metadata: Option<bool>,
+    #[serde(default)]
+    originals: Option<bool>,
+}
+
+async fn share(
+    state: AppState,
+    session: Session,
+    target: Target,
+    gives: Option<Json<Gives>>,
+) -> AppResult<Response> {
+    let Gives {
+        metadata,
+        originals,
+    } = gives.map(|g| g.0).unwrap_or_default();
+    let (metadata, originals) = (metadata.unwrap_or(false), originals.unwrap_or(false));
+    let share = state
+        .db
+        .create_share(session.user_id, target, metadata, originals)
         .await?
-    {
-        Ok(StatusCode::NO_CONTENT)
-    } else {
-        Err(AppError::NotFound)
-    }
+        .ok_or(AppError::NotFound)?;
+    Ok((StatusCode::CREATED, Json(ShareOut::new(&state, share))).into_response())
 }
 
-/// More images than this in one move or delete is refused: as many as a
-/// batch of uploads.
-const IDS_MAX: usize = 1000;
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Move {
-    ids: Vec<String>,
-    /// The album to move them to; a new one, titled `title`, without.
-    #[serde(default)]
-    to: Option<String>,
-    #[serde(default)]
-    title: String,
-}
-
-/// The images to the end of album `to`, or of a new album. `moved` says how
-/// many did: fewer when some were gone meanwhile, or not theirs.
-pub async fn move_images(
+pub async fn share_album(
     State(state): State<AppState>,
     Extension(session): Extension<Session>,
-    Json(m): Json<Move>,
+    Path(id): Path<String>,
+    gives: Option<Json<Gives>>,
 ) -> AppResult<Response> {
-    if m.ids.is_empty() || m.ids.len() > IDS_MAX {
-        return Ok(super::error(
-            StatusCode::BAD_REQUEST,
-            format!("move between 1 and {IDS_MAX} images at a time"),
-        ));
-    }
-    let to = match m.to {
-        Some(to) => owned(&state, &session.username, &to).await?.id,
-        None => {
-            state
-                .db
-                .create_album(&session.username, &cut(&m.title, TITLE_MAX))
-                .await?
-                .id
-        }
-    };
-    let moved = state.db.move_images(&session.username, m.ids, &to).await?;
-    Ok(Json(Moved {
-        moved,
-        href: paths::api_album(&to),
-        album: to,
-    })
-    .into_response())
+    share(state, session, Target::Album(id), gives).await
 }
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Ids {
-    ids: Vec<String>,
-}
-
-/// The ids actually deleted: fewer when some were gone, or not theirs.
-pub async fn delete_images(
+pub async fn share_photo(
     State(state): State<AppState>,
     Extension(session): Extension<Session>,
-    Json(Ids { ids }): Json<Ids>,
+    Path(id): Path<String>,
+    gives: Option<Json<Gives>>,
 ) -> AppResult<Response> {
-    if ids.is_empty() || ids.len() > IDS_MAX {
-        return Ok(super::error(
-            StatusCode::BAD_REQUEST,
-            format!("delete between 1 and {IDS_MAX} images at a time"),
-        ));
-    }
-    let deleted = state.db.delete_images(&session.username, ids).await?;
-    state.uploads.jobs.forget(&deleted).await;
-    crate::store::discard(&state.store, &state.db, deleted.clone()).await;
-    Ok(Json(Deleted { deleted }).into_response())
+    share(state, session, Target::Photo(id), gives).await
+}
+
+pub async fn edit_share(
+    State(state): State<AppState>,
+    Extension(session): Extension<Session>,
+    Path(id): Path<String>,
+    Json(gives): Json<Gives>,
+) -> AppResult<Json<ShareOut>> {
+    let share = state
+        .db
+        .edit_share(session.user_id, &id, gives.metadata, gives.originals)
+        .await?
+        .ok_or(AppError::NotFound)?;
+    Ok(Json(ShareOut::new(&state, share)))
+}
+
+pub async fn end_share(
+    State(state): State<AppState>,
+    Extension(session): Extension<Session>,
+    Path(id): Path<String>,
+) -> AppResult<StatusCode> {
+    made(state.db.end_share(session.user_id, &id).await?.is_some())
 }

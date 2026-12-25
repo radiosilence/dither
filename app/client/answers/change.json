@@ -1,7 +1,7 @@
 {
-  "mine": true,
+  "change": 17,
+  "changed": true,
   "progress": {
-    "i1b2c3d4": 250
-  },
-  "seen": "17"
+    "p1b2c3d4": 250
+  }
 }

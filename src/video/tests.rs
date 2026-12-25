@@ -458,6 +458,43 @@ async fn a_recording_that_states_no_length_is_measured_from_its_packets() {
     assert!((probe.duration - 3.0).abs() < 0.5, "{}", probe.duration);
 }
 
+/// A phone's HEIC is a grid of tiles and is turned by its container, neither
+/// of which every ffmpeg undoes. This one is stored as red and green over blue
+/// and white, to be shown a quarter turn clockwise.
+#[tokio::test]
+async fn a_tiled_heic_comes_out_whole_and_upright() {
+    let Some(tools) = tools().await else { return };
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("tiles.heic");
+    std::fs::write(&path, include_bytes!("tests/tiles.heic")).unwrap();
+    let png = dir.path().join("still.png");
+    tools.still(&path, &png, &never()).await.unwrap();
+    let shown = image::open(&png).unwrap().to_rgb8();
+    assert_eq!(shown.dimensions(), (1280, 1024));
+    // A corner's channels, each as whether it is bright.
+    let corner = |x: u32, y: u32| shown.get_pixel(x, y).0.map(|c| c > 127);
+    assert_eq!(corner(100, 100), [false, false, true], "blue");
+    assert_eq!(corner(1180, 100), [true, false, false], "red");
+    assert_eq!(corner(100, 924), [true, true, true], "white");
+    assert_eq!(corner(1180, 924), [false, true, false], "green");
+}
+
+/// A camera's HEIC can come to more as a PNG than what ffmpeg says to a pipe is
+/// held to.
+#[tokio::test]
+async fn a_large_still_comes_out_whole() {
+    let Some(tools) = tools().await else { return };
+    let dir = tempfile::tempdir().unwrap();
+    let noise = "noise=alls=100,format=yuv422p10le";
+    let one = ["-an", "-frames:v", "1", "-vf", noise, "-c:v", "prores_ks"];
+    let path = clip(dir.path(), "large.mov", 1, "4096x4096", &one);
+    let png = dir.path().join("still.png");
+    tools.still(&path, &png, &never()).await.unwrap();
+    assert!(std::fs::metadata(&png).unwrap().len() > 64 << 20);
+    let bytes = std::fs::read(&png).unwrap();
+    assert!(bytes.ends_with(b"IEND\xae\x42\x60\x82"));
+}
+
 #[tokio::test]
 async fn a_stop_ends_ffmpeg() {
     let Some(tools) = tools().await else { return };

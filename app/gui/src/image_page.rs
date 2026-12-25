@@ -2,7 +2,7 @@
 //! to copy, and what the server knows of it. A video plays in the browser:
 //! GPUI draws no video, so its picture opens the file's page there.
 
-use dither_client::api::{Image, Status, Views, failure};
+use dither_client::api::{Photo, Status, Views, failure};
 use dither_client::effects::{Effect, Look as Drawn, Pattern, Screen, Tweaks};
 use dither_client::upload::{clock, human};
 use koan_kit::app::*;
@@ -92,14 +92,14 @@ pub struct ImagePage {
     poll: Option<Task<()>>,
     /// Deleted here: the picture as it was, drawn while the page slides
     /// away once the deletion is read back, rather than its absence.
-    leaving: Option<(Image, Option<Views>)>,
+    leaving: Option<(Photo, Option<Views>)>,
     _watch: Vec<Subscription>,
 }
 
 impl ImagePage {
     /// Reads the picture again from the server: it is showing once more.
     pub fn reload(&self, cx: &mut App) {
-        read_image(&self.library, &self.album, &self.id, cx);
+        read_photo(&self.library, &self.album, &self.id, cx);
     }
 
     pub fn new(album: String, id: String, cx: &mut Context<Self>) -> Self {
@@ -109,7 +109,7 @@ impl ImagePage {
             cx.observe(&pictures(cx), |_, _, cx| cx.notify()),
             cx.observe(&outbound(cx), |_, _, cx| cx.notify()),
         ];
-        read_image(&library, &album, &id, cx);
+        read_photo(&library, &album, &id, cx);
         Self {
             album,
             id,
@@ -128,12 +128,12 @@ impl ImagePage {
     /// The path of its thumbnail, once it has one.
     pub fn thumb(&self, cx: &App) -> Option<String> {
         let lib = self.library.read(cx);
-        let here = lib.images.get(&self.id).map(|d| &d.image);
+        let here = lib.photos.get(&self.id).map(|d| &d.photo);
         let image = here.or_else(|| {
             let album = lib.details.get(&self.album)?;
-            album.images.iter().find(|i| i.id == self.id)
+            album.photos.iter().find(|i| i.id == self.id)
         })?;
-        Some(image.thumb.clone())
+        image.thumb.clone()
     }
 
     /// Holds the picture as it shows now, to draw while the page slides
@@ -141,12 +141,12 @@ impl ImagePage {
     fn leave(&mut self, cx: &App) {
         let lib = self.library.read(cx);
         self.leaving = lib
-            .images
+            .photos
             .get(&self.id)
-            .map(|d| (d.image.clone(), Some(d.views.clone())))
+            .map(|d| (d.photo.clone(), Some(d.views.clone())))
             .or_else(|| {
                 let album = lib.details.get(&self.album)?;
-                let image = album.images.iter().find(|i| i.id == self.id)?;
+                let image = album.photos.iter().find(|i| i.id == self.id)?;
                 Some((image.clone(), None))
             });
     }
@@ -182,7 +182,7 @@ impl ImagePage {
 
     /// Sending it on to another app: its page's address, and its file
     /// once the server has made it, with the file's fetch while it runs.
-    fn share(&self, image: &Image, look: &Look, cx: &mut Context<Self>) -> Option<AnyElement> {
+    fn share(&self, image: &Photo, look: &Look, cx: &mut Context<Self>) -> Option<AnyElement> {
         if !SHARES || image.status == Status::Failed {
             return None;
         }
@@ -205,12 +205,14 @@ impl ImagePage {
                     .into_any_element(),
             );
         }
-        let link = image.share.page.clone();
-        let link_button = Button::new("share-link", ButtonKind::Bordered)
-            .icon(Icon::Share)
-            .label("share link")
-            .on_click(move |_, _, cx| share_out::link(&link, cx))
-            .into_any_element();
+        let link_button = image.links.as_ref().map(|links| {
+            let link = links.page.clone();
+            Button::new("share-link", ButtonKind::Bordered)
+                .icon(Icon::Share)
+                .label("share link")
+                .on_click(move |_, _, cx| share_out::link(&link, cx))
+                .into_any_element()
+        });
         let ready = share_out::has_file(image);
         let file = image.clone();
         let file_button = Button::new("share-file", ButtonKind::Prominent)
@@ -223,7 +225,10 @@ impl ImagePage {
             .disabled(!ready)
             .on_click(move |_, _, cx| share_out::file(&file, cx))
             .into_any_element();
-        Some(form_buttons(vec![file_button, link_button], look))
+        Some(form_buttons(
+            std::iter::once(file_button).chain(link_button).collect(),
+            look,
+        ))
     }
 
     /// The pictures before and after this one in its album's order.
@@ -231,7 +236,7 @@ impl ImagePage {
         let Some(album) = self.library.read(cx).details.get(&self.album) else {
             return (None, None, 0, 0);
         };
-        let ids: Vec<&String> = album.images.iter().map(|i| &i.id).collect();
+        let ids: Vec<&String> = album.photos.iter().map(|i| &i.id).collect();
         let Some(at) = ids.iter().position(|id| **id == self.id) else {
             return (None, None, 0, ids.len());
         };
@@ -285,7 +290,7 @@ impl ImagePage {
     /// The caption's field, made once the picture has been read.
     fn caption(
         &mut self,
-        image: &Image,
+        image: &Photo,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Entity<FieldState> {
@@ -325,12 +330,13 @@ impl ImagePage {
 
     fn effects(
         &self,
-        image: &Image,
+        image: &Photo,
         look: &Look,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let url = image.set_effect.clone()?;
+        let thumb = image.thumb.as_deref()?;
         let saved = image.look();
         let drawn = self.preview.unwrap_or(saved);
         let effect = drawn.effect;
@@ -360,7 +366,7 @@ impl ImagePage {
                     sample
                 };
                 let cover = pictures(cx)
-                    .update(cx, |p, cx| p.art(&image.thumb, pixels, true, sample, cx))
+                    .update(cx, |p, cx| p.art(thumb, pixels, true, sample, cx))
                     .cover;
                 let choose = cx.listener(move |page: &mut Self, _: &ClickEvent, _, cx| {
                     let look = Drawn {
@@ -537,13 +543,13 @@ impl ImagePage {
                             cx,
                             move |s| s.client.set_effect(&url, drawn),
                             move |lib, (), cx| {
-                                if let Some(detail) = lib.images.get_mut(&id) {
-                                    detail.image.set_look(drawn);
+                                if let Some(detail) = lib.photos.get_mut(&id) {
+                                    detail.photo.set_look(drawn);
                                 }
                                 if let Some(image) = lib
                                     .details
                                     .get_mut(&album)
-                                    .and_then(|a| a.images.iter_mut().find(|i| i.id == id))
+                                    .and_then(|a| a.photos.iter_mut().find(|i| i.id == id))
                                 {
                                     image.set_look(drawn);
                                 }
@@ -601,7 +607,7 @@ impl ImagePage {
 
     fn picture(
         &self,
-        image: &Image,
+        image: &Photo,
         look: &Look,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -619,7 +625,6 @@ impl ImagePage {
             width: whole(w * scale),
             height: whole(h * scale),
         };
-        let path = image.still();
         // The thumbnail, kept from the album's page, stands in while the
         // large copy comes, so the picture is there at once and sharpens.
         let mut drawn = self.preview.unwrap_or_else(|| image.look());
@@ -627,11 +632,24 @@ impl ImagePage {
             drawn = Drawn::default();
         }
         let pixels = (f32::from(shown.width.max(shown.height)) * factor).round() as u32;
-        let mut cover = pictures(cx)
-            .update(cx, |p, cx| p.art(path, pixels, false, drawn, cx))
-            .cover;
+        let mut cover = match image.still() {
+            Some(path) => {
+                pictures(cx)
+                    .update(cx, |p, cx| p.art(path, pixels, false, drawn, cx))
+                    .cover
+            }
+            None if image.status == Status::Failed => CoverArt::Missing,
+            None => CoverArt::Loading,
+        };
         if matches!(cover, CoverArt::Loading | CoverArt::Missing) && image.status == Status::Ready {
-            let thumb = art(Some(&image.thumb), look.spaced(STAND_IN), false, window, cx).cover;
+            let thumb = art(
+                image.thumb.as_deref(),
+                look.spaced(STAND_IN),
+                false,
+                window,
+                cx,
+            )
+            .cover;
             if matches!(thumb, CoverArt::Image(_)) || matches!(cover, CoverArt::Loading) {
                 cover = thumb;
             }
@@ -650,9 +668,9 @@ impl ImagePage {
             }
         }
         let picture = Cover::sized(cover, shown).id("picture");
-        let file = image.share.file.clone();
+        let file = image.links.as_ref().map(|l| l.file.clone());
         let mut picture = div().id("picture-frame").child(picture);
-        if image.is_video() && image.status == Status::Ready {
+        if let Some(file) = file.filter(|_| image.is_video() && image.status == Status::Ready) {
             picture = picture
                 .cursor_pointer()
                 .on_click(move |_, _, cx| cx.open_url(&file));
@@ -682,20 +700,20 @@ impl Render for ImagePage {
         // Drawn from its album at once while the picture is read, its views
         // waiting on that.
         let read = lib
-            .images
+            .photos
             .get(&self.id)
             .cloned()
-            .map(|d| (d.image, Some(d.views)));
+            .map(|d| (d.photo, Some(d.views)));
         let held = || {
             let album = lib.details.get(&self.album)?;
-            let image = album.images.iter().find(|i| i.id == self.id)?;
+            let image = album.photos.iter().find(|i| i.id == self.id)?;
             Some((image.clone(), None))
         };
-        let Some((image, views)) = read.or_else(held).or_else(|| self.leaving.clone()) else {
+        let Some((mut image, views)) = read.or_else(held).or_else(|| self.leaving.clone()) else {
             let gone = lib
                 .details
                 .get(&self.album)
-                .is_some_and(|a| !a.images.iter().any(|i| i.id == self.id));
+                .is_some_and(|a| !a.photos.iter().any(|i| i.id == self.id));
             if !gone {
                 return crate::albums::waiting("picture-waiting", "reading the picture", &look);
             }
@@ -710,6 +728,10 @@ impl Render for ImagePage {
                 )
                 .into_any_element();
         };
+        // Read by itself it names its own link; its album's reaches it too.
+        if image.links.is_none() {
+            image.links = held().and_then(|(image, _)| image.links);
+        }
         let title = if image.caption.trim().is_empty() {
             image.name.clone()
         } else {
@@ -734,7 +756,11 @@ impl Render for ImagePage {
         let caption = self.caption(&image, window, cx);
         if image.is_video() && image.status == Status::Ready {
             status = Some((
-                "videos play in the browser: click it to open".into(),
+                if image.links.is_some() {
+                    "videos play in the browser: click it to open".into()
+                } else {
+                    "videos play in the browser: make a link to open it".into()
+                },
                 Tone::Muted,
             ));
         }
@@ -814,13 +840,27 @@ impl Render for ImagePage {
                 text.to_string(),
             ))
         };
-        let links = FormSection::titled("links")
-            .row(link("page", &image.share.page))
-            .row(link("file", &image.share.file))
-            .row(link("markdown", &image.share.markdown))
-            .row(link("bbcode", &image.share.bbcode))
-            .row(link("html", &image.share.html))
-            .footer("anyone with a link can see it, even in a private album");
+        let links = FormSection::titled("links");
+        let links = if let Some(to) = &image.links {
+            links
+                .row(link("page", &to.page))
+                .row(link("file", &to.file))
+                .row(link("markdown", &to.markdown))
+                .row(link("bbcode", &to.bbcode))
+                .row(link("html", &to.html))
+                .footer("anyone with a link can see it")
+        } else {
+            let id = self.id.clone();
+            let make = Button::new("make-link", ButtonKind::Bordered)
+                .label("make a link")
+                .disabled(!writes || image.status != Status::Ready)
+                .on_click(move |_, _, cx| {
+                    library(cx).update(cx, |lib, cx| lib.share_photo(&id, cx));
+                });
+            links
+                .row(FormRow::new("").control(make))
+                .footer("only you can see it. anyone with a link could, even in a private album")
+        };
         let mut form = Form::new("image-form").section(head);
         if writes {
             form = form.section(
@@ -866,9 +906,13 @@ impl Render for ImagePage {
                                                 verb: "delete".into(),
                                                 destructive: true,
                                                 lines: vec![
-                                                    "it and its links go from the server".into(),
+                                                    "it goes to the trash, and its links stop"
+                                                        .into(),
                                                 ],
-                                                note: Some("this can't be undone".into()),
+                                                note: Some(
+                                                    "it can be put back from the web for 30 days"
+                                                        .into(),
+                                                ),
                                             },
                                             window,
                                             cx,
@@ -895,7 +939,7 @@ impl Render for ImagePage {
                                                 // and only from its own page: another may be
                                                 // showing by then.
                                                 library(cx).update(cx, |lib, cx| {
-                                                    lib.delete_images(
+                                                    lib.trash_photos(
                                                         ids,
                                                         cx,
                                                         move |cx| {
@@ -948,17 +992,17 @@ impl Render for ImagePage {
 }
 
 /// Asks the server for picture `id` in `album`.
-fn read_image(library: &Entity<Library>, album: &str, id: &str, cx: &mut App) {
+fn read_photo(library: &Entity<Library>, album: &str, id: &str, cx: &mut App) {
     library.update(cx, |lib, cx| {
         let href = lib
-            .images
+            .photos
             .get(id)
-            .map(|d| d.image.href.clone())
+            .map(|d| d.photo.href.clone())
             .or_else(|| {
                 let album = lib.details.get(album)?;
-                Some(album.images.iter().find(|i| i.id == id)?.href.clone())
+                Some(album.photos.iter().find(|i| i.id == id)?.href.clone())
             })
-            .unwrap_or_else(|| format!("/api/images/{id}"));
-        lib.read_image(&href, cx);
+            .unwrap_or_else(|| format!("/api/photos/{id}"));
+        lib.read_photo(&href, cx);
     });
 }

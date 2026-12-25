@@ -1,14 +1,15 @@
 # dïther's app
 
-A native client for macOS, Linux, iOS and iPadOS. It does what the web UI does,
-and converts files before sending them:
+A native client for macOS, Linux, iOS and iPadOS, for albums: making, filling,
+arranging and sharing them. The whole library by date, the trash and a link's
+terms are on the web.
 
-- HEIC and AVIF become JPEG, since the server refuses them.
-- Videos are converted to the form the server would make, so it does not encode
-  them again. This needs ffmpeg on the computer and can be turned off in Settings;
-  without it, the server converts them.
+Files are sent as they are. A raw, its JPEG and their `.xmp` in one folder are one
+photo. Settings can have a video converted on the computer first, with ffmpeg, to
+the copy the server would make to play: a slow server then has less to do, but it
+never has the original, so it is off unless turned on.
 
-`client` is the API, uploads and conversions, with no UI. `gui` is the window,
+`client` is the API and uploads, with no UI. `gui` is the window,
 built with [koan-kit](https://github.com/radiosilence/koan/tree/main/crates/koan-kit)
 on GPUI. `ios` holds the Xcode project and the share extension.
 
@@ -98,10 +99,9 @@ optional, and save making a certificate on each run.
 
 ### How it differs on iOS
 
-- There is no ffmpeg, so the app converts no videos.
 - Photos are chosen in Apple's picker, which runs outside the app, so it asks for
-  no access to the library. Photos supplies JPEG and H.264 copies, or the originals
-  when videos are kept as recorded.
+  no access to the library. It hands over originals, or the JPEG and H.264 copies
+  Photos makes where Settings asks for smaller copies, since there is no ffmpeg.
 - "Share → dïther" copies what it is handed into the `group.cc.blit.dither` app
   group and opens the app at it (`dither://shared/<share>`), or says to open it
   where iOS will not. The app makes the share an untitled album and starts
@@ -110,18 +110,20 @@ optional, and save making a certificate on each run.
   or a description for several, or one of your albums, newest first, with a
   caption for one thing. Post lands on the new album, and on the picture or video
   once it is up when it is the only one; into one of your albums, what was sent
-  moves there once it is all up. Discard, after asking, stops the uploads and
-  deletes the album. A share stays in the app group, marked with its album and
+  moves there once it is all up. Discard, after asking, stops the uploads, deletes
+  the album and puts what was sent in the trash, except what the library already
+  had. A share stays in the app group, marked with its album and
   what it was posted as, until it is posted, so one iOS stopped halfway goes on at
   the next launch, or opens "new post" again if it was not posted; so does one
   that arrived while signed out. An album not posted yet says "finish posting".
 - While anything is being sent the app holds a background task, so leaving it does
   not stop an upload at once; iOS ends it after a while, and the rest goes when the
   app is next in front.
-- A picture or video's page has "share", which hands its page's address and its
-  file (a picture as it was sent, a JPEG or PNG, which apps post as a photo; a video's MP4, fetched when asked, with its progress and
-  a stop) to the share sheet, so an app that posts links gets the address and one
-  that posts media the file; a fetch that fails, takes over five minutes or is
+- A picture or video's page has "share", which hands its page's address, if it has
+  a link, and its file to the share sheet, so an app that posts links gets the
+  address and one that posts media the file. The file is the whole picture, or a
+  video's MP4, without what the original says of where and with what it was made,
+  fetched when asked with its progress and a stop; a fetch that fails, takes over five minutes or is
   stopped hands over the address alone, as "share link" does. While the server
   is still making it the page says so, with its progress, is read again every five
   seconds while it shows, and the file is offered once it is made. A public
@@ -129,8 +131,10 @@ optional, and save making a certificate on each run.
 - Saved passwords for dither.win are offered through `webcredentials:dither.win`,
   which the server confirms at `/.well-known/apple-app-site-association`.
 
-On iOS and desktop, open a public album to see its heart count and toggle *allow hearts*. The control appears when the server supports reactions. Visitors send hearts on the shared page.
+A photo in a public album is reached through the album's link. One that no link reaches, as in a private album, has "make a link" on its page, for it alone. Deleting puts photos in the trash, which the web empties or gives back from; deleting an album leaves its photos in the library.
 
-Open a still picture and choose an effect to preview it, with the same [effects and adjustments](../README.md#picture-effects) as the web. **Save effect** updates the shared pages. Choose original and save to remove a preset. File sharing always uses the original. Older servers without an effect editing link omit the controls.
+On iOS and desktop, open a public album to see its heart count and toggle *allow hearts*. Visitors send hearts on the shared page.
+
+Open a still picture and choose an effect to preview it, with the same [effects and adjustments](../README.md#picture-effects) as the web. **Save effect** updates the shared pages. Choose original and save to remove a preset. File sharing leaves the effect out.
 
 Administrators can manage [live broadcasts](../docs/live.md) from the albums page on web, desktop and iOS when a relay is configured. OBS sends the stream.

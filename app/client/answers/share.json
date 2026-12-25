@@ -1,0 +1,10 @@
+{
+  "album": "a1b2c3d4",
+  "created_at": 1700000080000,
+  "href": "/api/shares/s1b2c3d4",
+  "id": "s1b2c3d4",
+  "metadata": true,
+  "originals": true,
+  "photo": "p1b2c3d4",
+  "url": "https://dither.test/a/s1b2c3d4"
+}

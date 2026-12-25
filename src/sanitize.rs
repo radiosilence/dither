@@ -1,8 +1,9 @@
-//! Metadata stripped from uploads before anything is stored.
+//! Metadata stripped from the copies of a photo that its link gives.
 //!
 //! A photo straight off a phone carries where it was taken and on what device,
 //! and often a second image after the first (a depth map or an HDR gain map)
-//! with metadata of its own. None of that is served. Each format is parsed down
+//! with metadata of its own. The file is kept as it came; none of that is in
+//! the copy. Each format is parsed down
 //! to its container and rebuilt from the parts that draw the picture: the image
 //! data, its colour profile, animation control, and the orientation, which is
 //! written back as an EXIF block holding that one tag so viewers still turn the
@@ -15,7 +16,7 @@
 
 use std::fmt;
 
-/// The formats dither stores. Anything else is refused at the door.
+/// The formats a clean copy is made in: those every browser draws or plays.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
     Jpeg,
@@ -92,7 +93,7 @@ impl Kind {
     }
 }
 
-/// The format a picture arrives in.
+/// The format of a picture read here. `format` tells what any file is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Source {
     Jpeg,
@@ -143,18 +144,6 @@ pub fn sniff(bytes: &[u8]) -> Result<Source, &'static str> {
     if bytes.len() >= 12 && &bytes[..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
         return Ok(Source::Webp);
     }
-    if bytes.len() >= 12 && &bytes[4..8] == b"ftyp" {
-        return Err(match &bytes[8..12] {
-            b"avif" | b"avis" => "AVIF isn't supported yet: export it as JPEG or PNG",
-            b"heic" | b"heix" | b"hevc" | b"heim" | b"heis" | b"mif1" | b"msf1" => {
-                "HEIC isn't supported yet: export it as JPEG (on an iPhone, sharing from Photos does this)"
-            }
-            _ => "this server doesn't take videos",
-        });
-    }
-    if sniff_video(bytes).is_some() {
-        return Err("this server doesn't take videos");
-    }
     let text = bytes
         .strip_prefix(b"\xEF\xBB\xBF")
         .unwrap_or(bytes)
@@ -172,7 +161,9 @@ pub fn sniff(bytes: &[u8]) -> Result<Source, &'static str> {
     if bytes.starts_with(b"BM") {
         return Err("BMP isn't supported: convert it to PNG or JPEG");
     }
-    Err("that isn't an image dïther can host: JPEG, PNG, GIF, WebP and TIFF are")
+    Err(
+        "that isn't a photo or video dïther can read: it takes JPEG, PNG, GIF, WebP, TIFF, HEIC, AVIF, camera raws, XMP sidecars and most videos",
+    )
 }
 
 /// The container `bytes` begin as, when it is one videos come in. Image

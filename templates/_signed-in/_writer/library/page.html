@@ -1,0 +1,59 @@
+{% extends "layout.html" %}
+{% import "macros.html" as m %}
+{% block title %}{{ __("photos") }} · dïther{% endblock %}
+{% block main %}
+<h1>{{ __("photos") }}</h1>
+{#- The box ticked is remembered by the browser. #}
+<div class="dropzone"{{ askamastar::keep("dropzone") }} data-dropzone>
+  {{ kit::Button::primary(__("add photos")).data("pick", "") }}
+  <p class="m-0 text-meta text-muted">{{
+      __(
+          "or drop them anywhere, or paste. Only you see them, until you share one or put it in a public album.",
+      )
+  }}</p>
+  {% call m::takes(frame.shell) %}{% endcall %}
+  {% if takes_videos %}{% call m::as_recorded() %}{% endcall %}{% endif %}
+</div>
+<div id="tools" class="toolbar compact">
+  <span class="flex-1"></span>
+  {{ kit::Button::quiet(__("trash")).icon(kit::icon::TRASH).href(Trash::at()) }}
+  {{
+      kit::Button::quiet(__p("Button: start choosing photos", "select"))
+          .icon(kit::icon::SELECT)
+          .data("select-mode", "")
+          .datastar("preserve-attr", "aria-pressed")
+  }}
+</div>
+{#- As on an album: the photos chosen are the boxes ticked, and the script tells the bar's buttons of them. #}
+{% filter kit::wrap(kit::Selection::new("chosen", "ids")) %}
+{{ days }}
+{%
+    filter kit::wrap(kit::SelectionBar::new(kit::SelectionCount::new(
+        __n("%{n} selected", "%{n} selected", 1).with("n", "{}"),
+        __n("%{n} selected", "%{n} selected", 2).with("n", "{}"),
+    ))
+    .class("compact"))
+%}
+  <span class="flex-1"></span>
+  {{
+      kit::Button::standard(__("add to album"))
+          .icon(kit::icon::ALBUM)
+          .opens("mover")
+          .data("base", mover::Choose::at().to_string())
+          .data("move", "")
+  }}
+  {{
+      kit::Button::standard(__p("Button", "delete"))
+          .bad()
+          .icon(kit::icon::TRASH)
+          .post(TrashChosen::at())
+          .sends("chosen")
+          .confirm("", __p("Button", "delete"))
+          .data("delete", "")
+  }}
+  {{ kit::Button::standard(__p("Button: stop choosing photos", "done")).data("select-done", "") }}
+{% endfilter %}
+{% endfilter %}
+{{ usage }}
+{{ dialogs }}
+{% endblock %}

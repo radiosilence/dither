@@ -17,7 +17,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use dither_client::Stop;
-use dither_client::api::{Image, Status};
+use dither_client::api::{Photo, Status};
 use futures::StreamExt as _;
 use futures::channel::mpsc;
 use koan_kit::app::*;
@@ -76,45 +76,38 @@ pub fn sweep() {
     }
 }
 
-/// The name a copy of the file at `display`, an address the server named,
-/// is handed over under: its own last part, when that is a plain file name.
-pub fn file_name(display: &str) -> Option<String> {
-    let name = display.split(['?', '#']).next()?.rsplit('/').next()?;
-    let plain = !name.is_empty()
-        && name.len() <= 128
-        && !name.starts_with('.')
-        && name.contains('.')
-        && name
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_'));
-    plain.then(|| name.to_string())
+/// The name a copy of the file at `from`, an address the server named, is
+/// handed over under: `id`, with the extension the address has.
+fn file_name(id: &str, from: &str) -> Option<String> {
+    let ext = from.split(['?', '#']).next()?.rsplit_once('.')?.1;
+    let plain =
+        |s: &str| (1..=32).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_alphanumeric());
+    (plain(id) && plain(ext)).then(|| format!("{id}.{ext}"))
 }
 
-/// The address of what `image` hands over: a picture's file, a video's MP4.
-fn source(image: &Image) -> &str {
-    if image.is_video() {
-        &image.display
-    } else {
-        &image.file
-    }
+/// What `image` hands over: the whole of it, without what its file says of
+/// where and with what it was made, and the name it goes by.
+fn source(image: &Photo) -> Option<(&str, String)> {
+    let from = image.clean.as_deref()?;
+    Some((from, file_name(&image.id, from)?))
 }
 
 /// Whether `image`'s file can be handed over: it is made, and has a file
 /// to fetch.
-pub fn has_file(image: &Image) -> bool {
-    image.status == Status::Ready && file_name(source(image)).is_some()
+pub fn has_file(image: &Photo) -> bool {
+    image.status == Status::Ready && source(image).is_some()
 }
 
 /// Hands `link`, a page's address, to the share sheet.
 pub fn link(link: &str, cx: &mut App) {
     let _ = cx;
-    present(link, None);
+    present(Some(link), None);
 }
 
 /// Hands `image`'s page and its file to the share sheet, once the file is
 /// fetched; its page alone when it cannot be.
-pub fn file(image: &Image, cx: &mut App) {
-    let link = image.share.page.clone();
+pub fn file(image: &Photo, cx: &mut App) {
+    let link = image.links.as_ref().map(|l| l.page.clone());
     let entity = outbound(cx);
     if entity.read(cx).fetching.is_some() {
         return;
@@ -123,9 +116,11 @@ pub fn file(image: &Image, cx: &mut App) {
         let lib = library(cx).read(cx);
         lib.session.clone().filter(|_| !lib.demo)
     };
-    let (Some(session), Some(name), true) = (session, file_name(source(image)), has_file(image))
+    let (Some(session), Some((from, name)), true) = (session, source(image), has_file(image))
     else {
-        present(&link, None);
+        if link.is_some() {
+            present(link.as_deref(), None);
+        }
         return;
     };
     let nanos = std::time::SystemTime::now()
@@ -164,13 +159,13 @@ pub fn file(image: &Image, cx: &mut App) {
         }
     })
     .detach();
-    let display = source(image).to_string();
+    let from = from.to_string();
     cx.spawn(async move |cx| {
         let fetched = blocking(move || {
             std::fs::create_dir_all(&into).ok()?;
             let got = session
                 .client
-                .download(&display, &to, MOST, TIME, &stop, |got, whole| {
+                .download(&from, &to, MOST, TIME, &stop, |got, whole| {
                     let _ = tx.unbounded_send((got, whole));
                 });
             match got {
@@ -191,7 +186,9 @@ pub fn file(image: &Image, cx: &mut App) {
                 o.fetching = None;
                 cx.notify();
             });
-            present(&link, fetched);
+            if link.is_some() || fetched.is_some() {
+                present(link.as_deref(), fetched);
+            }
         });
     })
     .detach();
@@ -204,9 +201,9 @@ pub fn stop(cx: &mut App) {
     }
 }
 
-/// The share sheet with `link` and, when there is one, the copy at `file`,
+/// The share sheet with `link` and the copy at `file`, whichever there are,
 /// whose folder the sheet deletes once done with it.
-fn present(link: &str, file: Option<PathBuf>) {
+fn present(link: Option<&str>, file: Option<PathBuf>) {
     #[cfg(target_os = "ios")]
     {
         use std::ffi::{CString, c_char};
@@ -214,14 +211,12 @@ fn present(link: &str, file: Option<PathBuf>) {
             fn dither_share(link: *const c_char, file: *const c_char);
         }
         let file = file.and_then(|f| CString::new(f.to_string_lossy().into_owned()).ok());
-        let Ok(link) = CString::new(link) else {
-            return;
-        };
+        let link = link.and_then(|l| CString::new(l).ok());
         // SAFETY: called on the main thread, as UIKit needs, with strings
         // that outlive the call; the Swift side copies what it keeps.
         unsafe {
             dither_share(
-                link.as_ptr(),
+                link.as_ref().map_or(std::ptr::null(), |l| l.as_ptr()),
                 file.as_ref().map_or(std::ptr::null(), |f| f.as_ptr()),
             );
         }
@@ -240,22 +235,25 @@ mod tests {
     use super::file_name;
 
     #[test]
-    fn a_copy_is_handed_over_under_its_own_plain_name() {
-        assert_eq!(file_name("/d/k3x9q.mp4").as_deref(), Some("k3x9q.mp4"));
+    fn a_copy_is_handed_over_under_a_plain_name() {
+        let named = |from| file_name("k3x9q", from);
         assert_eq!(
-            file_name("/d/k3x9q.webp?v=2").as_deref(),
-            Some("k3x9q.webp")
+            named("/photos/k3x9q/clean.mp4").as_deref(),
+            Some("k3x9q.mp4")
+        );
+        assert_eq!(
+            named("/photos/k3x9q/clean.jpg?v=a.1").as_deref(),
+            Some("k3x9q.jpg")
         );
         for odd in [
             "",
-            "/d/",
-            "/d/.mp4",
-            "/d/k3x9q",
-            "/d/a b.mp4",
-            "/d/..",
-            "/d/ü.mp4",
+            "/photos/clean",
+            "/photos/clean.",
+            "/photos/clean.a b",
+            "/clean.ü",
         ] {
-            assert_eq!(file_name(odd), None, "{odd}");
+            assert_eq!(named(odd), None, "{odd}");
         }
+        assert_eq!(file_name("../x", "/photos/x/clean.jpg"), None);
     }
 }

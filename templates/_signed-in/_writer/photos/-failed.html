@@ -1,0 +1,8 @@
+{#- Why a change asked for in the page's question was not made, as words the question shows. -#}
+{% if let Some(n) = photos %}{{
+    __n(
+        "That didn't work: the photo is as it was.",
+        "That didn't work: the photos are as they were.",
+        **n,
+    )
+}}{% else %}{{ __("Couldn't delete the album.") }}{% endif %}

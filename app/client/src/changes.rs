@@ -1,10 +1,10 @@
 //! The server's change feed (`/api/changes`): what the app waits on rather
 //! than asking on a timer. Each event says how far the account's changes
-//! have gone (`seen`), whether they moved since the last one (`mine`), and
+//! have gone (`change`), whether they moved since the last one (`changed`), and
 //! videos' progress. An event is a reason to read again, never the data.
 //!
 //! The server ends a feed after a minute, and [`follow`] opens the next at
-//! once, handing it the last `seen` so it says nothing it already said. A
+//! once, handing it the last `change` so it says nothing it already said. A
 //! feed that fails is opened again after a wait that doubles to a minute,
 //! with jitter, so a server that is down is not asked in lockstep.
 
@@ -21,23 +21,23 @@ use crate::api::{Client, Error, Me};
 #[cfg_attr(test, derive(serde::Serialize))]
 #[serde(default)]
 pub struct Change {
-    pub seen: String,
-    /// The account's albums or images changed: read them again.
-    pub mine: bool,
-    /// Videos' progress, in thousandths, by image.
+    pub change: i64,
+    /// The library changed: read it again.
+    pub changed: bool,
+    /// Videos' progress, in thousandths, by photo.
     pub progress: HashMap<String, u16>,
 }
 
 /// Read one feed until it ends, handing each change to `each`. The last
-/// `seen` is kept in `seen`.
+/// `change` is kept in `seen`.
 fn read_feed(
     client: &Client,
     me: &Me,
-    seen: &mut Option<String>,
+    seen: &mut Option<i64>,
     stop: &Stop,
     each: &mut dyn FnMut(Change),
 ) -> Result<(), Error> {
-    let res = client.open_changes(me, seen.as_deref())?;
+    let res = client.open_changes(me, *seen)?;
     let mut event = String::new();
     let mut data = String::new();
     for line in BufReader::new(res).lines() {
@@ -49,7 +49,7 @@ fn read_feed(
             if event == "change" {
                 let change: Change =
                     serde_json::from_str(&data).map_err(|e| Error::Answer(e.to_string()))?;
-                *seen = Some(change.seen.clone());
+                *seen = Some(change.change);
                 each(change);
             }
             event.clear();

@@ -35,9 +35,10 @@ pub fn bearer(headers: &HeaderMap) -> Option<&str> {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Session {
     pub user_id: i64,
-    /// The account's name: whose albums these are.
     pub username: String,
     pub role: Role,
+    /// The library the account has of its own.
+    pub library: String,
     /// Where account changes stood before the session was read
     /// (`koan_auth::changes::account_mark`): a change to this account since is
     /// one the session did not see.
@@ -45,11 +46,12 @@ pub struct Session {
 }
 
 impl Session {
-    pub fn new(user: UserRow, mark: u64) -> Self {
+    pub fn new((user, library): (UserRow, String), mark: u64) -> Self {
         Self {
             user_id: user.id,
             username: user.username,
             role: user.role,
+            library,
             mark,
         }
     }

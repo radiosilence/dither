@@ -1,0 +1,1 @@
+- **Several links to an album, and links to single photos.** Each can be ended by itself, and can include the photos' metadata or offer the original files. Neither is on unless asked for.

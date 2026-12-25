@@ -1,10 +1,8 @@
 //! Choosing what to upload. On iOS that is Photos: Apple's picker
 //! (`PhotoPicker` in `app/ios/Sources/main.swift`), which runs outside the
-//! app and so asks for no access to the library. Unless videos are to be kept
-//! as recorded it hands over Photos' compatible copies, a HEIC photo as a
-//! JPEG and an HEVC video as H.264, the conversions the phone cannot run
-//! ffmpeg for; kept as recorded, it hands over the originals, and a HEIC is
-//! made a JPEG here (`client::encode::heif_to_jpeg`). Its copies are the
+//! app and so asks for no access to the library. It hands over the originals,
+//! or Photos' compatible copies where files are to be converted here: a HEIC
+//! photo as a JPEG and an HEVC video as H.264. What it copies out is the
 //! uploader's to delete. Files, from the Files app on a phone, are the
 //! system's file dialog everywhere.
 
@@ -96,7 +94,11 @@ mod ios {
 
     pub fn choose(cx: &mut App, then: impl FnOnce(Files, &mut App) + 'static) {
         let lib = library(cx);
-        let originals = lib.read(cx).config.settings.encoding.keep_as_recorded;
+        let (originals, as_recorded) = {
+            let encoding = &lib.read(cx).config.settings.encoding;
+            let as_recorded = encoding.keep_as_recorded;
+            (as_recorded || !encoding.convert_videos, as_recorded)
+        };
         let (loading_tx, loading) = oneshot::channel();
         let (picked_tx, picked) = oneshot::channel();
         {
@@ -142,7 +144,7 @@ mod ios {
                 {
                     let files = Files {
                         paths,
-                        as_recorded: Some(originals),
+                        as_recorded: Some(as_recorded),
                         owned: true,
                     };
                     then(files, cx);

@@ -5,13 +5,13 @@
 use super::*;
 use koan_auth::accounts;
 
-/// An account, as the admins' page lists it, with what its albums hold.
+/// An account, as the admins' page lists it, with what its library holds.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Account {
     pub id: i64,
     pub username: String,
     pub role: Role,
-    pub albums: u64,
+    pub photos: u64,
     pub bytes: u64,
 }
 
@@ -53,7 +53,7 @@ impl Db {
         T: Send + 'static,
         F: FnOnce(&rusqlite::Transaction) -> std::result::Result<T, AccountError> + Send + 'static,
     {
-        self.exec(Announce::Writes, move |c, _| {
+        self.run(move |c| {
             let tx = c.transaction_with_behavior(TransactionBehavior::Immediate)?;
             let out = f(&tx);
             if out.is_ok() {
@@ -67,12 +67,18 @@ impl Db {
         .await?
     }
 
-    /// The account a session's secret belongs to, as it stands, while the
-    /// session lasts.
-    pub async fn holder(&self, secret: &str) -> Result<Option<UserRow>> {
+    /// The account a session's secret belongs to, as it stands, and the
+    /// library it has of its own, while the session lasts.
+    pub async fn holder(&self, secret: &str) -> Result<Option<(UserRow, String)>> {
         let secret = secret.to_string();
-        self.run(move |c| koan_auth::sessions::holder(c, &secret))
-            .await
+        self.run(move |c| {
+            let Some(user) = koan_auth::sessions::holder(c, &secret)? else {
+                return Ok(None);
+            };
+            let library = libraries::own(c, user.id)?;
+            Ok(library.map(|library| (user, library)))
+        })
+        .await
     }
 
     /// When a session's secret stops holding (seconds since the epoch), while
@@ -112,9 +118,8 @@ impl Db {
         self.run(|c| {
             c.prepare(
                 "SELECT u.id, u.username, u.role, \
-                   (SELECT COUNT(*) FROM albums a WHERE a.owner = u.username), \
-                   (SELECT COALESCE(SUM(i.bytes + i.tiff_bytes), 0) FROM images i \
-                      JOIN albums a ON a.id = i.album WHERE a.owner = u.username) \
+                   (SELECT COUNT(*) FROM photos WHERE account = u.id), \
+                   (SELECT COALESCE(SUM(bytes), 0) FROM photos WHERE account = u.id) \
                  FROM users u ORDER BY u.id",
             )?
             .query_map([], |r| {
@@ -122,7 +127,7 @@ impl Db {
                     id: r.get(0)?,
                     username: r.get(1)?,
                     role: r.get::<_, String>(2)?.parse().unwrap_or(Role::Readonly),
-                    albums: r.get::<_, i64>(3)? as u64,
+                    photos: r.get::<_, i64>(3)? as u64,
                     bytes: r.get::<_, i64>(4)? as u64,
                 })
             })?
@@ -141,6 +146,7 @@ impl Db {
         let (username, password) = (username.to_string(), password.to_string());
         self.account_write(None, move |tx| {
             let id = accounts::create_first_admin(tx, &username, &password)?;
+            libraries::furnish(tx)?;
             let secret = open_session(tx, id, ttl)?;
             Ok((existing(tx, id)?, secret))
         })
@@ -157,6 +163,7 @@ impl Db {
         let username = username.to_string();
         self.account_write(None, move |tx| {
             let made = accounts::create_account(tx, &username, role)?;
+            libraries::furnish(tx)?;
             existing(tx, made.id)
         })
         .await
@@ -274,30 +281,23 @@ impl Db {
         .await
     }
 
-    /// Delete the account `id` and its albums, refusing to delete the last
-    /// admin. Answers with its images, whose copies are recorded as strays
-    /// until the store confirms them gone.
+    /// Delete the account `id` and its library, refusing to delete the last
+    /// admin. Answers with what the store is to let go of, which is recorded
+    /// as strays until it says it has.
     pub async fn delete_account(&self, id: i64) -> std::result::Result<Vec<String>, AccountError> {
         // Its own pages end with its sessions (koan-auth's account changes),
         // so no one's are told to redraw.
         self.account_write(Some(id), move |tx| {
-            let o = existing(tx, id)?.username;
-            let images = tx
-                .prepare(
-                    "SELECT i.id FROM images i JOIN albums a ON a.id = i.album WHERE a.owner = ?1",
-                )?
-                .query_map([&o], |r| r.get(0))?
+            let user = existing(tx, id)?;
+            const OWN: &str = "SELECT library FROM members WHERE account = ?1 AND role = 'owner'";
+            let photos = tx
+                .prepare(&format!("SELECT id FROM photos WHERE library IN ({OWN})"))?
+                .query_map([id], |r| r.get(0))?
                 .collect::<Result<Vec<String>>>()?;
-            let albums = tx
-                .prepare("SELECT id FROM albums WHERE owner = ?1")?
-                .query_map([&o], |r| r.get(0))?
-                .collect::<Result<Vec<String>>>()?;
-            tx.execute("DELETE FROM albums WHERE owner = ?1", [&o])?;
-            strays(tx, &images)?;
-            forget_views(tx, &images)?;
-            forget_views(tx, &albums)?;
-            accounts::delete_account(tx, &o)?;
-            Ok(images)
+            let keys = strays::of_photos(tx, &photos)?;
+            tx.execute(&format!("DELETE FROM libraries WHERE id IN ({OWN})"), [id])?;
+            accounts::delete_account(tx, &user.username)?;
+            Ok(keys)
         })
         .await
     }
@@ -315,7 +315,7 @@ mod tests {
             .open_session(ann.id, Duration::from_secs(60))
             .await
             .unwrap();
-        assert_eq!(db.holder(&secret).await.unwrap().unwrap().username, "ann");
+        assert_eq!(db.holder(&secret).await.unwrap().unwrap().0.username, "ann");
         assert!(db.holder("not a session").await.unwrap().is_none());
         db.end_session(&secret).await.unwrap();
         assert!(db.holder(&secret).await.unwrap().is_none());
@@ -360,7 +360,7 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(user.username, "eve");
-        assert_eq!(db.holder(&secret).await.unwrap().unwrap().id, eve.id);
+        assert_eq!(db.holder(&secret).await.unwrap().unwrap().0.id, eve.id);
         // Spent: the password it set changed what it was made against.
         assert!(matches!(
             db.join(&token, public, "another password", minute).await,
@@ -387,20 +387,24 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn an_account_goes_with_its_albums_and_their_copies() {
+    async fn an_account_goes_with_its_library_and_what_the_store_holds_of_it() {
+        use crate::db::tests::{album, album_with, person};
         let db = Db::temp().await;
-        let bob = db.account_named("bob").await.unwrap().unwrap();
-        let album = db.create_album("bob", "trip").await.unwrap();
-        db.create_album("ann", "kept").await.unwrap();
-        let secret = db
-            .open_session(bob.id, Duration::from_secs(60))
-            .await
-            .unwrap();
-        db.delete_account(bob.id).await.unwrap();
-        assert!(db.album(&album.id).await.unwrap().is_none());
+        let (ann, bob) = (person(&db, "ann").await, person(&db, "bob").await);
+        let (trip, ids) = album_with(&db, &bob, 2).await;
+        album(&db, &ann, "kept").await;
+        let minute = Duration::from_secs(60);
+        let secret = db.open_session(bob.id, minute).await.unwrap();
+        let keys = db.delete_account(bob.id).await.unwrap();
+        assert_eq!(keys.len(), 2 * 5, "each file and four copies: {keys:?}");
+        let share = trip.share.unwrap();
+        assert!(db.share(&share).await.unwrap().is_none());
+        assert!(db.shared_photo(&share, &ids[0]).await.unwrap().is_none());
+        assert_eq!(db.totals().await.unwrap().1, 0);
         assert!(db.holder(&secret).await.unwrap().is_none());
         assert!(db.account_named("bob").await.unwrap().is_none());
-        assert_eq!(db.cards("ann").await.unwrap().len(), 1);
+        let cards = db.cards(ann.id, &ann.library).await.unwrap();
+        assert_eq!(cards.len(), 1);
         // The last admin stays, albums and all.
         let dev = db.account_named("dev").await.unwrap().unwrap();
         assert!(matches!(
@@ -417,20 +421,43 @@ mod tests {
         assert_eq!(names, ["dev", "ann", "cat"]);
     }
 
-    /// A database as the identity provider's sign-in left it: its people's
-    /// sessions, albums and images, with foreign keys enforced as a running
-    /// server has them.
+    /// A database at version `n`, holding what `sql` puts in it, with foreign
+    /// keys enforced as a running server has them.
+    fn at_version(path: &std::path::Path, n: usize, fill: impl FnOnce(&mut Connection)) {
+        let mut conn = Connection::open(path).unwrap();
+        configure(&conn).unwrap();
+        for sql in &MIGRATIONS[..n] {
+            conn.execute_batch(sql).unwrap();
+        }
+        conn.pragma_update(None, "user_version", n as i64).unwrap();
+        fill(&mut conn);
+    }
+
+    async fn strays(db: &Db) -> Vec<String> {
+        let strays = db.run(|c| {
+            c.prepare("SELECT key FROM strays ORDER BY key")?
+                .query_map([], |r| r.get(0))?
+                .collect()
+        });
+        strays.await.unwrap()
+    }
+
+    /// Everything the store may hold of an image from before libraries.
+    const COPIES: [&str; 5] = [
+        "d/BB/BBBBBBBBBB",
+        "o/BB/BBBBBBBBBB",
+        "p/BB/BBBBBBBBBB",
+        "t/BB/BBBBBBBBBB",
+        "tiff/BB/BBBBBBBBBB",
+    ];
+
+    /// As the identity provider's sign-in left it: its people's sessions,
+    /// albums and images.
     #[tokio::test]
     async fn a_database_from_before_accounts_starts_them_afresh() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("dither.db");
-        {
-            let conn = Connection::open(&path).unwrap();
-            configure(&conn).unwrap();
-            for sql in &MIGRATIONS[..5] {
-                conn.execute_batch(sql).unwrap();
-            }
-            conn.pragma_update(None, "user_version", 5).unwrap();
+        at_version(&path, 5, |conn| {
             conn.execute_batch(
                 "INSERT INTO users (sub, login, created_at) VALUES ('github:1', 'ann', 0);
                  INSERT INTO sessions (id_hash, sub, expires_at) VALUES (x'01', 'github:1', 0);
@@ -439,27 +466,41 @@ mod tests {
                    VALUES ('BBBBBBBBBB', 'AAAAAAAAAA', 0, 'jpeg', 1, 1, 1, x'00', 0);",
             )
             .unwrap();
-        }
+        });
         let db = Db::open(&path).await.unwrap();
-        assert!(db.album("AAAAAAAAAA").await.unwrap().is_none());
+        assert_eq!(db.totals().await.unwrap(), (0, 0, 0));
         assert!(!db.has_accounts().await.unwrap());
-        let strays: Vec<String> = db
-            .run(|c| {
-                c.prepare("SELECT id FROM strays")?
-                    .query_map([], |r| r.get(0))?
-                    .collect()
-            })
-            .await
-            .unwrap();
-        assert_eq!(strays, ["BBBBBBBBBB"]);
+        assert_eq!(strays(&db).await, COPIES);
         // And the accounts work on it.
         db.test_accounts().await;
-        db.create_album("ann", "trip").await.unwrap();
+        let ann = crate::db::tests::person(&db, "ann").await;
+        crate::db::tests::album(&db, &ann, "trip").await;
     }
 
+    /// The albums and images from before libraries go, and what the store
+    /// holds of them is left for the sweep. Accounts and their sessions stay,
+    /// each with a library.
     #[tokio::test]
-    async fn an_album_names_an_account_that_exists() {
-        let db = Db::temp().await;
-        assert!(db.create_album("nobody", "trip").await.is_err());
+    async fn accounts_outlast_what_they_had_before_libraries() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("dither.db");
+        at_version(&path, 13, |conn| {
+            koan_auth::schema::migrate(conn).unwrap();
+            koan_auth::users::create_user(conn, "ann", "a test password", Role::User).unwrap();
+            conn.execute_batch(
+                "INSERT INTO albums (id, owner, created_at, updated_at) VALUES ('AAAAAAAAAA', 'ann', 0, 0);
+                 INSERT INTO images (id, album, position, kind, width, height, bytes, sha256, created_at)
+                   VALUES ('BBBBBBBBBB', 'AAAAAAAAAA', 0, 'jpeg', 1, 1, 1, x'00', 0);",
+            )
+            .unwrap();
+        });
+        let db = Db::open(&path).await.unwrap();
+        assert_eq!(db.totals().await.unwrap(), (0, 0, 0));
+        assert_eq!(strays(&db).await, COPIES);
+        let ann = crate::db::tests::person(&db, "ann").await;
+        crate::db::tests::album(&db, &ann, "trip").await;
+        let user = db.account_named("ann").await.unwrap().unwrap();
+        let kept = koan_auth::password::verify_password("a test password", &user.password_hash);
+        assert!(kept.is_ok());
     }
 }

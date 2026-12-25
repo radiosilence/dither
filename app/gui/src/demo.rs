@@ -3,7 +3,9 @@
 
 use std::io::Cursor;
 
-use dither_client::api::{Album, AlbumDetail, Albums, Image, ImageDetail, Share, Status, Usage};
+use dither_client::api::{
+    Album, AlbumDetail, Albums, Photo, PhotoDetail, ShareLinks, Status, Usage,
+};
 use dither_client::upload::{Item, Phase};
 
 use crate::library::Library;
@@ -31,13 +33,12 @@ const ALBUMS: [(&str, &str, &str, usize, bool); 5] = [
 pub fn fill(lib: &mut Library) {
     let mut albums = Vec::new();
     for (n, (id, title, description, count, private)) in ALBUMS.into_iter().enumerate() {
-        let images: Vec<Image> = (0..count)
+        let photos: Vec<Photo> = (0..count)
             .map(|i| {
                 let image = format!("{id}{i:02}");
                 let video = n == 2 && i % 2 == 1;
-                Image {
+                Photo {
                     id: image.clone(),
-                    album: id.into(),
                     kind: if video { "video" } else { "picture" }.into(),
                     ext: if video { "mp4" } else { "jpg" }.into(),
                     // One name longer than a phone's tile, as a camera's
@@ -70,21 +71,20 @@ pub fn fill(lib: &mut Library) {
                         Status::Ready
                     },
                     progress: (n == 2 && i == 3).then_some(420),
-                    href: format!("/api/images/{image}"),
+                    href: format!("/api/photos/{image}"),
                     dot_size: 4,
-                    set_effect: (!video).then(|| format!("/images/{image}/effect")),
-                    thumb: format!("/demo/{image}"),
-                    display: format!("/demo/{image}"),
+                    set_effect: (!video).then(|| format!("/photos/{image}/effect")),
+                    thumb: Some(format!("/demo/{image}")),
+                    display: Some(format!("/demo/{image}")),
                     poster: video.then(|| format!("/demo/{image}")),
-                    file: format!("/demo/{image}"),
-                    share: Share {
+                    links: (!private).then(|| ShareLinks {
                         page: format!("https://dither.example/i/{image}"),
                         file: format!("https://dither.example/f/{image}.jpg"),
                         markdown: format!("![](https://dither.example/f/{image}.jpg)"),
                         bbcode: format!("[img]https://dither.example/f/{image}.jpg[/img]"),
                         html: format!("<img src=\"https://dither.example/f/{image}.jpg\">"),
-                    },
-                    ..Image::default()
+                    }),
+                    ..Photo::default()
                 }
             })
             .collect();
@@ -95,16 +95,16 @@ pub fn fill(lib: &mut Library) {
             private,
             thumb: Some(format!("/demo/{id}00")),
             count: count as u64,
-            bytes: images.iter().map(|i| i.bytes).sum(),
+            bytes: photos.iter().map(|i| i.bytes).sum(),
             href: format!("/api/albums/{id}"),
-            share: format!("https://dither.example/a/{id}"),
+            share: (!private).then(|| format!("https://dither.example/a/{id}")),
             ..Album::default()
         };
-        for image in &images {
-            lib.images.insert(
+        for image in &photos {
+            lib.photos.insert(
                 image.id.clone(),
-                ImageDetail {
-                    image: image.clone(),
+                PhotoDetail {
+                    photo: image.clone(),
                     ..Default::default()
                 },
             );
@@ -113,7 +113,7 @@ pub fn fill(lib: &mut Library) {
             id.into(),
             AlbumDetail {
                 album: album.clone(),
-                images,
+                photos,
                 ..Default::default()
             },
         );
@@ -121,7 +121,7 @@ pub fn fill(lib: &mut Library) {
     }
     lib.albums = Some(Albums {
         usage: Usage {
-            images: albums.iter().map(|a| a.count).sum(),
+            photos: albums.iter().map(|a| a.count).sum(),
             bytes: albums.iter().map(|a| a.bytes).sum(),
         },
         albums,

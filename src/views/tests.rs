@@ -1,10 +1,16 @@
 use super::*;
 
-fn hit(image: Option<&str>, kind: Served) -> Counted {
+fn on(photo: &str) -> On {
+    On {
+        share: "SHARE00000".into(),
+        photo: photo.into(),
+    }
+}
+
+fn hit(photo: Option<&str>, kind: Served) -> Counted {
     Counted {
-        album: "ALBUM00000".into(),
-        image: image.map(str::to_string),
-        owner: "ann".into(),
+        on: on(photo.unwrap_or_default()),
+        account: 2,
         kind,
         view: kind != Served::Preview,
     }
@@ -27,7 +33,7 @@ fn tally(hits: u64, views: u64, bytes: u64) -> Tally {
 #[test]
 fn the_same_visitor_is_one_a_day_and_a_new_day_starts_afresh() {
     let views = Views::default();
-    let page = hit(Some("IMAGE00000"), Served::Page);
+    let page = hit(Some("PHOTO00000"), Served::Page);
     let day = today();
     views.record_on(day, &page, &visit("192.0.2.1", "a browser"), 100);
     views.record_on(day, &page, &visit("192.0.2.1", "a browser"), 100);
@@ -36,15 +42,12 @@ fn the_same_visitor_is_one_a_day_and_a_new_day_starts_afresh() {
     // A request that began before midnight counts in the new day.
     views.record_on(day, &page, &visit("192.0.2.1", "a browser"), 100);
     let p = &views.0.inner.lock().pending;
-    assert_eq!(p.visitors[&("IMAGE00000".to_string(), day)], 2);
-    assert_eq!(p.visitors[&("ALBUM00000".to_string(), day)], 2);
-    assert_eq!(p.visitors[&("IMAGE00000".to_string(), day + 1)], 1);
+    assert_eq!(p.visitors[&(on("PHOTO00000"), day)], 2);
+    assert_eq!(p.visitors[&(on(""), day)], 2);
+    assert_eq!(p.visitors[&(on("PHOTO00000"), day + 1)], 1);
+    assert_eq!(p.hits[&(on("PHOTO00000"), day, "page")], tally(3, 3, 300));
     assert_eq!(
-        p.hits[&("IMAGE00000".to_string(), day, "page")],
-        tally(3, 3, 300)
-    );
-    assert_eq!(
-        p.hits[&("IMAGE00000".to_string(), day + 1, "page")],
+        p.hits[&(on("PHOTO00000"), day + 1, "page")],
         tally(2, 2, 200)
     );
 }
@@ -57,22 +60,19 @@ fn a_fetcher_is_counted_once_a_share_and_never_as_a_view() {
         ..visit("192.0.2.1", "WhatsApp/2")
     };
     let day = today();
-    views.record_on(day, &hit(Some("IMAGE00000"), Served::Page), &v, 900);
-    views.record_on(day, &hit(Some("IMAGE00000"), Served::Preview), &v, 50);
+    views.record_on(day, &hit(Some("PHOTO00000"), Served::Page), &v, 900);
+    views.record_on(day, &hit(Some("PHOTO00000"), Served::Preview), &v, 50);
     let p = &views.0.inner.lock().pending;
     assert!(p.visitors.is_empty());
-    assert_eq!(
-        p.hits[&("IMAGE00000".to_string(), day, "preview")],
-        tally(0, 0, 50)
-    );
+    assert_eq!(p.hits[&(on("PHOTO00000"), day, "preview")], tally(0, 0, 50));
     assert_eq!(p.fetchers.len(), 1);
-    assert_eq!(p.fetchers[&("IMAGE00000".to_string(), day, "WhatsApp")], 1);
+    assert_eq!(p.fetchers[&(on("PHOTO00000"), day, "WhatsApp")], 1);
 }
 
 #[test]
 fn a_file_is_a_view_on_its_own_but_not_as_part_of_a_page() {
     let views = Views::default();
-    let file = hit(Some("IMAGE00000"), Served::Original);
+    let file = hit(Some("PHOTO00000"), Served::Original);
     let day = today();
     let opened = |dest: Option<&str>, agent: &str, from: Source| Visit {
         dest: dest.map(str::to_string),
@@ -112,13 +112,10 @@ fn a_file_is_a_view_on_its_own_but_not_as_part_of_a_page() {
     );
     let p = &views.0.inner.lock().pending;
     assert_eq!(
-        p.hits[&("IMAGE00000".to_string(), day, "original")],
+        p.hits[&(on("PHOTO00000"), day, "original")],
         tally(6, 3, 60)
     );
-    assert!(
-        !p.hits
-            .contains_key(&("ALBUM00000".to_string(), day, "original"))
-    );
+    assert!(!p.hits.contains_key(&(on(""), day, "original")));
 }
 
 #[test]
@@ -139,7 +136,7 @@ fn referring_hosts_past_the_limit_are_counted_together() {
     };
     views.record_on(day, &page, &again, 0);
     let p = &views.0.inner.lock().pending;
-    let album = |host: &str| p.referrers[&("ALBUM00000".to_string(), day, host.to_string())];
+    let album = |host: &str| p.referrers[&(on(""), day, host.to_string())];
     assert_eq!(album("site0.example"), 2);
     assert_eq!(album(""), 1);
     assert_eq!(p.referrers.len(), HOSTS_MAX + 1);
@@ -154,7 +151,7 @@ async fn a_body_abandoned_part_way_counts_what_was_sent() {
     ]);
     let body = views.counting(
         Body::from_stream(chunks),
-        hit(Some("IMAGE00000"), Served::Original),
+        hit(Some("PHOTO00000"), Served::Original),
         visit("192.0.2.1", "a browser"),
     );
     let mut sent = body.into_data_stream();
@@ -162,10 +159,7 @@ async fn a_body_abandoned_part_way_counts_what_was_sent() {
     drop(sent);
     let day = views.0.inner.lock().day;
     let p = &views.0.inner.lock().pending;
-    assert_eq!(
-        p.hits[&("IMAGE00000".to_string(), day, "original")],
-        tally(1, 1, 5)
-    );
+    assert_eq!(p.hits[&(on("PHOTO00000"), day, "original")], tally(1, 1, 5));
 }
 
 #[test]

@@ -20,38 +20,26 @@ use figment::providers::{Env, Format, Serialized, Toml};
 use serde::{Deserialize, Serialize};
 
 /// What is done to files before they are sent ([`crate::encode`]).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Encoding {
-    /// Convert videos on this computer, as the server would, before they
-    /// are sent; off, they are sent as they are and the server converts
-    /// them. HEIC and AVIF photos are made JPEGs here either way, since the
-    /// server refuses them.
+    /// Convert videos here, as the server would, and send the converted copy
+    /// in place of the original; on a phone, take Photos' compatible copies
+    /// (JPEG and H.264). Off, every file is sent as it is and kept by the
+    /// server, which converts a copy of a video to show.
     pub convert_videos: bool,
-    /// Keep videos as they were recorded: neither side converts them, so an
-    /// iPhone's HEVC and HDR are kept, for browsers that can play them.
+    /// Show videos as they were recorded: neither side converts them, so an
+    /// iPhone's HEVC and HDR play in browsers that can.
     pub keep_as_recorded: bool,
     /// ffmpeg and ffprobe, when they are not where they are looked for.
     pub ffmpeg: Option<PathBuf>,
     pub ffprobe: Option<PathBuf>,
-    /// The switch HEIC and AVIF conversion had before it was always on:
-    /// read from a `config.toml` an earlier version wrote, so the file still
-    /// loads, and otherwise ignored. Never written.
+    /// The switch HEIC and AVIF conversion had in an earlier version: read so
+    /// a `config.toml` that names it still loads, and otherwise ignored.
+    /// Never written.
     #[doc(hidden)]
     #[serde(skip_serializing)]
     pub convert_heif: Option<bool>,
-}
-
-impl Default for Encoding {
-    fn default() -> Self {
-        Self {
-            convert_videos: true,
-            keep_as_recorded: false,
-            ffmpeg: None,
-            ffprobe: None,
-            convert_heif: None,
-        }
-    }
 }
 
 /// Keeping the app up to date, where it can replace itself.
@@ -348,11 +336,11 @@ mod tests {
             let dir = tempfile::tempdir().unwrap();
             std::fs::write(
                 dir.path().join(SHARED),
-                "# mine\n[encoding]\nconvert_videos = false # slow laptop\n",
+                "# mine\n[encoding]\nconvert_videos = true # slow server\n",
             )
             .unwrap();
             let mut config = Config::load(dir.path()).unwrap();
-            assert!(!config.settings.encoding.convert_videos);
+            assert!(config.settings.encoding.convert_videos);
             assert!(!config.settings.encoding.keep_as_recorded);
             assert!(config.settings.account.is_none());
 
@@ -369,7 +357,7 @@ mod tests {
                 .unwrap();
 
             let shared = std::fs::read_to_string(dir.path().join(SHARED)).unwrap();
-            assert!(shared.contains("# mine") && shared.contains("# slow laptop"));
+            assert!(shared.contains("# mine") && shared.contains("# slow server"));
             assert!(shared.contains("keep_as_recorded = true"));
             assert!(!shared.contains("secret") && !shared.contains("/opt/ff"));
             let local = std::fs::read_to_string(dir.path().join(LOCAL)).unwrap();

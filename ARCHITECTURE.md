@@ -4,6 +4,43 @@ dïther is one binary that runs as a web process (`serve`) and as workers
 (`worker`). The [README](README.md) describes what it does; CLAUDE.md the rules
 that hold the design together. This document describes how the parts work.
 
+## Libraries
+
+Everything a person has is in a library, and every account has one. The rows that
+matter are:
+
+| Table | |
+|---|---|
+| `libraries`, `members` | A library, the number of its latest change, and the accounts in it. |
+| `photos` | One photo or video: what its files say of it, what is shown of it, and when it went in the trash. |
+| `files` | Each file of a photo as it arrived: its role (original, sidecar, edit or export), format, name, size and SHA-256. |
+| `edits` | What has been set on a photo since: a caption or an effect, by whom, and by which program if by one. |
+| `albums`, `album_photos` | Albums and what they list, in order. |
+| `shares` | An address anyone can open, for one album or one photo. |
+| `cameras`, `imports` | What a photo was taken with, and the act that brought it in. |
+| `jobs` | What the workers have to do. |
+| `deletions` | What has gone, for a client that was away. |
+
+**Files are only ever added.** A new version of a sidecar or an edit names the file it
+replaces, and an original replaces none. Two files of an upload are of one photo when
+they are from the same folder and their names differ only in the extension. A file
+whose SHA-256 the library has already is not kept again, and what was to join it joins
+the photo it is a file of.
+
+**What a file says is read once and stays** in `photos.said`. A caption or an effect
+set later is a row of `edits`, and the photo's own columns hold the outcome, which is
+what is shown and sorted by. A program may replace what a program set, but not what a
+person did.
+
+**Every statement names the library through its members**, so a read or a write of
+something in another library finds nothing. A test sends every route ids from another
+library (`web::tests::library`).
+
+**Every write takes the library's next change number** and marks the rows it touched
+with it, in one transaction (`db::Write`). A client that has everything up to N asks
+for what came after, which is the rows with a higher number and the deletions since. A
+long answer is cut at a change number, so asking again from it misses nothing.
+
 ## Uploads and workers
 
 A browser sends a file in 4 MiB chunks, three files at a time. Chunks are small
@@ -13,30 +50,58 @@ to. The database counts the bytes received and the file on disk holds them; wher
 they disagree after a crash or a restore, the file wins and the client sends the
 rest.
 
-Finishing an upload checks its header, adds its image row as `processing` and
-stores the file in the bucket under `upload/<id>`. This runs in a task the request
-only waits on, so a client that disconnects does not stop it.
+Finishing an upload tells the file's format from its first bytes, stores it in the
+bucket as it came, under `f/<file>`, and adds its row, with the photo's if it is the
+first of its files. This runs in a task the request only waits on, so a client that
+disconnects does not stop it.
 
-The database is the queue. A worker asks the worker API (`web::work`, on
-`WORKER_ADDR`) for a job and is held until there is one. It claims the job with a
-one-minute lease, which each progress report renews, so a worker that dies leaves
-its job to the next. A refused renewal means the image was deleted or another
-worker has the job, and stops the work. A job that fails through no fault of its
-file is tried three times. When no worker that makes a job's kind has been heard
-from for ten minutes, the jobs waiting for one fail and their owner is told why; a
-job behind others in a working queue waits as long as it takes.
+The database is the queue. A photo has at most one job, and a file that arrives for it
+while the job is being done has it done again. Jobs are handed to libraries in turn, so
+an import of thousands of photos into one does not hold up another. A worker asks the
+worker API (`web::work`, on `WORKER_ADDR`) for a job and is held until there is one. It
+says what it can make (`format::Task`), since a HEIC takes ffmpeg and a video a slot of
+its own, and is given nothing else. It claims the job with a one-minute lease, which each progress report renews, so a worker
+that dies leaves its job to the next. A refused renewal means the photo was deleted or
+another worker has the job, and stops the work. A job that fails through no fault of
+its files is tried three times. When no worker that makes a job's kind has been heard
+from for ten minutes, the jobs waiting for one fail and the library is told why; a job
+behind others in a working queue waits as long as it takes. A photo that failed keeps
+its files, and can be tried again.
 
-A worker holds no bucket keys. It reads the upload and writes its copies at URLs
+A worker holds no bucket keys. It reads the photo's files and writes its copies at URLs
 the web process signs for that job alone, valid for an hour. Copies land under
-`work/<id>/<worker>/<variant>`, and the web process moves them into place only
+`work/<job>/<worker>/<variant>`, and the web process moves them into place only
 while the job is still that worker's. When the bucket cannot sign, or the worker
 cannot reach it, the worker API carries the bytes instead.
 
+A copy is kept under a key made of its kind, the file it was made of and the version of
+how copies are made (`store::RECIPE`), so the bytes under a key never change. Its
+address names the same, which is what lets browsers keep it for good; an address
+without it is kept for ten minutes.
+
 Pictures run one to a core within `PROCESS_MEMORY_BYTES`. Each one's share is
 worked out from its header in bytes rather than pixels, since a 16-bit PNG decodes
-to twice the size of an 8-bit one. A TIFF is refused if it has more than 524,288
+to twice the size of an 8-bit one. A TIFF is not shown if it has more than 524,288
 strips or tiles, whose list is held in memory, or unpacks to far more than its
 picture.
+
+### What is shown of a photo
+
+A worker makes the copies from the picture among a photo's files when there is one, and
+otherwise from what its raw holds; a video beside either is kept as a file of the photo
+(`db::files::shown`). dïther develops no raws: cameras put a JPEG in
+theirs, usually at full size, which is found by how a JPEG begins and a header that
+makes sense (`raw::pictures`), since every maker keeps it somewhere else. Phones' DNGs
+can hold only a picture already demosaiced, which is given a plain development
+(`media::developed_tiff`).
+
+HEIC and AVIF are decoded by ffmpeg, as videos are and as confined, into a JPEG.
+Phones store them as a grid of tiles, which ffmpeg puts together.
+
+What a photo's files say of it is read by `details`, which finds the TIFF directory
+every format carries somewhere and seeks out the few values it wants. A sidecar's word
+comes before the original's. Nothing in it can fail: it is written for files from
+strangers, so what makes no sense is left out.
 
 ### Link previews
 
@@ -64,34 +129,56 @@ worker keeps its own memory out of `/proc`.
 
 ## Storage
 
-The database is SQLite in `STATE_DIR`. Two seconds after a burst of changes it is
-compacted, gzipped and written to the bucket as `state/dither.db.gz`; view counts
-alone cause a copy at most every 15 minutes. Each copy carries a generation, so a
+The bucket holds every file as it arrived (`f/`), the copies made of it (`c/`, `t/`,
+`d/`, `p/`: clean, thumbnail, display and preview) and copies of the database.
+
+The database is SQLite in `STATE_DIR`. After a burst of changes it is compacted,
+gzipped and written to the bucket as `state/dither.db.gz`: two seconds after while that
+is quick, and up to a minute after once the database is large, so that copying takes no
+more than a tenth of a long import. View counts alone cause a copy at most every 15
+minutes. Each copy carries a generation, so a
 server whose database is older than the bucket's restores the newer one and keeps
 the old one beside it.
 
-An image's copies are recorded before they are written, and recording the image
-claims them. An hourly sweep deletes copies left unclaimed for an hour by a crash,
-or by a delete the store did not confirm. It never deletes a copy merely because no
-image names it, so restoring an older database loses no newer images.
+An object is recorded in `strays` before it is written, and recording the file or the
+photo it belongs to claims it. An hourly sweep deletes what is left unclaimed for an
+hour by a crash, or by a delete the store did not confirm. It never deletes an object
+merely because no row names it, so restoring an older database loses no newer photos.
+The sweep also empties the trash of what has been in it for thirty days.
 
-Recently served images are cached in memory (`CACHE_BYTES`) and optionally on disk
+Recently served pictures are cached in memory (`CACHE_BYTES`) and optionally on disk
 (`DISK_CACHE_BYTES`), which keeps serving what it holds while the bucket is
 unreachable. No object takes more than a quarter of the disk cache. Concurrent
-requests for an uncached image wait on one fetch. Videos are read in ranges, from
+requests for an uncached picture wait on one fetch. Videos are read in ranges, from
 the disk cache or the bucket, and never held in memory.
 
 Uploads are refused below `MIN_FREE_BYTES`, by default 15% of the disk, because the
 kubelet starts evicting pods at 10%. The cache gives up its room to an upload that
 needs it.
 
-A 404 is never cached: a private album's files are missing to everyone but their
-owner, who would otherwise be shown a 404 cached from someone else's request.
+A 404 is never cached, since an album made public again answers at the same addresses.
+
+## Shares
+
+Everything given to someone without an account is served through a share, at an address
+that names it (`/a/<share>/…`, `/<share>`), so ending a share or making its album
+private ends all of them. A photo's own id is no public address.
+
+A share gives a photo's clean copy. The library's own addresses (`/photos/<id>/…` for
+copies, `/files/<id>` for files as they came) need a session. A share set to include
+metadata or offer the originals also serves files as they came, at `/o/<share>/<file>`,
+each request of which is checked against what the share gives at that moment. Turning
+the setting off therefore ends those addresses, without changing what any other address
+serves. Raws and other files that are not pictures are given only by a share that offers
+the originals.
+
+The clean copy is made along with the thumbnail when a photo arrives, rather than when it
+is first shared, so a link works as soon as it is made.
 
 ## View counts
 
 Every GET of a public page or file adds to a count of hits and bytes by kind, per
-image and album and UTC day. A `304` is not counted. Counts gather in memory and
+share, photo and UTC day. A `304` is not counted. Counts gather in memory and
 are written every minute.
 
 A view is a page, or an original or display copy opened on its own or embedded
@@ -103,10 +190,10 @@ and are never views.
 
 A visitor is the SHA-256 of a salt, the client's address and its user agent. The
 salt is replaced at UTC midnight and on restart, so someone seen on both sides of
-either counts twice. Album visitors are counted across the album, while its other
-totals are those of its page and the images in it now, so a moved image takes its
-counts with it. A day stops counting new visitors at 500,000, and names 50
-referring hosts per image or album, grouping the rest.
+either counts twice. An album's totals are those of its shares, and a photo's those of
+its own and of every album's share it was seen through. Counts go with their share. A
+day stops counting new visitors at 500,000, and names 50 referring hosts per share and
+photo, grouping the rest.
 
 The client's address is the last `X-Forwarded-For` entry outside
 `TRUSTED_PROXIES`. `ADDRESS_HEADER` is read only when the last entry is a trusted
@@ -136,7 +223,7 @@ the account signed in from in the last week.
 
 ## Picture effects
 
-The owner stores an effect, a dot size and a JSON object of adjustments per still image. The filters are one crate, `app/effects`, which the app links, the server's build compiles to WebAssembly for the browser, and the server itself uses only for the names and limits it checks. The server and its workers never run a filter, and direct files and link previews retain their original colours.
+An effect is an edit of a still photo: its name, a dot size and a JSON object of adjustments. The filters are one crate, `app/effects`, which the app links, the server's build compiles to WebAssembly for the browser, and the server itself uses only for the names and limits it checks. The server and its workers never run a filter, and direct files and link previews retain their original colours.
 
 A dither pattern does not survive being scaled: resampled by a fraction, its dots beat against the pixels in bands. So nothing scales one. `Look::plan` takes the device pixels the picture covers and gives the raster to reduce the picture to, with a whole number of device pixels to each dot, and `Look::render` returns pixels to draw one for one. The raster is therefore the machine's resolution to the nearest whole multiple, and never finer than the display. The browser draws again when a canvas changes size, and holds only the canvases near the window, since an album's are as large as its pictures. The app asks for its exact size too, and shows the last drawing until the next is ready.
 
@@ -150,15 +237,15 @@ These are software conversions within display limits. They omit camera sensor pr
 
 Behind each page are the colours of its picture: the album's cover, the picture or
 video in view as an album scrolls, or the one open. A worker reduces each thumbnail
-to 16 by 16 colours, which the image's row keeps in 768 bytes. The web process draws
+to 16 by 16 colours, which the photo's row keeps in 768 bytes. The web process draws
 a page's from those, inside the page for the picture it opens on, so they are there
-at first paint without a request, and at `/w/<id>.png` for the rest. koan-kit-web
+at first paint without a request, and at an address of its own for the rest. koan-kit-web
 draws and moves them (`Wash`, `wash.js`), on the compositor alone.
 
-An image made before there were washes gets one from its stored thumbnail. Each
-worker asks `/work/unwashed` as it starts and hourly after, and works through what
-it is told. Two workers may make the same one and agree, so there is no claim to
-lose, and an image without one only leaves the ground plain.
+A photo without a wash gets one from its stored thumbnail. Each worker asks
+`/work/unwashed` as it starts and hourly after, and works through what it is told. Two
+workers may make the same one and agree, so there is no claim to lose, and a photo
+without one only leaves the ground plain.
 
 ## The web layer
 
@@ -181,7 +268,8 @@ src/web/layers.rs           counting, preview logging, marked writes, hardening,
 src/web/client.rs           the host asked for, the client's address, link preview fetchers
 src/web/layout.rs           what every page's layout needs, and the templates' helpers
 src/web/sign.rs             signing in, setting up and joining
-src/web/public/             the public pages, the files, and a video as the player draws it
+src/web/files.rs            every photo's copies and files, for its library and for a share
+src/web/public/             the public pages, and a video as the player draws it
 src/web/api.rs              the uploader's JSON
 src/web/api/                the app's: session, library, the change feed
 src/web/work.rs             the worker API, on a port of its own
@@ -194,7 +282,8 @@ A page's file is named for its address, and its templates are in a folder of the
 same name: Albums is `routes/index.rs` and `templates/index/`, and an album is
 `routes/albums/$id.rs` and `templates/albums/$id/`. A file whose name begins
 with `-` is part of the page whose folder it is in. The names are TanStack
-Router's, by askamastar's convention.
+Router's, by askamastar's convention. What several pages show is with the photos
+or shares it is of: a tile is `photos/-tile.rs`, and the viewer `photos/$id.rs`.
 
 ### The router
 
@@ -213,7 +302,8 @@ says who may ask for it.
 
 `web::router` adds the routes that are not types: what the script posts and the
 JSON under `/api`, behind the same layers, by the same functions; signing in;
-and the public album and image pages, the files and `robots.txt`.
+photos' copies and files, for their library and for a share; and the shared pages
+and `robots.txt`.
 
 The address of a page or an action is a type in its page's file
 (`#[get("/albums/{id}")] struct Album`), which links, forms, buttons and the
@@ -221,7 +311,7 @@ handler are all written with, and from which the router reads the path. The
 others (files, public pages, sign-in, JSON) are constants in `paths`, each
 beside the function that fills it, and a test checks the two agree. Nothing
 else formats an address: the script reads the ones it posts to from the page
-(`data-albums-api`, an album's `data-uploads`, the move button's `data-base`),
+(`data-uploads-api`, the album a page is of, the button that opens the sheet of albums),
 and the uploader's JSON names each upload's own (`url`, `finish`).
 
 ### Pages
@@ -242,7 +332,7 @@ place, and an open page that has missed something. Links load in place by themse
 one that leads to anything but a page (sign out, the broadcast studio) says
 `rel="external"`. What a page needs of its request is an extractor, and its
 refusal is the answer: `index::Home` sends someone not signed in to do so, and
-`albums::id::Editor` sends anyone but an album's owner to the page it shares.
+`albums::id::Editor` sends anyone not in an album's library to the page it shares.
 
 What can change on an open page is a `Topic` (`src/topics.rs`). Each write to
 the database adds the topics it changed as it makes the change, and `Db::exec`
@@ -251,30 +341,32 @@ job's progress, which is held in memory. What shows something follows its topic
 and is alone in being read, drawn and sent when that changes, at most every
 250 ms:
 
-| Page   | Part       | Element         | Follows                                                | Reads           |
-| ------ | ---------- | --------------- | ------------------------------------------------------ | --------------- |
-| Albums | the page   |                 | `Albums`: which albums there are                       | the first cards |
-|        | `CardView` | `album-<album>` | `Album`, `Holds`                                       | its album       |
-|        | `All`      | `all-albums`    | `Cards`: `Albums`, or any album's `Album` or `Holds`   | the usage       |
-|        | `Usage`    | `usage`         | `Albums`, `Usage`                                      | the usage       |
-| Album  | the page   |                 | `Album`: the title, settings and cover                 | the album       |
-|        | `Summary`  | `summary`       | `Holds`: how many images, what they take, hearts       | the album       |
-|        | `Foot`     | `foot`          | `Holds`                                                | the album       |
-|        | `Grid`     | `grid`          | `Images`: which images, their order, which is the cover | the images shown |
-|        | `Tile`     | `tile-<image>`  | `Image`: its caption, what came of making it           | its image       |
-|        | `Progress` | `vp-<image>`    | `Progress`                                             | the hub, in memory |
+| Page    | Part       | Element          | Follows                                                | Reads            |
+| ------- | ---------- | ---------------- | ------------------------------------------------------ | ---------------- |
+| Albums  | the page   |                  | `Albums`: which albums there are                       | the first cards  |
+|         | `CardView` | `album-<album>`  | `Album`, `Holds`                                       | its album        |
+|         | `All`      | `all-albums`     | `Cards`: `Albums`, or any album's `Album` or `Holds`   | the usage        |
+|         | `Usage`    | `usage`          | `Albums`, `Usage`                                      | the usage        |
+| Library | `Days`     | `days`           | `Library`: which photos there are, or their order      | the photos shown |
+| Trash   | `Grid`     | `grid`           | `Library`                                              | what is in it    |
+| Album   | the page   |                  | `Album`: the title, settings, cover and shares         | the album        |
+|         | `Summary`  | `summary`        | `Holds`: how many photos, what they take, hearts       | the album        |
+|         | `Foot`     | `foot`           | `Holds`                                                | the album        |
+|         | `Grid`     | `grid`           | `Photos`: which photos, their order, which is the cover | the photos shown |
+| any     | `Tile`     | `tile-<photo>`   | `Photo`: its caption, its files, what came of making it | its photo       |
+|         | `Progress` | `vp-<photo>`     | `Progress`                                             | the hub, in memory |
 
 A part is reached without the page around it, so it checks for itself what the
-page checked: that the session still stands (`Session::stands`) and that the
-album is the person's. An open page also follows its account
+page checked: that the session still stands (`Session::stands`) and that what it
+shows is in the person's library. An open page also follows its account
 (`Session::changed`). When the role or password changes or the account is
 deleted, the page is refused, which ends its stream, and the browser asks for it
 again, authenticated as things stand. Streams end as the server begins to stop
 (`open_until` in `web::router`). A page never starts work: everything it draws
 is read from the database and the job hub.
 
-The app's feed (`api::changes`) says that something of the owner's changed and
-not what, so it waits on `Db::changes`, which names the owner of each write, and
+The app's feed (`api::changes`) says that a library has changed and up to which number,
+and not what, so it waits on `Db::changes`, which names the library of each write, and
 on `jobs::Hub::ticks`.
 
 An album deleted elsewhere while its page is open is drawn as deleted; asking
@@ -286,20 +378,19 @@ them out, so both lists open on their first.
 Albums then has all of them. The link to the whole list (askamastar's `rest`)
 brings the others by itself, in pieces of 60, and the browser passes over those
 that are out of sight (`.albums` in the stylesheet). The cards it brings follow
-nothing. The link follows every album of the person and carries `Db::seen` as its
-version, so a change to any has the browser ask again, and it is sent the pieces
-that differ. `Db::exec` counts a change before it tells of it, or the link would
-be drawn with the version from before.
+nothing. The link follows every album of the library and carries its change number as
+its version, so a change to any has the browser ask again, and it is sent the pieces
+that differ.
 
-An album says in its address how many images are shown (`shown`), and a link at
-the end leads to the same page with more (askamastar's `more`), which is followed
+An album and the library say in their address how many photos are shown (`shown`), and
+a link at the end leads to the same page with more (askamastar's `more`), which is followed
 as it comes near. Going back is to the same length and place. It does not have
-the rest come by itself because an image is dragged to its place among all the
+the rest come by itself because a photo is dragged to its place among all the
 others: that takes one grid and tiles that are live, and the rest is neither. An
-order dragged names the images shown, and the rest keep theirs after them. The
-viewer goes on past the last tile. An image without one is further on or was
+order dragged names the photos shown, and the rest keep theirs after them. The
+viewer goes on past the last tile. A photo without one is further on or was
 deleted, so the script asks the API, and follows the link for one that is further
-on. The move sheet lists every album.
+on. The sheet of albums lists every one.
 
 A page that reconnects having missed a change is sent whole, so what the
 browser alone knows is marked. `askamastar::keep` leaves an element as it is
@@ -315,12 +406,12 @@ dragged.
 An action changes something and answers with as little as it can:
 
 - When the page is live and draws what changed, the action answers with a flash
-  (moving images), or tells the script that the choice is over (setting the
-  cover from the selection, deleting it) or which image was deleted (in the
+  (adding photos to an album), or tells the script that the choice is over (setting
+  the cover from the selection, deleting it) or which photo has gone (in the
   viewer). Either closes the page's question.
 - When the page is not live, or the change is in what is kept (the accounts
-  page, a password change, the viewer), the action answers with the region it
-  changed.
+  page, a password change, the viewer and the links in it), the action answers with
+  the region it changed.
 - When the action makes a page (a new album) or removes the one it is on
   (deleting the album), it redirects. So does
   deleting an account, which leaves nothing to say that the list does not.
@@ -328,11 +419,11 @@ An action changes something and answers with as little as it can:
   question says if it was asked there, and a flash if not.
 - Fields saved as they are typed (a title, a caption) answer with nothing.
 
-A button posts no form, so the image it acts on is in its address, as the
-viewer's are (`Cover`, `DeleteImage`). The album page's selection is a form
-(`kit::Selection`, `#chosen`) holding a box per tile, and its bar's cover and
-delete send the boxes ticked as `ids` fields (`CoverChosen`, `DeleteChosen`). The move sheet loads from an
-address, which the script writes from the boxes ticked.
+A button posts no form, so the photo it acts on is in its address, as the
+viewer's are (`Cover`, `Trash`). The selection on an album, the library and the trash
+is a form (`kit::Selection`, `#chosen`) holding a box per tile, and its bar's buttons
+send the boxes ticked as `ids` fields (`CoverChosen`, `TrashChosen`). The sheet of
+albums loads from an address, which the script writes from the boxes ticked.
 
 ### Templates and markup
 
@@ -342,7 +433,7 @@ deriving `Template`, each with a file under `templates/`. A view embeds another 
 markup, and escapes every other value. Nothing builds
 markup with `format!`, the one `Html::trusted` is `markdown::html`, a
 sanitiser with its tests, and no template uses `|safe`. A share snippet is a
-template too (`images/$id/-share.html`, `.md`, `.bbcode`), so a caption in
+template too (`photos/$id/-share.html`, `.md`, `.bbcode`), so a caption in
 an `alt` is escaped as an attribute and in Markdown as link text.
 
 Datastar expressions are constants. A value that differs per element goes in
@@ -365,18 +456,17 @@ in its template: `viewer-body` for the viewer, `outcome` for Account and
 Accounts, and `accounts`.
 
 Dialogs carry ids the buttons that open and close them name (`viewer`,
-`mover`). The move sheet is a `kit::Sheet::loads`. As a button opens it, the
-script sets its `data-url` from that button's (the images chosen, or the
+`mover`). The sheet of albums is a `kit::Sheet::loads`. As a button opens it, the
+script sets its `data-url` from that button's (the photos chosen, or the
 viewer's one); the kit closes it with a flash if the read fails. Its handler
-answers `kit::Sheet::fill`; a move made
-answers `kit::Sheet::dismiss` and `dither-done` (`album::actions::done`), which the
-script hears to end the viewer and the choice, so a cancel or a failed read
-ends neither. A cover set from the selection answers `dither-done` too, and so
-does deleting it. Deleting in the viewer answers `dither-deleted`, at which a
-viewer that still shows the image moves on.
+answers `kit::Sheet::fill`; photos added answer `kit::Sheet::dismiss` and `dither-done`
+(`photo::done`), which the script hears to end the viewer and the choice, so a cancel or
+a failed read ends neither. A cover set from the selection answers `dither-done` too,
+and so does deleting it. A photo deleted or taken out of the album in the viewer
+answers `dither-gone`, at which a viewer that still shows it moves on.
 
 Two ids are the morph's identity rather than targets: a caption's
-`caption-<id>`, so text typed into one image's caption is not carried into
+`caption-<id>`, so text typed into one photo's caption is not carried into
 the next, and a player's `player-<id>`, so a redrawn viewer keeps playing the
 same video. A tile is found by its `data-id`.
 
@@ -406,9 +496,10 @@ word it shows is the layout's `<template id="copy">`.
 
 `web::escaping` builds the real router against the test fixture
 (`web::fixture`), fills every field a person controls with markup-shaped
-text (a title, a description, a caption, an upload's name, a username), and
-requests every page whole, in place and sent again, every region a page reads, the answers to the actions that draw what a person wrote (making an
-account, setting the cover, moving images), the public pages, joining, and a
+text (a title, a description, a caption, an upload's name, the camera and lens its file
+names, a username), and requests every page whole, in place and sent again, every region
+a page reads, the answers to the actions that draw what a person wrote (making an
+account, setting the cover, sharing or moving a photo), the public pages, joining, and a
 refused sign-in. The set-up page, which a server with accounts never shows,
 is checked drawn from its template (`sign::tests`). `askama_datastar::escaping::Guard`,
 told the hostile texts and the templates directory, finds markup of the
@@ -421,7 +512,7 @@ belongs in it.
 
 Every word a page shows is a gettext message in a template: `{{ __("…") }}`,
 `{{ __p("context", "…") }}` where the same English means different things, and
-`{{ __n("%{count} image", "%{count} images", n) }}` for plurals. The English is the
+`{{ __n("%{count} photo", "%{count} photos", n) }}` for plurals. The English is the
 message id, so en-GB, the only locale, needs no catalogue at run time. The script's
 words are rendered into the layout's `<template id="copy">`, with one line per
 plural form.
@@ -433,7 +524,7 @@ and the formatting of numbers, sizes and times are not translated.
 
 ## Album hearts
 
-An album accepts anonymous hearts only when the owner opts in and the album is public. The database checks both conditions in the increment. This route works on the public domain without cookies and requires the marked request header and an origin check. It has a separate limit of 20 requests per network per minute. The database stores a count. Only pages accepting hearts allow same-origin connections in their public content policy.
+An album accepts anonymous hearts only when it is set to and is public, and counts them together whichever of its links they came by. The database checks both conditions in the increment. This route works on the public domain without cookies and requires the marked request header and an origin check. It has a separate limit of 20 requests per network per minute. The database stores a count. Only pages accepting hearts allow same-origin connections in their public content policy.
 
 ## Live video
 

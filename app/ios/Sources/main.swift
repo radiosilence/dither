@@ -70,6 +70,7 @@ private final class PhotoPicker: NSObject {
     static let shared = PhotoPicker()
 
     func present(originals: Bool) {
+        self.originals = originals
         var configuration = PHPickerConfiguration()
         configuration.selectionLimit = 0
         configuration.filter = .any(of: [.images, .videos])
@@ -84,10 +85,14 @@ private final class PhotoPicker: NSObject {
         top.present(picker, animated: true)
     }
 
-    /// What to ask a provider for: a video as a movie, a picture as a JPEG
-    /// where it has one, else as whatever image it is, which Rust converts.
-    private static func type(of provider: NSItemProvider) -> UTType? {
-        [UTType.movie, .jpeg, .image].first {
+    /// Whether the picker on screen hands over originals.
+    private var originals = true
+
+    /// What to ask a provider for: a video as a movie, a picture as its raw
+    /// where originals are wanted, else as whatever image it is, a JPEG first
+    /// where copies are.
+    private func type(of provider: NSItemProvider) -> UTType? {
+        [UTType.movie, originals ? .rawImage : .jpeg, .image].first {
             provider.hasItemConformingToTypeIdentifier($0.identifier)
         }
     }
@@ -109,7 +114,7 @@ extension PhotoPicker: @preconcurrency PHPickerViewControllerDelegate {
         let copies = Copies()
         let group = DispatchGroup()
         for (index, provider) in providers.enumerated() {
-            guard let type = Self.type(of: provider) else {
+            guard let type = type(of: provider) else {
                 copies.fail()
                 continue
             }
@@ -152,19 +157,19 @@ func ditherPickPhotos(_ originals: Bool) {
 }
 
 /// The system's share sheet with `link`, a page's address, and `file`, a
-/// copy of the picture or video made to be shared, when there is one: an app
+/// copy of the picture or video made to be shared, whichever there are: an app
 /// that posts links (Narwhal) takes the address, and one that posts media
 /// (WhatsApp) the file, as real media. The file is handed over by its URL so
 /// it is streamed, and its folder is deleted once the sheet is done with it.
 /// Called by Rust on the main thread.
 @_cdecl("dither_share")
-func ditherShare(_ link: UnsafePointer<CChar>, _ file: UnsafePointer<CChar>?) {
-    let link = String(cString: link)
+func ditherShare(_ link: UnsafePointer<CChar>?, _ file: UnsafePointer<CChar>?) {
+    let link = link.flatMap { URL(string: String(cString: $0)) }
     let file = file.map { URL(fileURLWithPath: String(cString: $0)) }
     MainActor.assumeIsolated {
         var items: [Any] = []
-        if let url = URL(string: link) {
-            items.append(url)
+        if let link {
+            items.append(link)
         }
         if let file {
             items.append(file)

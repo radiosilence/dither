@@ -15,17 +15,15 @@ use super::{LOCAL, Tools};
 use crate::sandbox::Sandbox;
 
 impl Tools {
-    /// The tools `video` names, if they run and can convert a video.
-    /// `None` with videos off, or not found under `auto`; an error when they
-    /// are required and missing. `min_free` is what uploads keep free.
+    /// The tools `video` names, if they run and can convert a video: `None`
+    /// when they do not, and an error when videos are required. With videos
+    /// off they are for HEIC and AVIF alone. `min_free` is what uploads keep
+    /// free.
     pub async fn find(
         video: &crate::config::Video,
         min_free: Option<u64>,
     ) -> anyhow::Result<Option<Self>> {
         use crate::config::VideoMode;
-        if video.mode == VideoMode::Off {
-            return Ok(None);
-        }
         match Self::check(video, min_free).await {
             Ok(tools) => {
                 let landlock = crate::sandbox::landlock_abi();
@@ -34,7 +32,8 @@ impl Tools {
                     tonemap = tools.zscale,
                     confined = crate::sandbox::confines(),
                     landlock = ?landlock,
-                    "videos on"
+                    videos = video.mode != VideoMode::Off,
+                    "ffmpeg found"
                 );
                 if landlock.is_none() && crate::sandbox::confines() {
                     tracing::warn!(
@@ -44,11 +43,13 @@ impl Tools {
                 }
                 Ok(Some(tools))
             }
-            Err(e) if video.mode == VideoMode::Auto => {
-                tracing::info!(reason = %e, "videos off");
+            Err(e) if video.mode == VideoMode::On => {
+                Err(e.context("VIDEO=on, but ffmpeg cannot be used"))
+            }
+            Err(e) => {
+                tracing::info!(reason = %e, "no ffmpeg: no videos, HEIC or AVIF");
                 Ok(None)
             }
-            Err(e) => Err(e.context("VIDEO=on, but ffmpeg cannot be used")),
         }
     }
 

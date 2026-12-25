@@ -15,7 +15,7 @@ async fn a_bucket_signs_urls_under_its_prefix() {
     );
     let mut store = Store::memory();
     store.signer = Some((s3, "pre".into()));
-    let k = key(Variant::Original, "abcdefghij");
+    let k = file("abcdefghij");
     let url = store
         .sign(
             axum::http::Method::PUT,
@@ -25,7 +25,7 @@ async fn a_bucket_signs_urls_under_its_prefix() {
         .await
         .unwrap();
     assert_eq!(url.host_str(), Some("garage"));
-    assert_eq!(url.path(), "/dither/pre/o/ab/abcdefghij");
+    assert_eq!(url.path(), "/dither/pre/f/ab/abcdefghij");
     assert!(url.query().unwrap().contains("X-Amz-Signature="), "{url}");
     assert!(!url.as_str().contains("secret"));
     assert!(
@@ -42,19 +42,21 @@ async fn a_bucket_signs_urls_under_its_prefix() {
 
 #[test]
 fn keys_are_sharded_by_the_id() {
+    assert_eq!(file("abcdefghij").as_ref(), "f/ab/abcdefghij");
+    assert_eq!(file("q").as_ref(), "f/q/q");
+    let keys = VARIANTS.map(|variant| key(variant, "Zx9", 1).to_string());
     assert_eq!(
-        key(Variant::Original, "abcdefghij").as_ref(),
-        "o/ab/abcdefghij"
+        keys,
+        ["c/Zx/Zx9.1", "t/Zx/Zx9.1", "d/Zx/Zx9.1", "p/Zx/Zx9.1"]
     );
-    assert_eq!(key(Variant::Thumb, "Zx9").as_ref(), "t/Zx/Zx9");
-    assert_eq!(key(Variant::Display, "q").as_ref(), "d/q/q");
-    assert_eq!(key(Variant::Preview, "q").as_ref(), "p/q/q");
+    // Made another way, a copy is another object: the bytes under an address never change.
+    assert_ne!(key(Variant::Thumb, "Zx9", 1), key(Variant::Thumb, "Zx9", 2));
 }
 
 #[tokio::test]
 async fn a_put_object_reads_back_and_a_deleted_one_does_not() {
     let store = Store::memory();
-    let k = key(Variant::Thumb, "abcdefghij");
+    let k = key(Variant::Thumb, "abcdefghij", 1);
     store.put(&k, Bytes::from_static(b"webp")).await.unwrap();
     let Some(Body::Bytes(b)) = store.get(&k).await.unwrap() else {
         panic!("expected bytes");
@@ -168,7 +170,7 @@ impl ObjectStore for Counting {
 async fn readers_of_an_object_not_in_memory_share_one_read() {
     let counting = Counting::new();
     let store = Store::with(counting.clone(), 1 << 20, "counting".into());
-    let k = key(Variant::Thumb, "abcdefghij");
+    let k = key(Variant::Thumb, "abcdefghij", 1);
     counting
         .inner
         .put(&k, Bytes::from_static(b"webp").into())
@@ -189,7 +191,7 @@ async fn readers_of_an_object_not_in_memory_share_one_read() {
 async fn readers_share_an_objects_absence_and_a_failure_without_keeping_either() {
     let counting = Counting::new();
     let store = Store::with(counting.clone(), 1 << 20, "counting".into());
-    let gone = key(Variant::Thumb, "klmnopqrst");
+    let gone = key(Variant::Thumb, "klmnopqrst", 1);
     let reads = futures_util::future::join_all((0..20).map(|_| store.get(&gone))).await;
     assert!(reads.iter().all(|r| matches!(r, Ok(None))));
     assert_eq!(counting.gets(), 1);
@@ -212,7 +214,7 @@ async fn readers_share_an_objects_absence_and_a_failure_without_keeping_either()
 async fn a_waiter_reads_in_place_of_a_reader_that_went_away() {
     let counting = Counting::new();
     let store = Store::with(counting.clone(), 1 << 20, "counting".into());
-    let k = key(Variant::Thumb, "abcdefghij");
+    let k = key(Variant::Thumb, "abcdefghij", 1);
     counting
         .inner
         .put(&k, Bytes::from_static(b"webp").into())
@@ -234,7 +236,7 @@ async fn a_waiter_reads_in_place_of_a_reader_that_went_away() {
 async fn a_read_after_a_write_does_not_wait_on_one_from_before_it() {
     let counting = Counting::new();
     let store = Store::with(counting.clone(), 1 << 20, "counting".into());
-    let k = key(Variant::Thumb, "abcdefghij");
+    let k = key(Variant::Thumb, "abcdefghij", 1);
     let aside = Path::from("work/abcdefghij/w1/thumb");
     store
         .put(&aside, Bytes::from_static(b"webp"))
@@ -264,7 +266,7 @@ async fn a_read_after_a_write_does_not_wait_on_one_from_before_it() {
 async fn readers_of_an_object_too_large_to_keep_each_read_it_at_once() {
     let counting = Counting::new();
     let store = Store::with(counting.clone(), 64 << 20, "counting".into());
-    let k = key(Variant::Original, "abcdefghij");
+    let k = file("abcdefghij");
     let big = vec![7u8; (CACHE_ITEM_MAX + 1) as usize];
     counting.inner.put(&k, big.into()).await.unwrap();
     let started = std::time::Instant::now();
@@ -281,7 +283,7 @@ async fn readers_of_an_object_too_large_to_keep_each_read_it_at_once() {
 #[tokio::test]
 async fn a_large_object_streams_rather_than_filling_the_cache() {
     let store = Store::memory();
-    let k = key(Variant::Original, "abcdefghij");
+    let k = file("abcdefghij");
     let big = vec![7u8; (CACHE_ITEM_MAX + 1) as usize];
     store.put(&k, big.clone()).await.unwrap();
     match store.get(&k).await.unwrap() {
@@ -302,25 +304,18 @@ async fn a_large_object_streams_rather_than_filling_the_cache() {
 async fn copy_moves_every_object_and_resumes() {
     let (a, b) = (Store::memory(), Store::memory());
     for id in ["aaaaaaaaaa", "bbbbbbbbbb"] {
-        a.put(&key(Variant::Original, id), Bytes::from_static(b"x"))
-            .await
-            .unwrap();
+        a.put(&file(id), Bytes::from_static(b"x")).await.unwrap();
     }
     assert_eq!(copy(&a, &b).await.unwrap(), (2, 0));
     assert_eq!(copy(&a, &b).await.unwrap(), (0, 2));
-    assert!(
-        b.read(&key(Variant::Original, "bbbbbbbbbb"))
-            .await
-            .unwrap()
-            .is_some()
-    );
+    assert!(b.read(&file("bbbbbbbbbb")).await.unwrap().is_some());
 }
 
 #[tokio::test]
 async fn a_store_elsewhere_is_kept_on_disk_as_it_is_read_and_written() {
     let dir = tempfile::tempdir().unwrap();
     let inner = object_store::memory::InMemory::new();
-    let k = key(Variant::Original, "abcdefghij");
+    let k = key(Variant::Thumb, "abcdefghij", 1);
     let bytes: Vec<u8> = (0..300_000u32).map(|i| (i % 251) as u8).collect();
     inner
         .put(&k, PutPayload::from(bytes.clone()))
@@ -365,7 +360,7 @@ async fn a_store_elsewhere_is_kept_on_disk_as_it_is_read_and_written() {
         .concat();
     assert_eq!(read, &bytes[100..110]);
     // A write goes to disk as it is stored, and a delete takes it away.
-    let other = key(Variant::Thumb, "abcdefghij");
+    let other = key(Variant::Thumb, "abcdefghij", 1);
     store
         .put_stream(
             &other,
@@ -386,7 +381,7 @@ async fn a_file_is_stored_whole_and_read_back_in_ranges() {
         .map(|c| Ok::<_, std::io::Error>(Bytes::copy_from_slice(c)))
         .collect::<Vec<_>>();
     let store = Store::memory();
-    let k = key(Variant::Original, "abcdefghij");
+    let k = file("abcdefghij");
     let (len, sha) = store
         .put_stream(&k, futures_util::stream::iter(chunks))
         .await
@@ -428,7 +423,7 @@ async fn a_file_is_stored_whole_and_read_back_in_ranges() {
         Some(Part::Outside { total }) if total == bytes.len() as u64
     ));
     // A cached object is sliced from memory.
-    let t = key(Variant::Thumb, "abcdefghij");
+    let t = key(Variant::Thumb, "abcdefghij", 1);
     store
         .put(&t, Bytes::from_static(b"0123456789"))
         .await
@@ -444,7 +439,7 @@ async fn a_file_is_stored_whole_and_read_back_in_ranges() {
     ));
     assert!(
         store
-            .get_range(&key(Variant::Original, "nothing"), GetRange::Offset(0))
+            .get_range(&file("nothing"), GetRange::Offset(0))
             .await
             .unwrap()
             .is_none()
