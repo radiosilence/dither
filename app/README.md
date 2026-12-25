@@ -1,15 +1,17 @@
 # dïther's app
 
-A native client for macOS, Linux, iOS and iPadOS, for albums: making, filling,
-arranging and sharing them. The whole library by date, the trash and a link's
-terms are on the web.
+A native client for macOS, Linux, iOS and iPadOS, laid out as the web is: *photos*
+is the whole library by the day each was taken, and *albums* is for making, filling,
+arranging and sharing them. The trash and a link's terms are on the web.
 
 Files are sent as they are. A raw, its JPEG and their `.xmp` in one folder are one
 photo. Settings can have a video converted on the computer first, with ffmpeg, to
 the copy the server would make to play: a slow server then has less to do, but it
 never has the original, so it is off unless turned on.
 
-A photo's page shows what its files say of it, and where it was taken: on a small map,
+A photo's page has the picture as large as the window leaves it, with everything about
+it in a column beside it, or under it where the window is too narrow for both. The
+column shows what the photo's files say of it, and where it was taken: on a small map,
 until *hide maps* is pressed, and by links to larger ones. The server fetches the map,
 so its maker hears nothing from the app
 ([Maps](../README.md#maps)).
@@ -68,7 +70,7 @@ where the one there is still as it was exported. If another file has a photo's n
 number, so they still belong together; a JPEG on its own that an editor has written to
 counts as another file, and comes again with a number.
 
-To bring edits back, drop the folder on its album again. Each file is hashed first, and
+To bring edits back, drop the folder on its album again, or on *photos*. Each file is hashed first, and
 only those the library does not have are sent: a changed `.xmp` or JPEG becomes the
 latest version of the photo its raw is of. An `.xmp` dropped by itself goes to the photo
 of the raw beside it in the folder, or else to the one with its name. A changed picture

@@ -241,7 +241,7 @@ fn files_arrive_whole_in_the_order_picked_through_lost_answers() {
             let _ = tx.lock().unwrap().send(());
         },
     );
-    uploads.add("a", paths);
+    uploads.add(Some("a"), paths);
     let items = settle(&uploads, &rx);
 
     assert!(matches!(items[0].phase, Phase::Done { .. }));
@@ -290,7 +290,7 @@ fn send_one(fake: Fake) -> (Item, Arc<Mutex<Fake>>) {
             let _ = tx.lock().unwrap().send(());
         },
     );
-    uploads.add("a", vec![p]);
+    uploads.add(None, vec![p]);
     let item = settle(&uploads, &rx).remove(0);
     (item, fake)
 }
@@ -309,6 +309,8 @@ fn a_proxy_page_at_the_finish_is_finished_again() {
         }
     );
     assert_eq!(fake.finishes, 3);
+    // Sent into the library alone.
+    assert_eq!(fake.uploads[0].album, None);
 }
 
 #[test]
@@ -357,8 +359,8 @@ fn an_owned_copy_goes_once_sent_or_cancelled_and_anyone_elses_stays() {
         owned: true,
         ..Files::default()
     };
-    uploads.add("a", owned(vec![sent.clone()]));
-    uploads.add("a", vec![theirs.clone()]);
+    uploads.add(Some("a"), owned(vec![sent.clone()]));
+    uploads.add(Some("a"), vec![theirs.clone()]);
     let items = settle(&uploads, &rx);
     assert!(items.iter().all(|i| matches!(i.phase, Phase::Done { .. })));
     // The copy and the folder made for it, and nothing that wasn't ours.
@@ -374,7 +376,7 @@ fn an_owned_copy_goes_once_sent_or_cancelled_and_anyone_elses_stays() {
         dir.path().join("s"),
         || {},
     );
-    uploads.add("a", owned(vec![cancelled.clone()]));
+    uploads.add(Some("a"), owned(vec![cancelled.clone()]));
     uploads.cancel(uploads.items()[0].id);
     assert!(!cancelled.exists());
 }
@@ -438,7 +440,7 @@ fn sent_with(has: &[&str], files: &[&str], version_of: Option<&str>) -> (Vec<Upl
         version_of: version_of.map(Into::into),
         ..paths.into()
     };
-    uploads.add("a", files);
+    uploads.add(Some("a"), files);
     let items = settle(&uploads, &rx);
     drop(uploads);
     let told = std::mem::take(&mut fake.lock().unwrap().uploads);
@@ -519,7 +521,7 @@ fn a_cancelled_file_stays_cancelled() {
         dir.path().join("s"),
         || {},
     );
-    uploads.add("a", vec![p]);
+    uploads.add(Some("a"), vec![p]);
     let id = uploads.items()[0].id;
     uploads.cancel(id);
     assert_eq!(uploads.items()[0].phase, Phase::Cancelled);
@@ -579,7 +581,7 @@ fn send_video(clip: &Path, convert_videos: bool) -> (Item, Upload) {
             let _ = tx.lock().unwrap().send(());
         },
     );
-    uploads.add("a", vec![clip.to_path_buf()]);
+    uploads.add(Some("a"), vec![clip.to_path_buf()]);
     let item = settle(&uploads, &rx).remove(0);
     let upload = fake.lock().unwrap().uploads.remove(0);
     (item, upload)

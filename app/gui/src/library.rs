@@ -16,10 +16,13 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::Duration;
 
-use dither_client::api::{Album, AlbumDetail, AlbumEdit, Albums, Me, PhotoDetail, Status};
+use dither_client::api::{
+    Album, AlbumDetail, AlbumEdit, Albums, Me, Photo, PhotoDetail, Photos, Status,
+};
 use dither_client::cache::Cache;
 use dither_client::changes::{self, Change};
 use dither_client::config::{self, Account, Config, Encoding};
+use dither_client::effects::Look;
 use dither_client::encode::Tools;
 use dither_client::upload::{Files, Item, Uploads};
 use dither_client::{Client, Error, Stop};
@@ -86,6 +89,14 @@ pub struct Library {
     /// The server has answered for the kept session since it was started
     /// on what was kept: until it has, a refresh asks it again.
     confirmed: bool,
+    /// The whole library's photos, the newest first, as far as they have been
+    /// read: here or, kept, at an earlier launch.
+    pub timeline: Option<Photos>,
+    /// The timeline is being read, and whether it is to be read once more
+    /// after: a burst of changes reads it twice rather than once for each.
+    timeline_read: Option<bool>,
+    /// Where the timeline's next photos are being read from.
+    timeline_next: Option<String>,
     /// Each photo as last read, by id.
     pub photos: HashMap<String, PhotoDetail>,
     /// Videos' progress on the server, in thousandths, by image.
@@ -147,6 +158,9 @@ impl Library {
             reading_ahead: HashSet::new(),
             keeping: None,
             confirmed: false,
+            timeline: None,
+            timeline_read: None,
+            timeline_next: None,
             photos: HashMap::new(),
             progress: HashMap::new(),
             uploads: None,
@@ -183,6 +197,26 @@ impl Library {
             .or_else(|| self.albums.as_ref()?.albums.iter().find(|a| a.id == id))
     }
 
+    /// The photos of album `album`, in its order, or of the whole library as
+    /// far as it has been read, the newest first.
+    pub fn photos_of(&self, album: Option<&str>) -> Option<&[Photo]> {
+        match album {
+            Some(id) => self.details.get(id).map(|d| d.photos.as_slice()),
+            None => self.timeline.as_ref().map(|t| t.photos.as_slice()),
+        }
+    }
+
+    /// How many photos album `album` has, or the whole library: more than have
+    /// been read of it, perhaps.
+    pub fn count_of(&self, album: Option<&str>) -> usize {
+        let read = self.photos_of(album).map_or(0, <[Photo]>::len);
+        let whole = match (album, &self.timeline, &self.albums) {
+            (None, Some(Photos { next: Some(_), .. }), Some(albums)) => albums.usage.photos,
+            _ => 0,
+        };
+        read.max(whole as usize)
+    }
+
     /// Whether a read asked for at `mark` is still worth drawing. One that is
     /// not would draw what was before a write; everything is read again in
     /// its place, at once or when the last write ends.
@@ -216,15 +250,20 @@ impl Library {
         self.opening = true;
         let cache = Cache::new(&config::library(), &account.server, &account.username);
         cx.spawn(async move |this, cx| {
-            let kept = blocking(move || (cache.me(), cache.albums(), cache.details())).await;
+            let kept =
+                blocking(move || (cache.me(), cache.albums(), cache.details(), cache.photos()))
+                    .await;
             this.update(cx, |lib, cx| {
                 if !lib.still(&account) {
                     return;
                 }
                 // What could not be read is as if nothing was kept.
-                let (me, albums, details) = kept.unwrap_or_default();
+                let (me, albums, details, timeline) = kept.unwrap_or_default();
                 if lib.albums.is_none() {
                     lib.albums = albums;
+                }
+                if lib.timeline.is_none() {
+                    lib.timeline = timeline;
                 }
                 for (id, detail) in details {
                     lib.details.entry(id).or_insert(detail);
@@ -454,6 +493,9 @@ impl Library {
         self.exporting.clear();
         self.albums = None;
         self.details.clear();
+        self.timeline = None;
+        self.timeline_read = None;
+        self.timeline_next = None;
         self.photos.clear();
         self.problem = problem;
         if let Err(e) = self.config.set_account(None) {
@@ -623,6 +665,7 @@ impl Library {
                 .details
                 .values()
                 .flat_map(|d| d.photos.iter())
+                .chain(self.timeline.iter().flat_map(|t| t.photos.iter()))
                 .filter(|i| i.status == Status::Processing)
                 .map(|i| i.id.as_str())
                 .collect();
@@ -638,8 +681,9 @@ impl Library {
     /// Reads again everything a page shows: the albums (and behind them
     /// each album the list says moved), each album opened or holding a
     /// picture still being made (a job ending moves neither the album's
-    /// `updated_at` nor its count) and each picture read. Signed in but not yet confirmed, as when the server could not
-    /// be reached at launch, it asks the server about the session again.
+    /// `updated_at` nor its count), the library's photos and each photo read.
+    /// Signed in but not yet confirmed, as when the server could not be
+    /// reached at launch, it asks the server about the session again.
     pub fn refresh(&mut self, cx: &mut Context<Self>) {
         self.writing.refreshed();
         if !self.opening
@@ -664,6 +708,9 @@ impl Library {
             .collect();
         for href in albums {
             self.fetch_album(&href, cx);
+        }
+        if self.timeline.is_some() {
+            self.read_timeline(cx);
         }
         let photos: Vec<String> = self.photos.values().map(|d| d.photo.href.clone()).collect();
         for href in photos {
@@ -852,6 +899,65 @@ impl Library {
         );
     }
 
+    /// Reads the whole library's photos, as many of them as are held.
+    pub fn read_timeline(&mut self, cx: &mut Context<Self>) {
+        if let Some(again) = &mut self.timeline_read {
+            *again = true;
+            return;
+        }
+        self.timeline_read = Some(false);
+        let least = self.timeline.as_ref().map_or(0, |t| t.photos.len());
+        let mark = self.writing.mark();
+        self.call_or(
+            cx,
+            move |s| s.client.photos(&s.me, least),
+            move |lib, timeline, cx| {
+                let again = lib.timeline_read.take() == Some(true);
+                if lib.current(mark, cx) {
+                    lib.timeline_next = None;
+                    lib.keep(timeline.clone(), |cache, photos| cache.keep_photos(&photos));
+                    lib.timeline = Some(timeline);
+                }
+                if again {
+                    lib.read_timeline(cx);
+                }
+            },
+            |cx| {
+                if let Some(shared) = cx.try_global::<Shared>() {
+                    shared
+                        .0
+                        .clone()
+                        .update(cx, |lib, _| lib.timeline_read = None);
+                }
+            },
+        );
+    }
+
+    /// Reads the photos after the last the timeline holds, if there are any.
+    pub fn read_on(&mut self, cx: &mut Context<Self>) {
+        let Some(next) = self.timeline.as_ref().and_then(|t| t.next.clone()) else {
+            return;
+        };
+        if self.timeline_next.as_ref() == Some(&next) {
+            return;
+        }
+        self.timeline_next = Some(next.clone());
+        let asked = next.clone();
+        self.call(
+            cx,
+            move |s| s.client.more_photos(&next),
+            move |lib, more, _| {
+                // Read again from the start meanwhile, it may end elsewhere.
+                if let Some(timeline) = &mut lib.timeline
+                    && timeline.next.as_ref() == Some(&asked)
+                {
+                    timeline.photos.extend(more.photos);
+                    timeline.next = more.next;
+                }
+            },
+        );
+    }
+
     pub fn read_photo(&mut self, href: &str, cx: &mut Context<Self>) {
         let href = href.to_string();
         let id = href.rsplit('/').next().unwrap_or_default().to_string();
@@ -979,7 +1085,7 @@ impl Library {
                     ..Album::default()
                 });
                 if let (Some(uploads), false) = (&lib.uploads, files.paths.is_empty()) {
-                    uploads.add(&album.id, files);
+                    uploads.add(Some(&album.id), files);
                 }
                 lib.opened.insert(album.id.clone());
                 // Not read back: its page opens on it empty, not as gone.
@@ -1096,6 +1202,9 @@ impl Library {
     /// As [`Library::take_out_album`], for photos put in the trash.
     fn drop_photos(&mut self, ids: &[String]) {
         self.photos.retain(|id, _| !ids.contains(id));
+        if let Some(timeline) = &mut self.timeline {
+            timeline.photos.retain(|p| !ids.contains(&p.id));
+        }
         let holding: Vec<AlbumDetail> = self
             .details
             .values()
@@ -1142,20 +1251,22 @@ impl Library {
         );
     }
 
-    /// Moves `ids` from album `here` to album `to`, or to a new album titled
-    /// `title`, then `then` once both albums are read again.
+    /// Puts `ids` in album `to`, or in a new album titled `title`, and takes
+    /// them out of album `here` where that is where they are moved from, then
+    /// `then` once the albums are read again.
     pub fn move_photos(
         &mut self,
-        here: String,
+        here: Option<String>,
         ids: Vec<String>,
         to: Option<String>,
         title: String,
         cx: &mut Context<Self>,
         then: impl FnOnce(&mut App) + 'static,
     ) {
-        let Some(from) = self.album(&here).map(|a| a.href.clone()) else {
-            return;
-        };
+        let from = here
+            .as_deref()
+            .and_then(|here| self.album(here))
+            .map(|a| a.href.clone());
         let to = match to {
             Some(to) => match self.album(&to).cloned() {
                 Some(to) => Some(to),
@@ -1173,8 +1284,8 @@ impl Library {
                         s.client.album(&made.href)?.album
                     }
                 };
-                s.client.move_photos(&to, &ids, Some(&here))?;
-                Ok(((), vec![from, to.href]))
+                s.client.move_photos(&to, &ids, here.as_deref())?;
+                Ok(((), from.into_iter().chain([to.href]).collect()))
             },
             |_, (), cx| cx.defer(then),
             |_| {},
@@ -1203,14 +1314,28 @@ impl Library {
             self.trash_photos(vec![id], cx, |_| {}, |_| {});
             return;
         }
-        let album = detail.album.clone();
+        self.take_out(album, vec![id], cx, |_| {});
+    }
+
+    /// Takes `ids` out of album `album`, then `then` once it is read again.
+    /// They stay in the library.
+    pub fn take_out(
+        &mut self,
+        album: &str,
+        ids: Vec<String>,
+        cx: &mut Context<Self>,
+        then: impl FnOnce(&mut App) + 'static,
+    ) {
+        let Some(album) = self.album(album).cloned() else {
+            return;
+        };
         self.write(
             cx,
             move |s| {
-                s.client.take_out(&album, &[id])?;
+                s.client.take_out(&album, &ids)?;
                 Ok(((), vec![album.href]))
             },
-            |_, (), _| {},
+            |_, (), cx| cx.defer(then),
             |_| {},
         );
     }
@@ -1236,17 +1361,27 @@ impl Library {
         );
     }
 
-    /// Sends `files` to album `album`, in this order.
-    pub fn upload(&mut self, album: &str, files: impl Into<Files>, cx: &mut Context<Self>) {
-        let (Some(uploads), Some(album)) = (&self.uploads, self.album(album)) else {
+    /// Sends `files` to album `album`, in this order, or to the library and no
+    /// album.
+    pub fn upload(&mut self, album: Option<&str>, files: impl Into<Files>, cx: &mut Context<Self>) {
+        let Some(uploads) = &self.uploads else {
             return;
         };
-        uploads.add(&album.id, files);
+        if album.is_some_and(|id| self.album(id).is_none()) {
+            return;
+        }
+        uploads.add(album, files);
         cx.notify();
     }
 
     /// Sends `files` as new versions of photo `photo`, looked at in `album`.
-    pub fn new_versions(&mut self, album: &str, photo: &str, files: Files, cx: &mut Context<Self>) {
+    pub fn new_versions(
+        &mut self,
+        album: Option<&str>,
+        photo: &str,
+        files: Files,
+        cx: &mut Context<Self>,
+    ) {
         let Some(uploads) = &self.uploads else {
             return;
         };
@@ -1259,6 +1394,17 @@ impl Library {
             },
         );
         cx.notify();
+    }
+
+    /// Photo `id` is drawn with `look` from now on, wherever it is held.
+    pub fn set_look(&mut self, id: &str, look: Look) {
+        self.photos
+            .values_mut()
+            .map(|d| &mut d.photo)
+            .chain(self.details.values_mut().flat_map(|d| &mut d.photos))
+            .chain(self.timeline.iter_mut().flat_map(|t| &mut t.photos))
+            .filter(|p| p.id == id)
+            .for_each(|p| p.set_look(look));
     }
 
     /// Shows the library's photos on maps, or no longer, and reads the one at

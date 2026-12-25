@@ -2,18 +2,18 @@
 //! link, privacy, title and description; uploads into it; and picking
 //! several to move or delete.
 
-use dither_client::api::{AlbumDetail, AlbumEdit, Photo, Status};
-use dither_client::upload::{clock, human};
+use dither_client::api::{AlbumDetail, AlbumEdit, Photo};
+use dither_client::upload::human;
 use koan_kit::app::*;
 use koan_kit::components::sheet::{self, Confirm};
 use koan_kit::components::{
-    Button, ButtonKind, Collection, CollectionSection, CollectionWidth, CopyButton, DragChip,
+    Button, ButtonKind, Collection, CollectionSection, CollectionWidth, CopyField, DragChip,
     DropTarget as _, EmptyState, KoanContextMenu as _, MenuEntry, PageHeader, RowMetrics,
-    SectionHeading, SelectionBar, Text, TileArt, TileGrid, TileSleeve, Toggle, landed,
+    SectionHeading, SelectionBar, Stack, Text, TileArt, TileGrid, TileSleeve, Toggle, landed,
 };
-use koan_kit::theme::{Icon, Look, Tone, TypeRole};
+use koan_kit::theme::{Icon, Look, Space, Tone, TypeRole};
 
-use crate::albums::{art, count, tile, title};
+use crate::albums::{art, count, delete, into_album, name, photo_grid, photo_tile, title};
 use crate::export::{self, EXPORTS};
 use crate::library::{Library, library};
 use crate::pictures::pictures;
@@ -65,6 +65,9 @@ impl Render for MovingPreview {
         div().pl(self.at.x).pt(self.at.y).child(chip)
     }
 }
+
+/// The most an album's link takes of a wide window, in points.
+const LINK: f32 = 640.0;
 
 /// The most waiting tiles drawn for an album not read yet: a screen or two,
 /// which its pictures replace.
@@ -170,13 +173,58 @@ impl AlbumPage {
     fn upload(&self, files: bool, cx: &mut Context<Self>) {
         let id = self.id.clone();
         let then = move |files, cx: &mut App| {
-            library(cx).update(cx, |lib, cx| lib.upload(&id, files, cx));
+            library(cx).update(cx, |lib, cx| lib.upload(Some(&id), files, cx));
         };
         if files {
             crate::photos::files(cx, then);
         } else {
             crate::photos::choose(cx, then);
         }
+    }
+
+    /// Who can see it: its link, and how often that has been looked at.
+    fn shared(&self, detail: &AlbumDetail, writes: bool, look: &Look) -> impl IntoElement + use<> {
+        let album = &detail.album;
+        let link = album.share.clone().filter(|link| !link.is_empty());
+        let views = detail.views.all.views;
+        let said = if link.is_some() {
+            "public: anyone with the link sees every photo in it, and any added later"
+        } else if writes {
+            "private: only you see it"
+        } else {
+            "private: nobody outside this library sees it"
+        };
+        Stack::column()
+            .space(Space::S)
+            .child(Text::new(TypeRole::Fine).tone(Tone::Muted).child(said))
+            .children(link.map(|link| {
+                div().max_w(look.spaced(LINK)).child(CopyField::new(
+                    "link",
+                    "the album's link",
+                    link,
+                ))
+            }))
+            .children((views > 0).then(|| {
+                Text::new(TypeRole::Fine)
+                    .tone(Tone::Muted)
+                    .child(format!("{views} views"))
+            }))
+    }
+
+    /// The photos' heading: how many and how large, and the way to pick some.
+    fn heading(&self, detail: &AlbumDetail, cx: &mut Context<Self>) -> SectionHeading {
+        let album = &detail.album;
+        let picking = self.picking.is_some();
+        SectionHeading::new(count(album.count))
+            .count(human(album.bytes))
+            .trailing(
+                Button::new("select", ButtonKind::Text)
+                    .label(if picking { "done" } else { "select" })
+                    .on_click(cx.listener(move |page, _, _, cx| {
+                        page.picking = (!picking).then(Vec::new);
+                        cx.notify();
+                    })),
+            )
     }
 
     fn header(
@@ -187,25 +235,20 @@ impl AlbumPage {
         cx: &mut Context<Self>,
     ) -> PageHeader {
         let album = &detail.album;
-        let views = detail.views.all.views;
-        let mut line = format!("{} · {}", count(album.count), human(album.bytes));
-        if views > 0 {
-            line.push_str(&format!(" · {views} views"));
-        }
-        let mut header = PageHeader::data(title(album))
-            .detail(Text::new(TypeRole::Control).tone(Tone::Muted).child(line));
+        let mut header = PageHeader::data(title(album));
         if !album.description.trim().is_empty() {
-            header = header.body(
+            header = header.detail(
                 Text::new(TypeRole::Body)
                     .tone(Tone::Ink)
                     .child(album.description.clone()),
             );
         }
+        header = header.body(self.shared(detail, writes, &Look::of(window, cx)));
         if writes {
             header = header.action(
                 Button::new("upload", ButtonKind::Prominent)
                     .icon(Icon::Add)
-                    .label("upload")
+                    .label("add photos")
                     .on_click(cx.listener(|page, _, _, cx| page.upload(false, cx))),
             );
             if crate::photos::FROM_PHOTOS {
@@ -226,31 +269,14 @@ impl AlbumPage {
                     .on_click(move |_, _, cx| go(Route::Compose(name.clone()), cx)),
             );
         }
-        if let Some(share) = album.share.clone() {
-            if crate::share_out::SHARES {
-                let link = share.clone();
-                header = header.action(
-                    Button::new("share", ButtonKind::Prominent)
-                        .icon(Icon::Share)
-                        .label("share")
-                        .on_click(move |_, _, cx| crate::share_out::link(&link, cx)),
-                );
-            }
-            header = header.action(CopyButton::new("copy-link", "copy link", share));
+        if let Some(link) = album.share.clone().filter(|_| crate::share_out::SHARES) {
+            header = header.action(
+                Button::new("share", ButtonKind::Prominent)
+                    .icon(Icon::Share)
+                    .label("share")
+                    .on_click(move |_, _, cx| crate::share_out::link(&link, cx)),
+            );
         }
-        let select = Button::new("select", ButtonKind::Bordered)
-            .label(if self.picking.is_some() {
-                "done"
-            } else {
-                "select"
-            })
-            .on_click(cx.listener(|page, _, _, cx| {
-                page.picking = match page.picking {
-                    Some(_) => None,
-                    None => Some(Vec::new()),
-                };
-                cx.notify();
-            }));
         if !writes {
             if EXPORTS {
                 let page = cx.entity().downgrade();
@@ -260,7 +286,7 @@ impl AlbumPage {
                         let all = page.read_with(cx, |page, cx| page.photos(cx));
                         export::choose(all.unwrap_or_default(), cx);
                     });
-                header = header.action(select).action(export);
+                header = header.action(export);
             }
             return header;
         }
@@ -292,7 +318,6 @@ impl AlbumPage {
                 library(cx).update(cx, |lib, cx| lib.edit_album(&id, edit, cx));
             },
         ));
-        header = header.action(select);
         let (id, name, description) = (
             self.id.clone(),
             album.title.clone(),
@@ -377,7 +402,7 @@ impl AlbumPage {
                                         verb: "delete".into(),
                                         destructive: true,
                                         lines: vec!["the album and its links".into()],
-                                        note: Some("its pictures stay in your library".into()),
+                                        note: Some("its photos stay in your library".into()),
                                     },
                                     window,
                                     cx,
@@ -443,58 +468,10 @@ impl AlbumPage {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let progress = self
-            .library
-            .read(cx)
-            .progress
-            .get(&image.id)
-            .copied()
-            .or(image.progress);
-        let badge = match image.status {
-            Status::Ready => None,
-            Status::Failed => Some("failed".into()),
-            _ => Some(match progress {
-                Some(p) => format!("making {}%", p / 10).into(),
-                None => "making".into(),
-            }),
-        };
-        let codec = image
-            .duration_ms
-            .map(|ms| clock(ms as f64 / 1000.0).into())
-            .or_else(|| image.animated.then(|| "gif".into()));
         let picked = self.picking.as_ref().map(|p| p.contains(&image.id));
-        // The worker makes the thumbnail: until it has, there is none to
-        // ask for.
-        let sleeve = match image.status {
-            Status::Ready => art(image.thumb.as_deref(), grid.side, true, window, cx).sleeve(),
-            Status::Failed => TileSleeve::Missing,
-            _ => TileSleeve::Loading,
-        };
-        let name = if image.caption.trim().is_empty() {
-            image.name.clone()
-        } else {
-            image.caption.clone()
-        };
-        let line = format!("{} · {}×{}", human(image.bytes), image.width, image.height);
         let id = image.id.clone();
         let album = self.id.clone();
-        let element = tile(
-            TileArt::new(
-                SharedString::from(format!("image-art-{id}")),
-                grid.side,
-                sleeve,
-            )
-            .codec(codec)
-            .badge(badge)
-            .pick(picked),
-            grid.side,
-            name.clone(),
-            line,
-            look,
-        )
-        .id(SharedString::from(format!("image-{id}")))
-        .cursor_pointer()
-        .on_click(cx.listener({
+        let element = photo_tile(image, grid.side, picked, window, cx).on_click(cx.listener({
             let (id, album) = (id.clone(), album.clone());
             move |page, _, _, cx| {
                 if page.picking.is_some() {
@@ -502,7 +479,7 @@ impl AlbumPage {
                 } else {
                     go(
                         Route::Image {
-                            album: album.clone(),
+                            album: Some(album.clone()),
                             image: id.clone(),
                         },
                         cx,
@@ -518,7 +495,7 @@ impl AlbumPage {
                 _ => vec![image.id.clone()],
             };
             let label = match ids.len() {
-                1 => name.clone().into(),
+                1 => name(image).into(),
                 n => count(n as u64).into(),
             };
             let moving = Moving {
@@ -556,7 +533,7 @@ impl AlbumPage {
                         move |_, _, cx| {
                             go(
                                 Route::Image {
-                                    album: album.clone(),
+                                    album: Some(album.clone()),
                                     image: open.clone(),
                                 },
                                 cx,
@@ -650,97 +627,30 @@ impl AlbumPage {
         if !self.library.read(cx).writes() {
             return Some(bar);
         }
-        let here = self.id.clone();
-        let others: Vec<(String, String)> = self
-            .library
-            .read(cx)
-            .albums
-            .as_ref()
-            .map(|a| {
-                a.albums
-                    .iter()
-                    .filter(|a| a.id != here)
-                    .map(|a| (a.id.clone(), title(a)))
-                    .collect()
-            })
-            .unwrap_or_default();
-        let entity = cx.entity().downgrade();
-        let to_move = picked.clone();
-        let from = self.id.clone();
+        let done = {
+            let page = cx.entity().downgrade();
+            move |cx: &mut App| picked_out(&page, cx)
+        };
+        let (here, ids, moved) = (self.id.clone(), picked.clone(), done.clone());
         bar = bar.element(
             div()
                 .id("move-to")
-                .koan_menu_on_press("move-to-menu", window, cx, move |menu, _, _| {
-                    let new = to_move.clone();
-                    let here = from.clone();
-                    let done = entity.clone();
-                    let mut menu = menu.item(MenuEntry::new("a new album…").on_click(
-                        move |_, window, cx| {
-                            let (ids, done) = (new.clone(), done.clone());
-                            sheet::name(
-                                "move to a new album",
-                                "move",
-                                "",
-                                move |t| {
-                                    vec![
-                                        format!(
-                                            "{} into a new album, “{t}”",
-                                            count(ids.len() as u64)
-                                        )
-                                        .into(),
-                                    ]
-                                },
-                                window,
-                                cx,
-                                {
-                                    let (here, ids) = (here.clone(), new.clone());
-                                    move |title, cx| {
-                                        let (here, ids) = (here.clone(), ids.clone());
-                                        let done = picked_out(&done);
-                                        library(cx).update(cx, |lib, cx| {
-                                            lib.move_photos(here, ids, None, title, cx, done)
-                                        });
-                                    }
-                                },
-                            );
-                        },
-                    ));
-                    if !others.is_empty() {
-                        menu = menu.separator();
-                    }
-                    for (id, name) in &others {
-                        let (id, ids, done) = (id.clone(), to_move.clone(), entity.clone());
-                        let here = from.clone();
-                        menu = menu.item(MenuEntry::new(name.clone()).on_click(move |_, _, cx| {
-                            let (here, id, ids) = (here.clone(), id.clone(), ids.clone());
-                            let done = picked_out(&done);
-                            library(cx).update(cx, |lib, cx| {
-                                lib.move_photos(here, ids, Some(id), String::new(), cx, done)
-                            });
-                        }));
-                    }
-                    menu
+                .koan_menu_on_press("move-to-menu", window, cx, move |menu, _, cx| {
+                    into_album(menu, Some(&here), &ids, moved.clone(), cx)
                 })
                 .child(Button::new("move-to-button", ButtonKind::Text).label("move to…")),
         );
-        let entity = cx.entity().downgrade();
+        let (here, ids, taken) = (self.id.clone(), picked.clone(), done.clone());
+        bar = bar.verb("remove-picked", "remove", move |_, _, cx| {
+            let (ids, taken) = (ids.clone(), taken.clone());
+            library(cx).update(cx, |lib, cx| lib.take_out(&here, ids, cx, taken));
+        });
         bar = bar.verb("delete-picked", "delete…", move |_, window, cx| {
-            let (ids, done) = (picked.clone(), entity.clone());
-            sheet::confirm(
-                Confirm {
-                    title: format!("delete {}?", count(ids.len() as u64)).into(),
-                    verb: "delete".into(),
-                    destructive: true,
-                    lines: vec!["they go to the trash, and their links stop".into()],
-                    note: Some("they can be put back from the web for 30 days".into()),
-                },
-                window,
-                cx,
-                move |cx| {
-                    let (ids, done) = (ids.clone(), picked_out(&done));
-                    library(cx).update(cx, |lib, cx| lib.trash_photos(ids, cx, done, |_| {}));
-                },
-            );
+            let (ids, done) = (picked.clone(), done.clone());
+            sheet::confirm(delete(ids.len()), window, cx, move |cx| {
+                let (ids, done) = (ids.clone(), done.clone());
+                library(cx).update(cx, |lib, cx| lib.trash_photos(ids, cx, done, |_| {}));
+            });
         });
         Some(bar)
     }
@@ -822,43 +732,32 @@ impl Render for AlbumPage {
             ));
         }
         if let Some(count) = waiting.filter(|n| *n > 0) {
-            let grid = self
-                .width
-                .grid(&look)
-                .unwrap_or_else(|| TileGrid::for_width(look.spaced(900.0), &look.scale));
+            let grid = photo_grid(&look, window);
             let tiles: Vec<AnyElement> = (0..count)
                 .map(|n| {
-                    let art = TileArt::new(
-                        SharedString::from(format!("image-waiting-{n}")),
-                        grid.side,
-                        TileSleeve::Loading,
-                    );
-                    // A space holds each line's height for the words to come.
-                    tile(art, grid.side, "\u{a0}".into(), "\u{a0}".into(), &look).into_any_element()
+                    let id = SharedString::from(format!("photo-waiting-{n}"));
+                    TileArt::new(id, grid.side, TileSleeve::Loading).into_any_element()
                 })
                 .collect();
             collection = collection.section(CollectionSection::tiles(
-                SectionHeading::new("pictures").count(detail.album.count.to_string()),
+                self.heading(&detail, cx),
                 grid,
                 tiles,
             ));
         } else if detail.photos.is_empty() {
             collection = collection.empty(
                 EmptyState::new(Icon::Album, "nothing in it yet")
-                    .detail("drop pictures or videos on the window, or upload them"),
+                    .detail("drop photos or videos on the window, or add them"),
             );
         } else {
-            let grid = self
-                .width
-                .grid(&look)
-                .unwrap_or_else(|| TileGrid::for_width(look.spaced(900.0), &look.scale));
+            let grid = photo_grid(&look, window);
             let tiles: Vec<AnyElement> = detail
                 .photos
                 .iter()
                 .map(|image| self.image_tile(image, &grid, writes, &look, window, cx))
                 .collect();
             collection = collection.section(CollectionSection::tiles(
-                SectionHeading::new("pictures").count(detail.photos.len().to_string()),
+                self.heading(&detail, cx),
                 grid,
                 tiles,
             ));
@@ -885,15 +784,12 @@ fn stay(page: &WeakEntity<AlbumPage>, cx: &mut App) {
 
 /// Ends picking on `page`, once what was done to the pictures picked has
 /// been read back: the picks stay until the pictures have moved.
-fn picked_out(page: &WeakEntity<AlbumPage>) -> impl FnOnce(&mut App) + 'static {
-    let page = page.clone();
-    move |cx| {
-        page.update(cx, |page, cx| {
-            page.picking = None;
-            cx.notify();
-        })
-        .ok();
-    }
+fn picked_out(page: &WeakEntity<AlbumPage>, cx: &mut App) {
+    page.update(cx, |page, cx| {
+        page.picking = None;
+        cx.notify();
+    })
+    .ok();
 }
 
 /// Asks the server for album `id`, its pictures included.

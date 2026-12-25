@@ -2,13 +2,15 @@
 //! new album, named or made from files picked or dropped; the uploads
 //! going anywhere.
 
-use dither_client::api::Album;
-use dither_client::upload::human;
+use dither_client::api::{Album, Photo, Status};
+use dither_client::upload::{clock, human};
+use koan_kit::app::a11y::Role;
 use koan_kit::app::*;
-use koan_kit::components::sheet;
+use koan_kit::components::sheet::{self, Confirm};
 use koan_kit::components::{
-    Button, ButtonKind, Collection, CollectionSection, CollectionWidth, CoverArt, EmptyState,
-    PageHeader, SectionHeading, Spinner, Text, TileArt, TileGrid,
+    Button, ButtonKind, Clear, Collection, CollectionSection, CollectionWidth, CoverArt,
+    EmptyState, Menu, MenuEntry, PageHeader, RowMetrics, SectionHeading, Spinner, Text, TileArt,
+    TileGrid, TileSleeve, system_insets,
 };
 use koan_kit::theme::{Icon, Look, Space, Tone, TypeRole};
 
@@ -112,6 +114,178 @@ pub fn tile(art: TileArt, side: Pixels, title: String, line: String, look: &Look
         )
 }
 
+/// The least a photo's tile is across, and the room between two, in points.
+const PHOTO: f32 = 168.0;
+const PHOTO_GAP: f32 = 4.0;
+
+/// The grid photos stand in, filling a page's width almost edge to edge as the
+/// web's do: as many as fit, or three to a phone's row.
+pub fn photo_grid(look: &Look, window: &Window) -> TileGrid {
+    let insets = system_insets(Clear::System, window);
+    let margin = RowMetrics::page_margin(look);
+    let width = window.viewport_size().width - insets.left - insets.right - margin * 2.0;
+    let least = look.compact.then_some(3);
+    let (columns, side, gap) = across(f32::from(width), f32::from(look.spaced(PHOTO)), least);
+    TileGrid {
+        columns,
+        side: Pixels::from(side),
+        gap: Pixels::from(gap),
+        margin,
+        inset: margin,
+        row: Pixels::from(side + PHOTO_GAP),
+    }
+}
+
+/// How many tiles stand across `width`, each at least `least` wide unless how
+/// many is given, how wide each is and the room between them.
+fn across(width: f32, least: f32, columns: Option<usize>) -> (usize, f32, f32) {
+    let fit = ((width + PHOTO_GAP) / (least + PHOTO_GAP)).floor() as usize;
+    let columns = columns.unwrap_or(fit).max(1);
+    let gaps = (columns - 1) as f32;
+    let side = ((width - PHOTO_GAP * gaps) / columns as f32)
+        .floor()
+        .max(1.0);
+    let gap = match columns {
+        1 => 0.0,
+        _ => (width - side * columns as f32) / gaps,
+    };
+    (columns, side, gap)
+}
+
+/// What a photo is called: its caption, or the name it came under.
+pub fn name(photo: &Photo) -> String {
+    match photo.caption.trim() {
+        "" => photo.name.clone(),
+        caption => caption.to_string(),
+    }
+}
+
+/// A photo's tile, `side` across: its picture, marked with how long it lasts
+/// or how it is getting on. A screen reader says its name.
+pub fn photo_tile(
+    photo: &Photo,
+    side: Pixels,
+    picked: Option<bool>,
+    window: &Window,
+    cx: &mut App,
+) -> Stateful<Div> {
+    let progress = library(cx).read(cx).progress.get(&photo.id).copied();
+    let badge = match photo.status {
+        Status::Ready => None,
+        Status::Failed => Some("failed".into()),
+        _ => Some(match progress.or(photo.progress) {
+            Some(p) => format!("making {}%", p / 10).into(),
+            None => "making".into(),
+        }),
+    };
+    let codec = photo
+        .duration_ms
+        .map(|ms| clock(ms as f64 / 1000.0).into())
+        .or_else(|| photo.animated.then(|| "gif".into()));
+    // The worker makes the thumbnail: until it has, there is none to ask for.
+    let sleeve = match photo.status {
+        Status::Ready => art(photo.thumb.as_deref(), side, true, window, cx).sleeve(),
+        Status::Failed => TileSleeve::Missing,
+        _ => TileSleeve::Loading,
+    };
+    div()
+        .id(SharedString::from(format!("photo-{}", photo.id)))
+        .role(Role::Button)
+        .aria_label(name(photo))
+        .cursor_pointer()
+        .size(side)
+        .child(
+            TileArt::new(
+                SharedString::from(format!("photo-art-{}", photo.id)),
+                side,
+                sleeve,
+            )
+            .codec(codec)
+            .badge(badge)
+            .pick(picked),
+        )
+}
+
+/// `menu` with the albums that photos `ids` can go into, and a new one: moved
+/// there out of album `here`, or added from the library. `done` once they are
+/// in it.
+pub fn into_album(
+    menu: Menu,
+    here: Option<&str>,
+    ids: &[String],
+    done: impl Fn(&mut App) + Clone + 'static,
+    cx: &App,
+) -> Menu {
+    let put = {
+        let (here, ids) = (here.map(str::to_string), ids.to_vec());
+        move |to: Option<String>, title: String, cx: &mut App| {
+            let (here, ids, done) = (here.clone(), ids.clone(), done.clone());
+            library(cx).update(cx, |lib, cx| {
+                lib.move_photos(here, ids, to, title, cx, done);
+            });
+        }
+    };
+    let (asked, verb) = match here {
+        Some(_) => ("move to a new album", "move"),
+        None => ("add to a new album", "add"),
+    };
+    let n = ids.len() as u64;
+    let new = put.clone();
+    let mut menu = menu.item(
+        MenuEntry::new("a new album…").on_click(move |_, window, cx| {
+            let new = new.clone();
+            sheet::name(
+                asked,
+                verb,
+                "",
+                move |t| vec![format!("{} into a new album, “{t}”", count(n)).into()],
+                window,
+                cx,
+                move |title, cx| new(None, title, cx),
+            );
+        }),
+    );
+    let lib = library(cx).read(cx);
+    let others: Vec<&Album> = lib
+        .albums
+        .iter()
+        .flat_map(|a| &a.albums)
+        .filter(|a| Some(a.id.as_str()) != here)
+        .collect();
+    if !others.is_empty() {
+        menu = menu.separator();
+    }
+    for album in others {
+        let (put, id) = (put.clone(), album.id.clone());
+        menu = menu.item(
+            MenuEntry::data(title(album))
+                .on_click(move |_, _, cx| put(Some(id.clone()), String::new(), cx)),
+        );
+    }
+    menu
+}
+
+/// Asked before `n` photos are put in the trash.
+pub fn delete(n: usize) -> Confirm {
+    let (these, lines) = match n {
+        1 => (
+            "this photo".to_string(),
+            "it goes to the trash, and its links stop",
+        ),
+        n => (
+            count(n as u64),
+            "they go to the trash, and their links stop",
+        ),
+    };
+    Confirm {
+        title: format!("delete {these}?").into(),
+        verb: "delete".into(),
+        destructive: true,
+        lines: vec![lines.into()],
+        note: Some("the trash is on the web, for 30 days".into()),
+    }
+}
+
 /// A page still waiting on the server for anything to draw: the ensō
 /// turning over what it waits for, centred.
 pub fn waiting(id: &'static str, words: &'static str, look: &Look) -> AnyElement {
@@ -129,8 +303,8 @@ pub fn waiting(id: &'static str, words: &'static str, look: &Look) -> AnyElement
 
 pub fn count(n: u64) -> String {
     match n {
-        1 => "1 picture".into(),
-        n => format!("{n} pictures"),
+        1 => "1 photo".into(),
+        n => format!("{n} photos"),
     }
 }
 
@@ -168,7 +342,7 @@ impl Render for AlbumsPage {
             header = header.action(
                 Button::new("upload", ButtonKind::Prominent)
                     .icon(Icon::Add)
-                    .label("upload")
+                    .label("upload an album")
                     .on_click(|_, _, cx| upload_new(cx)),
             );
             if crate::photos::FROM_PHOTOS {
@@ -221,7 +395,7 @@ impl Render for AlbumsPage {
             return collection
                 .empty(
                     EmptyState::new(Icon::Album, "no albums yet")
-                        .detail("drop pictures or videos on the window, or upload them"),
+                        .detail("drop photos or videos on the window to make one of them"),
                 )
                 .into_any_element();
         }
@@ -235,17 +409,14 @@ impl Render for AlbumsPage {
             .map(|album| {
                 let id = album.id.clone();
                 let art = art(album.thumb.as_deref(), grid.side, true, window, cx);
-                let line = if album.private {
-                    format!("{} · private", count(album.count))
-                } else {
-                    count(album.count)
-                };
+                let line = format!("{} · {}", count(album.count), human(album.bytes));
                 tile(
                     TileArt::new(
                         SharedString::from(format!("album-art-{id}")),
                         grid.side,
                         art.sleeve(),
-                    ),
+                    )
+                    .badge(album.private.then(|| "private".into())),
                     grid.side,
                     title(album),
                     line,
@@ -266,5 +437,20 @@ impl Render for AlbumsPage {
                 tiles,
             ))
             .into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::across;
+
+    #[test]
+    fn photos_fill_a_width_with_as_many_as_fit() {
+        assert_eq!(across(1176.0, 168.0, None), (6, 192.0, 4.8));
+        assert_eq!(across(168.0, 168.0, None), (1, 168.0, 0.0));
+        assert_eq!(across(100.0, 168.0, None), (1, 100.0, 0.0));
+        let (columns, side, gap) = across(358.0, 168.0, Some(3));
+        assert_eq!((columns, side), (3, 116.0));
+        assert_eq!(side * 3.0 + gap * 2.0, 358.0);
     }
 }
