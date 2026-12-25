@@ -28,6 +28,7 @@ use futures::channel::mpsc;
 use futures::stream;
 use koan_kit::app::*;
 
+use crate::export::Exporting;
 use crate::work::blocking;
 use crate::writes::Writes;
 
@@ -92,6 +93,8 @@ pub struct Library {
     uploads: Option<Arc<Uploads>>,
     /// The uploads as last told: what the pages draw.
     pub sending: Vec<Item>,
+    /// The exports under way.
+    pub exporting: Vec<Exporting>,
     /// How many things chosen from Photos it is still handing over, which
     /// may be coming from iCloud (`photos`).
     pub fetching: usize,
@@ -148,6 +151,7 @@ impl Library {
             progress: HashMap::new(),
             uploads: None,
             sending: Vec::new(),
+            exporting: Vec::new(),
             tools: None,
             fetching: 0,
             reading: 0,
@@ -447,6 +451,7 @@ impl Library {
         self.session = None;
         self.uploads = None;
         self.sending.clear();
+        self.exporting.clear();
         self.albums = None;
         self.details.clear();
         self.photos.clear();
@@ -1255,6 +1260,14 @@ impl Library {
         }
         if paths_moved {
             self.look_for_tools(cx);
+        }
+        cx.notify();
+    }
+
+    /// Keeps the export settings, for the exports begun from now on.
+    pub fn set_exporting(&mut self, exporting: config::Exporting, cx: &mut Context<Self>) {
+        if let Err(e) = self.config.set_exporting(exporting) {
+            self.problem = Some(e);
         }
         cx.notify();
     }

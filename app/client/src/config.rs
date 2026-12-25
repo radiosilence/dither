@@ -42,6 +42,15 @@ pub struct Encoding {
     pub convert_heif: Option<bool>,
 }
 
+/// Writing photos' files to a folder ([`crate::export`]).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Exporting {
+    /// Replace an `.xmp` that has been changed in the folder with the
+    /// library's, rather than leave it.
+    pub overwrite_xmp: bool,
+}
+
 /// Keeping the app up to date, where it can replace itself.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -93,6 +102,7 @@ impl std::fmt::Debug for Account {
 #[serde(default, deny_unknown_fields)]
 pub struct Settings {
     pub encoding: Encoding,
+    pub exporting: Exporting,
     pub updates: Updates,
     pub account: Option<Account>,
 }
@@ -203,6 +213,16 @@ impl Config {
                     .map(|p| toml_edit::value(p.to_string_lossy().into_owned()));
                 self.write(&["encoding", key], item)?;
             }
+        }
+        Ok(())
+    }
+
+    /// Write the export settings that differ from what was read.
+    pub fn set_exporting(&mut self, exporting: Exporting) -> Result<(), String> {
+        let old = std::mem::replace(&mut self.settings.exporting, exporting);
+        if old != exporting {
+            let on = toml_edit::value(exporting.overwrite_xmp);
+            self.write(&["exporting", "overwrite_xmp"], Some(on))?;
         }
         Ok(())
     }
@@ -396,6 +416,21 @@ mod tests {
             config.set_encoding(encoding).unwrap();
             let again = Config::load(dir.path()).unwrap();
             assert!(again.settings.encoding.keep_as_recorded);
+        });
+    }
+
+    #[test]
+    fn whether_an_export_overwrites_is_kept() {
+        jailed(|| {
+            let dir = tempfile::tempdir().unwrap();
+            let mut config = Config::load(dir.path()).unwrap();
+            assert!(!config.settings.exporting.overwrite_xmp);
+            for overwrite_xmp in [true, false] {
+                let exporting = Exporting { overwrite_xmp };
+                config.set_exporting(exporting).unwrap();
+                let again = Config::load(dir.path()).unwrap();
+                assert_eq!(again.settings.exporting, exporting);
+            }
         });
     }
 
