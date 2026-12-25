@@ -88,7 +88,8 @@ koan-kit's `Wash`, and hold still while another window is in front.
 `mise run app:bundle` makes `target/bundle/dïther.app` and `Dither.dmg`, signed ad
 hoc unless `DITHER_SIGN_IDENTITY` names a Developer ID. CI builds the DMG on every
 change to the app, as the `dither-macos` artifact. On main it is also notarised, and
-published as the rolling `main-build` prerelease or with the version's release.
+published as the rolling `main-build` prerelease or added to the version's release,
+which is out before it.
 
 The app shares the server's version. A build from main is the next patch's
 prerelease, such as `0.20.1-main.412`.

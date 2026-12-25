@@ -12,7 +12,9 @@ name: CI/CD
 # moves its `main` tag; a push that changes the version also releases: the
 # image's version tags, the Pulumi package and the GitHub release, in that
 # order. CD ships what CI built: the static binaries from `linux-build`, which
-# are also what the image holds.
+# are also what the image holds. The apps wait on GitHub's few macOS runners
+# and on Apple, so nothing of the server's waits on them: the Mac app joins
+# its release once it is notarised.
 on:
   push:
     branches: [main]
@@ -806,12 +808,15 @@ jobs:
         run: rm -f "$RUNNER_TEMP/AuthKey.p8"
 
   # The one status a ruleset should require. Skipped jobs are domains the
-  # change does not touch and pass; anything failed or cancelled fails it.
+  # change does not touch and pass; anything failed or cancelled fails it. The
+  # Mac and iOS builds are not among its needs: they never run before a merge,
+  # and `Checks` gates the server's release, which does not wait on a macOS
+  # runner. A failed one still fails the run.
   checks:
     name: Checks
     runs-on: ubuntu-latest
     timeout-minutes: 5
-    needs: [changes, actionlint, make-room, test, lint, format, audit, chart, changelog, css, js, version, linux-build, container, app, app-macos, app-ios]
+    needs: [changes, actionlint, make-room, test, lint, format, audit, chart, changelog, css, js, version, linux-build, container, app]
     if: always()
     steps:
       - env:
@@ -1109,18 +1114,18 @@ jobs:
           echo "pinning $IMAGE:v$version@$digest"
           npm publish
 
-  # Last, so a release never names an image or a package that does not exist.
-  # Creates the tag through the API, on the commit that was built; the notes
-  # are the version's section of CHANGELOG.md, and the downloads are the
-  # tarballs the image was built from and the Mac app, notarised.
+  # After the image and the package, so a release never names one that does not
+  # exist. Creates the tag through the API, on the commit that was built; the
+  # notes are the version's section of CHANGELOG.md, and the downloads are the
+  # tarballs the image was built from. `app-attach` adds the Mac app.
   create-release:
     name: Create Release
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    needs: [changes, checks, linux-build, container-release, publish-chart, app-notarise]
+    needs: [changes, checks, linux-build, container-release, publish-chart]
     # Every need having run, not merely not failed: a release without one of
     # its parts is not a release.
-    if: ${{ !cancelled() && needs.changes.result == 'success' && needs.checks.result == 'success' && needs.linux-build.result == 'success' && needs.container-release.result == 'success' && needs.publish-chart.result == 'success' && needs.app-notarise.result == 'success' && needs.changes.outputs.release == 'true' }}
+    if: ${{ !cancelled() && needs.changes.result == 'success' && needs.checks.result == 'success' && needs.linux-build.result == 'success' && needs.container-release.result == 'success' && needs.publish-chart.result == 'success' && needs.changes.outputs.release == 'true' }}
     permissions:
       contents: write
     env:
@@ -1138,20 +1143,6 @@ jobs:
         with:
           path: artifacts
           pattern: dither-linux-*
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: dither-macos-notarised
-          path: dmg
-      # A release that waited longer on Apple than the one after it does not
-      # become the latest again.
-      - id: latest
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          newest=$(gh release list --repo "$GITHUB_REPOSITORY" --exclude-pre-releases --exclude-drafts --limit 100 \
-            --json tagName --jq '.[].tagName | ltrimstr("v")' | { cat; echo "$VERSION"; } | sort -V | tail -1)
-          if [ "$newest" = "$VERSION" ]; then latest=true; else latest=false; fi
-          echo "latest=$latest" >> "$GITHUB_OUTPUT"
       # The workflow token: nothing here runs when a release is published, so
       # the release needs no token that starts workflows.
       - uses: softprops/action-gh-release@efb35369e0ad2afab669f228072c1b0d510eae64 # v3.0.3
@@ -1161,18 +1152,44 @@ jobs:
           target_commitish: ${{ github.sha }}
           name: v${{ env.VERSION }}
           body_path: notes.md
-          make_latest: ${{ steps.latest.outputs.latest }}
-          files: |
-            artifacts/**/*.tar.gz
-            dmg/Dither.dmg
+          # `app-attach` makes it the latest, once it has everything.
+          make_latest: "false"
+          files: artifacts/**/*.tar.gz
+
+  # The Mac app, notarised, added to its release, which is then the latest. A
+  # Mac build can be run again after the next release is out, which stays the
+  # latest.
+  app-attach:
+    name: App (release)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    needs: [changes, create-release, app-notarise]
+    if: ${{ !cancelled() && needs.create-release.result == 'success' && needs.app-notarise.result == 'success' }}
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      VERSION: ${{ needs.changes.outputs.version }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dither-macos-notarised
+          path: dmg
+      - run: gh release upload "v$VERSION" dmg/Dither.dmg --clobber --repo "$GITHUB_REPOSITORY"
+      - run: |
+          newest=$(gh release list --repo "$GITHUB_REPOSITORY" --exclude-pre-releases --exclude-drafts --limit 100 \
+            --json tagName,isLatest --jq '.[] | select(.isLatest) | .tagName | ltrimstr("v")' | { cat; echo "$VERSION"; } | sort -V | tail -1)
+          if [ "$newest" = "$VERSION" ]; then
+            gh release edit "v$VERSION" --latest --repo "$GITHUB_REPOSITORY"
+          fi
 
   # Homebrew's cask, once the DMG it names is out; never back to an older one.
   app-cask:
     name: App (Homebrew)
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    needs: [changes, create-release]
-    if: ${{ !cancelled() && needs.create-release.result == 'success' }}
+    needs: [changes, app-attach]
+    if: ${{ !cancelled() && needs.app-attach.result == 'success' }}
     permissions:
       contents: read
     env:
