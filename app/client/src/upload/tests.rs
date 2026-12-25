@@ -374,6 +374,10 @@ fn a_raw_its_jpeg_and_their_sidecars_are_one_photo() {
     assert!(ids[..4].iter().all(|id| *id == ids[0]), "{ids:?}");
     assert_ne!(ids[4], ids[0]);
     assert_ne!(ids[5], ids[0]);
+    // A dot in the name itself begins no extension.
+    let ids = of(&["/a/2024.05.01.jpg", "/a/2024.05.01.xmp", "/a/2024.05.xmp"]);
+    assert_eq!(ids[0], ids[1]);
+    assert_ne!(ids[0], ids[2]);
     // Two of the very same name are two photos.
     let ids = of(&["/a/1.jpg", "/a/1.jpg"]);
     assert_ne!(ids[0], ids[1]);

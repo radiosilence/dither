@@ -59,7 +59,8 @@ The database is the queue. A photo has at most one job, and a file that arrives 
 while the job is being done has it done again. Jobs are handed to libraries in turn, so
 an import of thousands of photos into one does not hold up another. A worker asks the
 worker API (`web::work`, on `WORKER_ADDR`) for a job and is held until there is one. It
-claims the job with a one-minute lease, which each progress report renews, so a worker
+says what it can make (`format::Task`), since a HEIC takes ffmpeg and a video a slot of
+its own, and is given nothing else. It claims the job with a one-minute lease, which each progress report renews, so a worker
 that dies leaves its job to the next. A refused renewal means the photo was deleted or
 another worker has the job, and stops the work. A job that fails through no fault of
 its files is tried three times. When no worker that makes a job's kind has been heard
@@ -86,8 +87,9 @@ picture.
 
 ### What is shown of a photo
 
-A worker makes the copies from the JPEG among a photo's files when there is one, and
-otherwise from what its original holds. dïther develops no raws: cameras put a JPEG in
+A worker makes the copies from the picture among a photo's files when there is one, and
+otherwise from what its raw holds; a video beside either is kept as a file of the photo
+(`db::files::shown`). dïther develops no raws: cameras put a JPEG in
 theirs, usually at full size, which is found by how a JPEG begins and a header that
 makes sense (`raw::pictures`), since every maker keeps it somewhere else. Phones' DNGs
 can hold only a picture already demosaiced, which is given a plain development

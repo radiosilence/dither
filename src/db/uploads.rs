@@ -317,13 +317,17 @@ impl Db {
             if there.as_ref().is_some_and(|(of, _)| of != library) {
                 return Ok(Recorded::Ended);
             }
+            // Until the camera's own file is in, the photo is only what was written beside it.
+            let begun = w
+                .prepare_cached("SELECT 1 FROM files WHERE photo = ?1 AND role = 'original'")?
+                .exists([&upload.photo])?;
             let known: Option<String> = w
                 .query_row(
                     "SELECT p.id FROM files f JOIN photos p ON p.id = f.photo \
                      WHERE f.library = ?1 AND f.sha256 = ?2 AND p.trashed_at IS NULL \
                        AND (p.id = ?3 OR (?4 AND f.role = 'original')) \
                      ORDER BY p.id <> ?3, f.added_at LIMIT 1",
-                    params![library, arrived.sha256, upload.photo, there.is_none()],
+                    params![library, arrived.sha256, upload.photo, !begun],
                     |r| r.get(0),
                 )
                 .optional()?;
@@ -351,6 +355,9 @@ impl Db {
                 Ok(())
             };
             if let Some(photo) = known {
+                if there.is_some() && photo != upload.photo {
+                    photos::absorb(w, library, &upload.photo, &photo)?;
+                }
                 listed_in(w, &photo)?;
                 w.execute(
                     "UPDATE uploads SET photo = ?1 WHERE photo = ?2",
@@ -364,7 +371,6 @@ impl Db {
                 return Ok(Recorded::Known { photo });
             }
             // A sidecar shows nothing, so what its photo is is told by the files on their way.
-            let kind = arrived.format.kind().unwrap_or(Kind::Jpeg);
             if there.is_none() {
                 w.execute(
                     "INSERT INTO photos (id, library, account, import, name, bytes, state, kind, file, \
@@ -376,7 +382,7 @@ impl Db {
                         who,
                         upload.import,
                         upload.name,
-                        kind.as_str(),
+                        arrived.format.kind().unwrap_or(Kind::Jpeg).as_str(),
                         arrived.id,
                         upload.as_recorded,
                         now(),
@@ -384,21 +390,10 @@ impl Db {
                     ],
                 )?;
             }
-            let shown = w
-                .prepare_cached("SELECT 1 FROM files WHERE photo = ?1 AND role = 'original'")?
-                .exists([&upload.photo])?;
             // The camera's files stand side by side. A sidecar is written again and again, each a new version of
             // the last.
-            let replaces: Option<String> = match sidecar {
-                true => w
-                    .query_row(
-                        "SELECT id FROM files f WHERE photo = ?1 AND role = 'sidecar' \
-                         AND NOT EXISTS (SELECT 1 FROM files WHERE replaces = f.id) \
-                         ORDER BY added_at DESC, id LIMIT 1",
-                        [&upload.photo],
-                        |r| r.get(0),
-                    )
-                    .optional()?,
+            let replaces = match sidecar {
+                true => files::sidecar(w, &upload.photo)?,
                 false => None,
             };
             w.execute(
@@ -421,45 +416,15 @@ impl Db {
             )?;
             // It is there to stay.
             w.execute("DELETE FROM strays WHERE file = ?1", [&arrived.id])?;
-            // Named for the camera's own file rather than what was written beside it, whichever came first.
-            w.execute(
-                "UPDATE photos SET bytes = bytes + ?1, change = ?2, name = CASE WHEN ?3 THEN name ELSE ?4 END, \
-                   kind = CASE WHEN recipe = 0 AND NOT ?3 THEN ?5 ELSE kind END, \
-                   state = CASE WHEN state = 'failed' THEN 'processing' ELSE state END \
-                 WHERE id = ?6",
-                params![
-                    arrived.bytes as i64,
-                    n,
-                    sidecar || shown,
-                    upload.name,
-                    kind.as_str(),
-                    upload.photo
-                ],
-            )?;
+            photos::grown(w, library, &upload.photo, arrived.bytes as i64, n)?;
             w.execute(
                 "UPDATE uploads SET file = ?1 WHERE id = ?2",
                 [&arrived.id, &id],
             )?;
-            w.execute(
-                "INSERT INTO jobs (id, library, photo, kind, video, queued_at) \
-                 VALUES (?1, ?2, ?3, 'screen', ?4, ?5) \
-                 ON CONFLICT (photo, kind) DO UPDATE SET stale = claimed_by IS NOT NULL, \
-                   video = MAX(video, excluded.video), attempts = 0",
-                params![
-                    crate::id::new(),
-                    library,
-                    upload.photo,
-                    arrived.format.is_video(),
-                    now()
-                ],
-            )?;
             listed_in(w, &upload.photo)?;
-            w.tell([Topic::Usage(library.clone()), Topic::Photo(upload.photo.clone())]);
             if there.is_none() {
                 w.tell([Topic::Library(library.clone())]);
             }
-            let albums = photos::albums_of(w, std::slice::from_ref(&upload.photo))?;
-            w.tell(albums.into_iter().map(Topic::Holds));
             Ok(Recorded::Added {
                 photo: upload.photo.clone(),
             })

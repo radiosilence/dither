@@ -832,6 +832,10 @@ msgstr ""
 msgid "noise"
 msgstr ""
 
+#: templates/layout.html
+msgid "not a kind of video dïther takes: MP4, MOV or WebM"
+msgstr ""
+
 #: templates/public/missing.html
 msgid "nothing here"
 msgstr ""
@@ -1062,6 +1066,10 @@ msgstr ""
 
 #: templates/public/photo.html
 msgid "the video by itself"
+msgstr ""
+
+#: templates/layout.html
+msgid "this server doesn't take videos"
 msgstr ""
 
 #: templates/albums/$id/-edited.html

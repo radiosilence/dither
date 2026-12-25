@@ -129,7 +129,7 @@ async fn photos_come_by_date_and_have_their_place_among_the_others() {
     // Two of them within one second.
     for (upload, second) in uploads.iter().zip([2, 9, 5, 5]) {
         ids.push(added(&db, &ann, upload).await);
-        let job = claim(&db, false).await.unwrap();
+        let job = claim(&db, Task::Picture).await.unwrap();
         let made = Made {
             details: crate::details::Details {
                 taken: Some(format!("2026-05-01T12:00:0{second}")),

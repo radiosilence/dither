@@ -26,8 +26,8 @@ mise run dev
 ```
 
 Open <http://127.0.0.1:8080> and create the first admin with the code printed in
-the log. Everything is discarded on exit. Videos need `ffmpeg` and `ffprobe` on
-`PATH`.
+the log. Everything is discarded on exit. Videos, HEIC and AVIF need `ffmpeg` and
+`ffprobe` on `PATH`.
 
 ## Deploying
 
@@ -112,8 +112,8 @@ missing from the view counts.
 Every file is kept as it arrived, byte for byte, metadata included, and is what the
 library's *files* links download. What pages show is made from it and can be made
 again. Files uploaded together whose names differ only in their extensions, such as
-`DSC_1.NEF`, `DSC_1.JPG` and `DSC_1.xmp`, are one photo. A file the library has
-already is not stored twice.
+`DSC_1.NEF`, `DSC_1.JPG` and `DSC_1.xmp`, are one photo. A picture and a video of one
+name are too, shown by the picture. A file the library has already is not stored twice.
 
 Deleting a photo puts it in the trash, which is emptied of what has been there for
 thirty days. Deleting an album deletes no photo.
@@ -246,7 +246,7 @@ Set through environment variables. A missing or malformed value stops startup.
 | `ADDRESS_HEADER` | none | Read only on requests from `TRUSTED_PROXIES`. |
 | `MAX_UPLOAD_BYTES`, `MAX_PIXELS` | 256 000 000, 120 000 000 | Per picture or raw. An uncompressed 40-megapixel raw is about 87 MB. |
 | `MAX_VIDEO_BYTES`, `MAX_VIDEO_SECONDS` | 1 000 000 000, 1800 | Per video. |
-| `VIDEO` | `auto` | `auto` takes videos when ffmpeg and ffprobe run, `on` fails startup without them, `off` takes none. |
+| `VIDEO` | `auto` | `auto` takes videos when ffmpeg and ffprobe run, `on` fails startup without them, `off` takes none. HEIC and AVIF are kept whatever it says, and shown when a worker has ffmpeg. |
 | `FFMPEG`, `FFPROBE` | `ffmpeg`, `ffprobe` | By path or on `PATH`. The image sets both. |
 | `WORKER_ADDR` | `127.0.0.1:8081` | Where the web process serves the worker API. Anything but loopback requires `WORKER_TOKEN`. |
 | `WORKER_TOKEN` | none | Shared by the web process and its workers. |

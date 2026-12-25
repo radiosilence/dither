@@ -8,7 +8,7 @@ async fn a_photos_copies_are_never_swept_while_they_are_made() {
     let ann = person(&db, "ann").await;
     let (picture, _) = queued(&db).await;
     // Recorded as the job is taken up, and the job stands: the sweep leaves them.
-    let job = claim(&db, false).await.unwrap();
+    let job = claim(&db, Task::Picture).await.unwrap();
     assert!(db.claim_strays(now() + 1).await.unwrap().is_empty());
     // Deleted meanwhile: the worker's finish fails and the sweep has them, the file with them.
     let ids = vec![picture];
@@ -20,7 +20,8 @@ async fn a_photos_copies_are_never_swept_while_they_are_made() {
     let swept = db.claim_strays(now() + 1).await.unwrap();
     let mut swept: Vec<_> = swept.into_iter().map(|(key, _)| key).collect();
     let mut keys = keys;
-    (swept.sort(), keys.sort());
+    swept.sort();
+    keys.sort();
     assert_eq!(swept, keys);
     assert_eq!(keys.len(), 5, "its file and four copies: {keys:?}");
 }
@@ -31,7 +32,8 @@ async fn a_job_is_claimed_once_until_its_lease_lapses() {
     let (picture, video) = queued(&db).await;
     let later = now() + 60_000;
     let by = async |worker: &str, video: bool, making: &[String]| {
-        db.claim(worker, video, later, making).await.unwrap()
+        let task = if video { Task::Video } else { Task::Picture };
+        db.claim(worker, &[task], later, making).await.unwrap()
     };
     let job = by("w1", false, &[]).await.unwrap();
     assert_eq!(job.photo, picture);
@@ -76,7 +78,7 @@ async fn jobs_are_handed_to_libraries_in_turn() {
     let bobs = begin(&db, &bob, None, &["1.jpg"]).await;
     added(&db, &bob, &bobs[0]).await;
     let mut served = Vec::new();
-    while let Some(job) = claim(&db, false).await {
+    while let Some(job) = claim(&db, Task::Picture).await {
         served.push(job.library);
         // The turn is told by the time, in milliseconds.
         tokio::time::sleep(std::time::Duration::from_millis(2)).await;
@@ -93,9 +95,9 @@ async fn a_photo_is_made_once_all_of_its_files_are_in() {
     let ann = person(&db, "ann").await;
     let uploads = begin(&db, &ann, None, &["a.raf", "a.jpg"]).await;
     let photo = added(&db, &ann, &uploads[0]).await;
-    assert!(claim(&db, false).await.is_none());
+    assert!(claim(&db, Task::Picture).await.is_none());
     assert_eq!(added(&db, &ann, &uploads[1]).await, photo);
-    let job = claim(&db, false).await.unwrap();
+    let job = claim(&db, Task::Picture).await.unwrap();
     assert_eq!(job.files.len(), 2);
     let shown = job.files.iter().find(|f| f.id == job.file).unwrap();
     assert_eq!(shown.name, "a.jpg", "a finished picture before a raw's own");
@@ -114,7 +116,7 @@ async fn a_photo_is_made_once_all_of_its_files_are_in() {
     added(&db, &ann, &begun.unwrap().unwrap()[0]).await;
     let made = db.finish_job("w", &job.id, Made::default()).await;
     assert!(made.unwrap());
-    let again = claim(&db, false).await.unwrap();
+    let again = claim(&db, Task::Picture).await.unwrap();
     assert_eq!((again.photo, again.files.len()), (photo, 3));
 }
 
@@ -125,8 +127,8 @@ async fn a_photo_without_a_wash_waits_for_one() {
     let ann = person(&db, "ann").await;
     let (picture, video) = queued(&db).await;
     let (p, v) = (
-        claim(&db, false).await.unwrap(),
-        claim(&db, true).await.unwrap(),
+        claim(&db, Task::Picture).await.unwrap(),
+        claim(&db, Task::Video).await.unwrap(),
     );
     assert!(db.unwashed(9).await.unwrap().is_empty(), "nothing is made");
     let field = Field::of_rgba(&[9, 99, 199, 255], 1, 1).unwrap();
@@ -155,8 +157,8 @@ async fn a_made_job_is_ready_and_a_failed_one_says_why() {
     let ann = person(&db, "ann").await;
     let (picture, video) = queued(&db).await;
     let (p, v) = (
-        claim(&db, false).await.unwrap(),
-        claim(&db, true).await.unwrap(),
+        claim(&db, Task::Picture).await.unwrap(),
+        claim(&db, Task::Video).await.unwrap(),
     );
     let made = Made {
         width: 640,
@@ -192,12 +194,12 @@ async fn a_made_job_is_ready_and_a_failed_one_says_why() {
     let p = db.photo(ann.id, &picture).await.unwrap().unwrap();
     assert_eq!((p.status, p.failure), (Status::Failed, Some(why)));
     assert_eq!(p.said, made.details);
-    assert!(claim(&db, false).await.is_none());
+    assert!(claim(&db, Task::Picture).await.is_none());
     // Until it is asked for again.
     assert!(db.try_again(ann.id, &picture).await.unwrap());
     let bob = person(&db, "bob").await;
     assert!(!db.try_again(bob.id, &picture).await.unwrap());
-    assert_eq!(claim(&db, false).await.unwrap().photo, picture);
+    assert_eq!(claim(&db, Task::Picture).await.unwrap().photo, picture);
 }
 
 /// A photo that was made is not lost by its pictures failing to be made anew.
@@ -218,7 +220,7 @@ async fn a_failure_leaves_what_was_made_before() {
     };
     let begun = db.begin_uploads(ann.id, &ann.library, batch).await;
     added(&db, &ann, &begun.unwrap().unwrap()[0]).await;
-    let job = claim(&db, false).await.unwrap();
+    let job = claim(&db, Task::Picture).await.unwrap();
     let failed = db.fail_job("w", &job.id, Failure::Other, None).await;
     assert!(failed.unwrap());
     let photo = db.photo(ann.id, &ids[0]).await.unwrap().unwrap();
@@ -229,12 +231,12 @@ async fn a_failure_leaves_what_was_made_before() {
 async fn only_a_job_nobody_holds_fails_for_want_of_a_worker() {
     let db = Db::temp().await;
     let (picture, _) = queued(&db).await;
-    let waiting = db.waiting(false, now()).await.unwrap();
+    let waiting = db.waiting(Task::Picture, now()).await.unwrap();
     let [job] = &waiting[..] else {
         panic!("one waits: {waiting:?}");
     };
     let why = Failure::Unattended;
-    claim(&db, false).await.unwrap();
+    claim(&db, Task::Picture).await.unwrap();
     assert_eq!(db.fail_waiting(job, why).await.unwrap(), None, "held");
     assert!(db.release("w", job, 0).await.unwrap());
     assert_eq!(db.fail_waiting(job, why).await.unwrap(), Some(picture));

@@ -4,7 +4,7 @@
 //! beyond the machine. Each request names its worker in `x-worker`.
 //!
 //! ```text
-//! POST /work/claim                 {pictures, videos, makes_videos} → Job | 204 after a wait
+//! POST /work/claim                 {now, makes, making} → Job | 204 after a wait
 //! POST /work/{id}/renew            {done?}            → 204 | 410 when it is no longer the worker's
 //! GET  /work/{id}/source/{file}    Range: bytes=n-    → one of the photo's files, from n | 410 | 404 when it is lost
 //! PUT  /work/{id}/files/{variant}  the bytes          → 204 | 410

@@ -47,7 +47,7 @@ pub struct Claimed {
 pub struct Held {
     pub library: String,
     pub photo: String,
-    pub video: bool,
+    pub task: Task,
     pub attempts: u32,
     /// The file whose copies are being made.
     pub file: Option<String>,
@@ -56,30 +56,49 @@ pub struct Held {
 /// How long a photo's job waits for its other files that are on their way, so that a raw and its JPEG are one job.
 const GATHER: i64 = 120_000;
 
+/// Queue the making of `photo`'s pictures, again if a worker is at it, for one that can read the file they are to be
+/// made of.
+pub(super) fn queue(w: &Write, library: &str, photo: &str) -> Result<()> {
+    let files = files::current(w, photo)?;
+    w.execute(
+        "INSERT INTO jobs (id, library, photo, kind, task, queued_at) VALUES (?1, ?2, ?3, 'screen', ?4, ?5) \
+         ON CONFLICT (photo, kind) DO UPDATE SET stale = claimed_by IS NOT NULL, task = excluded.task, attempts = 0",
+        params![
+            crate::id::new(),
+            library,
+            photo,
+            shown(&files).map_or(Task::Picture, |f| f.format.task()),
+            now()
+        ],
+    )
+    .map(drop)
+}
+
 impl Db {
-    /// Claim a job no worker holds, of a video or of a picture, for `worker` until `until`: the oldest of the library
-    /// that has waited longest to be served, other than those `making` lists. One a worker held and lost track of
+    /// Claim a job no worker holds, of one of `tasks`, for `worker` until `until`: the oldest of the library that has
+    /// waited longest to be served, other than those `making` lists. One a worker held and lost track of
     /// (its end never heard) it takes up again once the lease lapses. Quiet: a claim changes nothing anyone sees.
     pub async fn claim(
         &self,
         worker: &str,
-        video: bool,
+        tasks: &[Task],
         until: i64,
         making: &[String],
     ) -> Result<Option<Claimed>> {
         let (worker, making) = (worker.to_string(), listed(making));
+        let tasks = serde_json::to_string(tasks).expect("serialisable");
         self.run_quiet(move |c| {
             let tx = c.transaction_with_behavior(TransactionBehavior::Immediate)?;
             let job = tx
                 .query_row(
                     "SELECT j.id, j.library, j.photo, j.attempts, p.as_recorded \
                      FROM jobs j JOIN libraries l ON l.id = j.library JOIN photos p ON p.id = j.photo \
-                     WHERE (j.lease_until IS NULL OR j.lease_until < ?1) AND j.video = ?2 \
-                       AND j.id NOT IN (SELECT value FROM json_each(?3)) \
+                     WHERE (j.lease_until IS NULL OR j.lease_until < ?1) \
+                       AND j.task IN (SELECT value FROM json_each(?2)) AND j.id NOT IN (SELECT value FROM json_each(?3)) \
                        AND (j.queued_at < ?1 - ?4 OR NOT EXISTS (SELECT 1 FROM uploads \
                          WHERE photo = j.photo AND file IS NULL AND error IS NULL)) \
                      ORDER BY l.served_at, j.queued_at, j.rowid LIMIT 1",
-                    params![now(), video, making, GATHER],
+                    params![now(), tasks, making, GATHER],
                     |r| {
                         Ok(Claimed {
                             id: r.get(0)?,
@@ -122,13 +141,13 @@ impl Db {
         self.run_quiet(move |c| {
             c.prepare_cached(
                 "UPDATE jobs SET lease_until = ?1 WHERE id = ?2 AND claimed_by = ?3 \
-                 RETURNING library, photo, video, attempts, file",
+                 RETURNING library, photo, task, attempts, file",
             )?
             .query_row(params![until, id, worker], |r| {
                 Ok(Held {
                     library: r.get(0)?,
                     photo: r.get(1)?,
-                    video: r.get(2)?,
+                    task: r.get(2)?,
                     attempts: r.get(3)?,
                     file: r.get(4)?,
                 })
@@ -250,14 +269,14 @@ impl Db {
         .await
     }
 
-    /// Jobs, of videos or of pictures, queued by `before` that no worker holds.
-    pub async fn waiting(&self, video: bool, before: i64) -> Result<Vec<String>> {
+    /// Jobs of `task` queued by `before` that no worker holds.
+    pub async fn waiting(&self, task: Task, before: i64) -> Result<Vec<String>> {
         self.run_quiet(move |c| {
             c.prepare_cached(
-                "SELECT id FROM jobs WHERE (lease_until IS NULL OR lease_until < ?1) AND video = ?2 \
+                "SELECT id FROM jobs WHERE (lease_until IS NULL OR lease_until < ?1) AND task = ?2 \
                  AND queued_at <= ?3",
             )?
-            .query_map(params![now(), video, before], |r| r.get(0))?
+            .query_map(params![now(), task, before], |r| r.get(0))?
             .collect()
         })
         .await
@@ -302,12 +321,7 @@ impl Db {
                 params![n, id],
             )? == 1;
             if again {
-                w.execute(
-                    "INSERT INTO jobs (id, library, photo, kind, video, queued_at) \
-                     SELECT ?1, library, id, 'screen', kind = 'mp4', ?2 FROM photos WHERE id = ?3 \
-                     ON CONFLICT DO NOTHING",
-                    params![crate::id::new(), now(), id],
-                )?;
+                queue(w, &library, &id)?;
                 tell(w, &library, &id, false)?;
             }
             Ok(again)

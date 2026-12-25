@@ -249,7 +249,7 @@ pub struct PhotoOut {
     pub kind: String,
     /// The extension of its clean copy, which names its type.
     pub ext: String,
-    /// The name of its first file.
+    /// The name of the file it is shown by.
     pub name: String,
     pub caption: String,
     pub effect: dither_effects::Effect,

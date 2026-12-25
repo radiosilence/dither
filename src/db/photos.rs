@@ -226,6 +226,58 @@ fn came_or_went(w: &mut Write, library: &str, ids: &[String]) -> Result<()> {
     Ok(())
 }
 
+/// Photo `photo` has a file more, of `bytes`: its pictures are to be made again, and it is named for the file they are
+/// made of, whichever of its files came first.
+pub(super) fn grown(w: &mut Write, library: &str, photo: &str, bytes: i64, n: i64) -> Result<()> {
+    let files = files::current(w, photo)?;
+    let shown = shown(&files);
+    w.execute(
+        "UPDATE photos SET bytes = bytes + ?1, change = ?2, name = COALESCE(?3, name), \
+           kind = CASE WHEN recipe = 0 THEN COALESCE(?4, kind) ELSE kind END, \
+           state = CASE WHEN state = 'failed' THEN 'processing' ELSE state END \
+         WHERE id = ?5",
+        params![
+            bytes,
+            n,
+            shown.map(|f| &f.name),
+            shown.and_then(|f| f.format.kind()).map(Kind::as_str),
+            photo
+        ],
+    )?;
+    jobs::queue(w, library, photo)?;
+    w.tell([
+        Topic::Usage(library.to_string()),
+        Topic::Photo(photo.to_string()),
+    ]);
+    let albums = albums_of(w, &[photo.to_string()])?;
+    w.tell(albums.into_iter().map(Topic::Holds));
+    Ok(())
+}
+
+/// Photo `from` of `library`, which has only sidecars so far, turned out to be `into`: they join it, but for what it
+/// has, and `from` goes, whatever it leaves in the store recorded as strays.
+pub(super) fn absorb(w: &mut Write, library: &str, from: &str, into: &str) -> Result<()> {
+    let n = w.change(library)?;
+    let sidecars: Vec<(String, i64)> = w
+        .prepare(
+            "SELECT id, bytes FROM files f WHERE photo = ?1 \
+             AND NOT EXISTS (SELECT 1 FROM files WHERE photo = ?2 AND sha256 = f.sha256) \
+             ORDER BY added_at, id",
+        )?
+        .query_map([from, into], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<Result<_>>()?;
+    for (id, bytes) in sidecars {
+        let replaces = files::sidecar(w, into)?;
+        w.execute(
+            "UPDATE files SET photo = ?1, replaces = ?2, change = ?3 WHERE id = ?4",
+            params![into, replaces, n, id],
+        )?;
+        grown(w, library, into, bytes, n)?;
+    }
+    purge(w, library, &[from.to_string()])?;
+    Ok(())
+}
+
 /// Delete photos `ids` of `library`, every file with them: what the store is to let go of, which is recorded as
 /// strays until it says it has.
 fn purge(w: &mut Write, library: &str, ids: &[String]) -> Result<Vec<String>> {

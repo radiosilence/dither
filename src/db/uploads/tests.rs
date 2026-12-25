@@ -79,7 +79,10 @@ async fn bytes_the_library_has_are_the_photo_it_has() {
     let trip = album(&db, &ann, "").await;
     let again = begin(&db, &ann, Some(&trip.id), &["b.jpg", "b.xmp"]).await;
     assert_eq!(arrive(&db, &ann, &again[0], b"one").await, known(&photo));
-    assert_eq!(order(&db, &ann, &trip.id).await, [photo.clone()]);
+    assert_eq!(
+        order(&db, &ann, &trip.id).await,
+        std::slice::from_ref(&photo)
+    );
     // What was to join it joins the photo there is.
     let sidecar = arrive(&db, &ann, &again[1], b"xmp").await;
     assert_eq!(
@@ -98,6 +101,102 @@ async fn bytes_the_library_has_are_the_photo_it_has() {
     let bobs = begin(&db, &bob, None, &["a.jpg"]).await;
     let bobs = arrive(&db, &bob, &bobs[0], b"one").await;
     assert!(matches!(bobs, Recorded::Added { photo: p } if p != photo));
+}
+
+/// The sidecar can be in before the raw turns out to be one the library has, and goes to the photo that is.
+#[tokio::test]
+async fn a_sidecar_ahead_of_a_raw_the_library_has_joins_its_photo() {
+    let db = Db::temp().await;
+    let ann = person(&db, "ann").await;
+    let first = begin(&db, &ann, None, &["a.raf", "a.xmp"]).await;
+    let recorded = arrive(&db, &ann, &first[0], b"raw").await;
+    let Recorded::Added { photo } = recorded else {
+        panic!("{recorded:?}");
+    };
+    arrive(&db, &ann, &first[1], b"one").await;
+    make_all(&db).await;
+
+    let trip = album(&db, &ann, "").await;
+    for (sidecar, versions) in [(&b"one"[..], 1), (b"two", 2)] {
+        let dropped = begin(&db, &ann, Some(&trip.id), &["b.raf", "b.xmp"]).await;
+        let ahead = arrive(&db, &ann, &dropped[1], sidecar).await;
+        let Recorded::Added { photo: ahead } = ahead else {
+            panic!("{ahead:?}");
+        };
+        assert_ne!(ahead, photo);
+        let raw = arrive(&db, &ann, &dropped[0], b"raw").await;
+        assert_eq!(raw, known(&photo));
+        assert!(db.photo(ann.id, &ahead).await.unwrap().is_none());
+        assert_eq!(
+            order(&db, &ann, &trip.id).await,
+            std::slice::from_ref(&photo)
+        );
+        let files = db.files(ann.id, &photo).await.unwrap();
+        assert_eq!(files.len(), 1 + versions);
+        let replaced = files.iter().filter(|f| f.replaces.is_some()).count();
+        assert_eq!(replaced, versions - 1);
+        let there = db.photo(ann.id, &photo).await.unwrap().unwrap();
+        assert_eq!(there.bytes, 1234 * files.len() as u64);
+        // Read again only for a sidecar it had not got.
+        assert_eq!(claim(&db, Task::Picture).await.is_some(), versions == 2);
+    }
+}
+
+/// What a photo is shown by, and so what it takes to make, is told by its files and not by the order they came in.
+#[tokio::test]
+async fn a_photo_is_shown_by_the_same_file_whichever_came_first() {
+    let db = Db::temp().await;
+    let ann = person(&db, "ann").await;
+    let names = ["a.mp4", "a.nef", "a.jpg", "a.xmp"];
+    for (of, task, shown) in [
+        (&names[..], Task::Picture, "a.jpg"),
+        (&names[..2], Task::Picture, "a.nef"),
+        (&["a.mp4", "a.heic"], Task::Heif, "a.heic"),
+        (&["a.mp4", "a.xmp"], Task::Video, "a.mp4"),
+    ] {
+        for backwards in [false, true] {
+            let mut uploads = begin(&db, &ann, None, of).await;
+            if backwards {
+                uploads.reverse();
+            }
+            for upload in &uploads {
+                added(&db, &ann, upload).await;
+            }
+            let job = claim(&db, task).await.unwrap();
+            let file = job.files.iter().find(|f| f.id == job.file).unwrap();
+            assert_eq!(file.name, shown, "{of:?} {backwards}");
+            let photo = db.photo(ann.id, &job.photo).await.unwrap().unwrap();
+            assert_eq!(photo.name, shown);
+            assert_eq!(photo.is_video(), task == Task::Video);
+        }
+    }
+}
+
+/// A sidecar for a video that was made has it read again by a worker that makes videos.
+#[tokio::test]
+async fn a_sidecar_for_a_made_video_is_a_video_job() {
+    let db = Db::temp().await;
+    let ann = person(&db, "ann").await;
+    let uploads = begin(&db, &ann, None, &["a.mp4", "a.xmp"]).await;
+    added(&db, &ann, &uploads[0]).await;
+    db.fail_upload(ann.id, &uploads[1].id, "cancelled")
+        .await
+        .unwrap();
+    let job = claim(&db, Task::Video).await.unwrap();
+    assert!(db.finish_job("w", &job.id, Made::default()).await.unwrap());
+    let beside = Batch {
+        files: vec![Declared {
+            name: "a.xmp".into(),
+            size: 1,
+            photo: Some(job.photo.clone()),
+            ..Declared::default()
+        }],
+        ..Batch::default()
+    };
+    let begun = db.begin_uploads(ann.id, &ann.library, beside).await;
+    added(&db, &ann, &begun.unwrap().unwrap()[0]).await;
+    assert!(claim(&db, Task::Picture).await.is_none());
+    assert_eq!(claim(&db, Task::Video).await.unwrap().photo, job.photo);
 }
 
 /// A file is only ever added: a sidecar written again names the one before it.
@@ -131,7 +230,7 @@ async fn a_sidecar_sent_again_is_a_new_version_of_it() {
     assert!(
         of(FileRole::Original).count() == 2 && of(FileRole::Original).all(|f| f.replaces.is_none())
     );
-    let job = claim(&db, false).await.unwrap();
+    let job = claim(&db, Task::Picture).await.unwrap();
     assert_eq!(job.files.len(), 3, "without the version before");
 }
 

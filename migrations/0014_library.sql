@@ -226,7 +226,8 @@ CREATE TABLE jobs (
     photo TEXT NOT NULL REFERENCES photos (id) ON DELETE CASCADE,
     -- `screen` reads a photo's files and makes the pictures shown of it.
     kind TEXT NOT NULL CHECK (kind IN ('screen')),
-    video INTEGER NOT NULL,
+    -- What it takes of a worker (`format::Task`), by the file its pictures are to be made of.
+    task TEXT NOT NULL CHECK (task IN ('picture', 'heif', 'video')),
     -- The file whose copies are being made, chosen as the job is taken up.
     file TEXT,
     -- A file came for the photo since the job was taken up, so it is done again once it ends.
@@ -238,7 +239,7 @@ CREATE TABLE jobs (
     UNIQUE (photo, kind)
 ) STRICT;
 
-CREATE INDEX jobs_waiting ON jobs (library, video, queued_at);
+CREATE INDEX jobs_waiting ON jobs (library, task, queued_at);
 CREATE INDEX jobs_claimed ON jobs (claimed_by) WHERE claimed_by IS NOT NULL;
 
 -- Files on their way in. `photo` is the photo each will be a file of, made when the first of its files is in, and

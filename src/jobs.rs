@@ -26,6 +26,7 @@ use tokio::sync::{Notify, broadcast};
 
 use crate::db::{Db, Held, Made};
 use crate::details::Details;
+use crate::format::Task;
 use crate::store::{self, RECIPE, Store};
 use crate::topics::Topic;
 
@@ -137,7 +138,6 @@ const SIGNED: Duration = Duration::from_secs(3600);
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Job {
     pub id: String,
-    pub video: bool,
     /// A video to keep as recorded rather than convert.
     pub as_recorded: bool,
     /// The web process's limits, which a worker holds the job to.
@@ -166,7 +166,7 @@ pub struct Source {
 #[serde(tag = "outcome", rename_all = "snake_case")]
 pub enum Outcome {
     /// Made, and its copies sent.
-    Made { made: Made },
+    Made { made: Box<Made> },
     /// The file is at fault: failed at once, with a `FAILED_*` key and what
     /// to log. What its files say of it may be known all the same.
     Refused {
@@ -185,11 +185,9 @@ pub enum Outcome {
 /// What a worker can take now, when it asks for a job.
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct Want {
-    pub pictures: bool,
-    pub videos: bool,
+    pub now: Vec<Task>,
     /// What it makes at all, whether or not it has room now.
-    pub makes_pictures: bool,
-    pub makes_videos: bool,
+    pub makes: Vec<Task>,
     /// The jobs it is making now, which it is not offered again.
     #[serde(default)]
     pub making: Vec<String>,
@@ -216,11 +214,9 @@ pub struct Tick {
 }
 
 /// A worker as last heard from.
-#[derive(Clone, Copy)]
 struct Seen {
     at: Instant,
-    pictures: bool,
-    videos: bool,
+    makes: Vec<Task>,
 }
 
 /// The last word of a photo's progress: how far along, and when it came.
@@ -244,9 +240,9 @@ pub struct Hub {
     waiting: Notify,
     /// Each worker heard from: when, and what it makes.
     workers: parking_lot::Mutex<HashMap<String, Seen>>,
-    /// When a worker that makes pictures, and one that makes videos, was last
-    /// heard from, or this process started.
-    attended: parking_lot::Mutex<[Instant; 2]>,
+    /// When a worker that makes each of [`Task::ALL`] was last heard from, or
+    /// this process started.
+    attended: parking_lot::Mutex<[Instant; 3]>,
 }
 
 fn now() -> i64 {
@@ -269,7 +265,7 @@ impl Hub {
             ended: broadcast::channel(1024).0,
             waiting: Notify::new(),
             workers: Default::default(),
-            attended: parking_lot::Mutex::new([Instant::now(); 2]),
+            attended: parking_lot::Mutex::new([Instant::now(); 3]),
         })
     }
 
@@ -283,20 +279,18 @@ impl Hub {
 
     /// Worker `name` was heard from, saying what it makes when it asks for
     /// a job.
-    fn heard(&self, name: &str, makes: Option<(bool, bool)>) {
+    fn heard(&self, name: &str, makes: Option<Vec<Task>>) {
         let mut workers = self.workers.lock();
         workers.retain(|_, seen| seen.at.elapsed() < ALIVE);
         // One not heard asking since this process started (busy since) is
         // counted once it asks, rather than as making nothing.
-        let Some((pictures, videos)) =
-            makes.or_else(|| workers.get(name).map(|s| (s.pictures, s.videos)))
-        else {
+        let Some(makes) = makes.or_else(|| workers.get(name).map(|s| s.makes.clone())) else {
             // What it makes is not known, so nothing is failed for want of it.
-            *self.attended.lock() = [Instant::now(); 2];
+            *self.attended.lock() = [Instant::now(); 3];
             return;
         };
-        for (at, makes) in self.attended.lock().iter_mut().zip([pictures, videos]) {
-            if makes {
+        for (at, task) in self.attended.lock().iter_mut().zip(Task::ALL) {
+            if makes.contains(&task) {
                 *at = Instant::now();
             }
         }
@@ -304,31 +298,28 @@ impl Hub {
             name.to_string(),
             Seen {
                 at: Instant::now(),
-                pictures,
-                videos,
+                makes,
             },
         );
     }
 
-    fn alive(&self) -> Vec<Seen> {
+    /// Whether a worker that makes `task` is there to take it now.
+    pub fn takes(&self, task: Task) -> bool {
         self.workers
             .lock()
             .values()
-            .filter(|seen| seen.at.elapsed() < ALIVE)
-            .copied()
-            .collect()
-    }
-
-    /// Whether a worker that makes pictures is there to take them now.
-    pub fn takes_pictures(&self) -> bool {
-        self.alive().iter().any(|seen| seen.pictures)
+            .any(|seen| seen.at.elapsed() < ALIVE && seen.makes.contains(&task))
     }
 
     /// Whether videos can be made: taken on the configuration's word until a
     /// worker is heard from, then whether any that is makes them.
     pub fn takes_videos(&self) -> bool {
-        let alive = self.alive();
-        alive.is_empty() || alive.iter().any(|seen| seen.videos)
+        self.takes(Task::Video)
+            || !self
+                .workers
+                .lock()
+                .values()
+                .any(|seen| seen.at.elapsed() < ALIVE)
     }
 
     /// Wait up to `limit` for photo `id`'s job to end: whether it was made, or
@@ -369,23 +360,18 @@ impl Hub {
         want: Want,
         limit: Duration,
     ) -> crate::db::Result<Option<Job>> {
-        self.heard(name, Some((want.makes_pictures, want.makes_videos)));
+        self.heard(name, Some(want.makes));
         let deadline = tokio::time::Instant::now() + limit;
         loop {
             // Listening before looking, so a job queued in between is heard.
             let waiting = self.waiting.notified();
             tokio::pin!(waiting);
             waiting.as_mut().enable();
-            // A job failed here for having killed workers leaves the next
-            // to be looked for at once.
-            let mut again = false;
-            for video in [false, true] {
-                if !(if video { want.videos } else { want.pictures }) {
-                    continue;
-                }
-                let Some(claimed) = self.db.claim(name, video, until(), &want.making).await? else {
-                    continue;
-                };
+            while let Some(claimed) = self
+                .db
+                .claim(name, &want.now, until(), &want.making)
+                .await?
+            {
                 // One that has killed workers before is not tried again, and
                 // one with nothing but a sidecar shows nothing.
                 let refused = if claimed.attempts > ATTEMPTS {
@@ -397,7 +383,6 @@ impl Hub {
                     None
                 };
                 if let Some((key, detail)) = refused {
-                    again = true;
                     let refused = Outcome::Refused {
                         key: key.into(),
                         detail,
@@ -423,16 +408,12 @@ impl Hub {
                 }
                 return Ok(Some(Job {
                     id: claimed.id,
-                    video,
                     as_recorded: claimed.as_recorded,
                     max_pixels: self.max_pixels,
                     max_seconds: self.max_seconds,
                     shown: claimed.file,
                     files,
                 }));
-            }
-            if again {
-                continue;
             }
             tokio::select! {
                 () = waiting => {}
@@ -625,9 +606,9 @@ impl Hub {
         };
         let (recorded, failure) = match outcome {
             Outcome::Made { made } => {
-                let recorded = self.db.finish_job(name, id, made).await?;
+                let recorded = self.db.finish_job(name, id, *made).await?;
                 if recorded {
-                    tracing::info!(job = %id, video = job.video, ms, "made");
+                    tracing::info!(job = %id, task = job.task.name(), ms, "made");
                 }
                 (recorded, None)
             }
@@ -668,7 +649,7 @@ impl Hub {
             crate::metrics::processed(
                 failure.is_none(),
                 failure.is_some_and(Failure::refused),
-                job.video,
+                job.task == Task::Video,
                 Duration::from_millis(ms),
                 arrived.unwrap_or(0),
             );
@@ -701,12 +682,12 @@ impl Hub {
     /// watching them wait. A job behind others in a working queue is not one.
     pub async fn fail_unattended(&self, limit: Duration) -> crate::db::Result<()> {
         let before = now() - limit.as_millis() as i64;
-        for video in [false, true] {
-            let attended = || self.attended.lock()[usize::from(video)].elapsed() < limit;
+        for (at, task) in Task::ALL.into_iter().enumerate() {
+            let attended = || self.attended.lock()[at].elapsed() < limit;
             if attended() {
                 continue;
             }
-            for id in self.db.waiting(video, before).await? {
+            for id in self.db.waiting(task, before).await? {
                 // A worker that came back since makes the rest.
                 if attended() {
                     break;
@@ -715,8 +696,9 @@ impl Hub {
                 let Some(photo) = self.db.fail_waiting(&id, Failure::Unattended).await? else {
                     continue;
                 };
-                tracing::error!(job = %id, video, "a job failed: no worker came for it");
+                tracing::error!(job = %id, task = task.name(), "a job failed: no worker came for it");
                 self.progress.lock().remove(&photo);
+                let video = task == Task::Video;
                 crate::metrics::processed(false, false, video, Duration::ZERO, 0);
                 let _ = self.ended.send((photo, false));
             }

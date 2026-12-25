@@ -20,6 +20,49 @@ pub enum Format {
     Matroska,
 }
 
+/// What making a file's pictures takes of a worker.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Task {
+    /// Nothing but itself.
+    Picture,
+    /// ffmpeg, for one picture.
+    Heif,
+    /// ffmpeg, for as long as a conversion takes.
+    Video,
+}
+
+impl Task {
+    pub const ALL: [Self; 3] = [Self::Picture, Self::Heif, Self::Video];
+
+    /// How the database names it.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Picture => "picture",
+            Self::Heif => "heif",
+            Self::Video => "video",
+        }
+    }
+}
+
+impl rusqlite::types::ToSql for Task {
+    fn to_sql(&self) -> rusqlite::Result<rusqlite::types::ToSqlOutput<'_>> {
+        Ok(self.name().into())
+    }
+}
+
+impl rusqlite::types::FromSql for Task {
+    fn column_result(value: rusqlite::types::ValueRef<'_>) -> rusqlite::types::FromSqlResult<Self> {
+        let name = value.as_str()?;
+        Self::ALL
+            .into_iter()
+            .find(|task| task.name() == name)
+            .ok_or_else(|| {
+                rusqlite::types::FromSqlError::Other(format!("unknown task {name}").into())
+            })
+    }
+}
+
 /// The extensions of raws that are TIFFs by their first bytes, so that only the name tells one from a scan. DNG and
 /// GoPro's GPR are among them.
 const TIFF_RAWS: [&str; 14] = [
@@ -43,6 +86,8 @@ const RAWS: [&[u8]; 7] = [
 /// above and the others there are, and the sidecar editors write. What a file is is told by its bytes once it is sent.
 pub const ACCEPT: &str = "image/*,image/heic,image/heif,image/avif,image/tiff,.heic,.heif,.hif,.3fr,.arw,.cr2,.cr3,\
     .crw,.dng,.erf,.fff,.gpr,.iiq,.mrw,.nef,.nrw,.orf,.ori,.pef,.raf,.rw2,.rwl,.sr2,.srf,.srw,.xmp";
+/// The extensions of the pictures [`ACCEPT`] offers by type alone.
+const DRAWN: [&str; 8] = ["jpg", "jpeg", "png", "gif", "webp", "avif", "tif", "tiff"];
 pub const ACCEPT_VIDEO: &str = "video/*,.mp4,.mov,.m4v,.3gp,.webm,.mkv";
 
 /// The brands of a still picture in an ISO base media file.
@@ -60,7 +105,8 @@ pub fn extension(name: &str) -> String {
 }
 
 /// `name` without its extension: what a raw, its JPEG and its sidecar share. A sidecar can be named for the whole of
-/// the file it is beside (`a.nef.xmp`), and that name's extension goes too.
+/// the file it is beside (`a.nef.xmp`), and that name's extension goes too. What else follows a dot in it
+/// (`2024.05.01.xmp`) is the name.
 pub fn stem(name: &str) -> &str {
     let less = |name: &'_ str| -> usize {
         match name.rsplit_once('.') {
@@ -69,7 +115,10 @@ pub fn stem(name: &str) -> &str {
         }
     };
     let stem = &name[..less(name)];
-    if extension(name) == "xmp" {
+    let of = extension(stem);
+    let offered = |accept: &str| accept.split(',').any(|a| a.strip_prefix('.') == Some(&of));
+    let known = DRAWN.contains(&of.as_str()) || offered(ACCEPT) || offered(ACCEPT_VIDEO);
+    if extension(name) == "xmp" && known {
         &stem[..less(stem)]
     } else {
         stem
@@ -164,6 +213,14 @@ impl Format {
 
     pub fn is_video(self) -> bool {
         self.container().is_some()
+    }
+
+    pub fn task(self) -> Task {
+        match self {
+            Self::Heif => Task::Heif,
+            _ if self.is_video() => Task::Video,
+            _ => Task::Picture,
+        }
     }
 
     /// What ffmpeg reads a video as.
@@ -270,6 +327,14 @@ mod tests {
         assert_eq!(stem("DSC_1.xmp"), "DSC_1");
         assert_eq!(stem("DSC_1.NEF.xmp"), "DSC_1");
         assert_eq!(stem("a.b.jpg"), "a.b");
+        assert_eq!(stem("a.jpeg.xmp"), "a");
+        assert_eq!(stem("a.MOV.xmp"), "a");
+        // A dot in the name itself begins no extension.
+        assert_eq!(stem("2024.05.01.xmp"), stem("2024.05.01.jpg"));
+        let pixel = "PXL_1.RAW-02.ORIGINAL";
+        for ext in ["dng", "xmp", "dng.xmp"] {
+            assert_eq!(stem(&format!("{pixel}.{ext}")), pixel);
+        }
         assert_eq!(stem(".jpg"), ".jpg");
         assert_eq!(stem("jpg"), "jpg");
     }

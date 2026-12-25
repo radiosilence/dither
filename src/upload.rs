@@ -32,7 +32,7 @@ use tokio::io::AsyncWriteExt;
 use tokio::sync::{Mutex, OwnedMutexGuard, watch};
 
 use crate::db::{Arrived, Db, Recorded, Upload};
-use crate::format::Format;
+use crate::format::{Format, Task};
 use crate::jobs::Hub;
 use crate::media;
 use crate::store::{self, Store};
@@ -507,7 +507,8 @@ impl Uploads {
         ends: tokio::sync::broadcast::Receiver<(String, bool)>,
     ) {
         let more = self.db.gathering(photo).await.unwrap_or(true);
-        if more || format.is_video() || format == Format::Xmp || !self.jobs.takes_pictures() {
+        let task = format.task();
+        if more || task == Task::Video || format == Format::Xmp || !self.jobs.takes(task) {
             return;
         }
         if Hub::ended(ends, photo, Duration::from_secs(30)).await == Some(false) {

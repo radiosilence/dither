@@ -48,6 +48,9 @@ const VIDEO_TYPES = new Set([
 /** Whether a file is a video the server takes, by what the browser says or, when it says nothing, by its name: as the server judges at the start, and its bytes decide at the end. */
 const isVideo = (file: File) =>
   VIDEO_TYPES.has(file.type) || (!file.type && /\.(mp4|mov|m4v|3gp|webm|mkv)$/i.test(file.name));
+/** Whether a file is a video that the server refuses, which it would refuse the files it came with for. */
+const refusedVideo = (file: File) =>
+  isVideo(file) ? MAX_VIDEO === 0 : file.type.startsWith("video/");
 
 // ── Copy ─────────────────────────────────────────────────────────────────
 
@@ -803,7 +806,10 @@ async function add(list: FileList | File[]) {
       error: "",
     };
     const max = MAX_VIDEO > 0 && isVideo(file) ? MAX_VIDEO : MAX;
-    if (file.size > max) {
+    if (refusedVideo(file)) {
+      item.state = "failed";
+      item.error = MAX_VIDEO > 0 ? say("video type") : say("no videos");
+    } else if (file.size > max) {
       item.state = "failed";
       item.error = say("too big", { size: human(file.size), max: human(max) });
     } else if (file.size === 0) {

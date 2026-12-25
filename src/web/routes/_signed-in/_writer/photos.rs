@@ -16,7 +16,7 @@ use crate::auth::session::Session;
 use crate::db::{TITLE_MAX, cut};
 use crate::error::{AppError, AppResult};
 use crate::web::AppState;
-use crate::web::layout::{Draw, Helpers as _};
+use crate::web::layout::Draw;
 use crate::web::routes::albums::id::Album;
 
 /// Putting the photos ticked in the selection in the trash.

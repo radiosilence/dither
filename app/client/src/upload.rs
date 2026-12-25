@@ -103,6 +103,14 @@ impl From<Vec<PathBuf>> for Files {
     }
 }
 
+/// What a file beside a sidecar is known by, since a name can have dots of its
+/// own: the server's own list (`format::ACCEPT`), but for the sidecar.
+const EXTENSIONS: &[&str] = &[
+    "3fr", "3gp", "arw", "avif", "cr2", "cr3", "crw", "dng", "erf", "fff", "gif", "gpr", "heic",
+    "heif", "hif", "iiq", "jpeg", "jpg", "m4v", "mkv", "mov", "mp4", "mrw", "nef", "nrw", "orf",
+    "ori", "pef", "png", "raf", "rw2", "rwl", "sr2", "srf", "srw", "tif", "tiff", "webm", "webp",
+];
+
 /// The photo each of `paths` is a file of, by an id made here: files of one
 /// folder whose names differ only after the last dot share one. A second file
 /// of the very same name is another photo's.
@@ -117,9 +125,18 @@ fn photos(paths: &[PathBuf]) -> Vec<String> {
             };
             let name = lower(path.file_name());
             // As the server reads them: the `.xmp` of `a.raf` is `a.xmp` or
-            // `a.raf.xmp`.
-            let stem = Path::new(name.strip_suffix(".xmp").unwrap_or(&name));
-            let stem = lower(stem.file_stem());
+            // `a.raf.xmp`, and that of `2024.05.01.raf` is not `2024.05.xmp`'s.
+            let beside = name.strip_suffix(".xmp").map(Path::new);
+            let stem = match beside {
+                Some(of)
+                    if !of
+                        .extension()
+                        .is_some_and(|e| EXTENSIONS.iter().any(|x| e == *x)) =>
+                {
+                    of.as_os_str().to_string_lossy().into_owned()
+                }
+                of => lower(of.unwrap_or(Path::new(&name)).file_stem()),
+            };
             let (photo, names) = groups.entry(path.with_file_name(stem)).or_default();
             if photo.is_empty() || !names.insert(name.clone()) {
                 *photo = (0..10).map(|_| fastrand::alphanumeric()).collect();

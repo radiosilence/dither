@@ -13,10 +13,8 @@ async fn a_copy_put_straight_into_the_store_is_checked_and_placed() {
     .unwrap();
     let (picture, _) = crate::db::tests::queued(&db).await;
     let want = Want {
-        pictures: true,
-        videos: false,
-        makes_pictures: true,
-        makes_videos: false,
+        now: vec![Task::Picture],
+        makes: vec![Task::Picture],
         making: vec![],
     };
     let job = hub.claim("w1", want, Duration::ZERO).await;
@@ -50,7 +48,7 @@ async fn a_copy_put_straight_into_the_store_is_checked_and_placed() {
     assert_eq!(read(preview).await, None);
     // Said to be made with a copy missing, it is tried again rather than shown.
     let made = Outcome::Made {
-        made: Made::default(),
+        made: Box::default(),
     };
     hub.end("w1", &job.id, made, 1).await.unwrap();
     let ann = crate::db::tests::person(&db, "ann").await;
@@ -99,7 +97,7 @@ async fn jobs_fail_only_once_no_worker_makes_their_kind() {
     // nothing coming for it.
     let limit = Duration::from_millis(200);
     tokio::time::sleep(limit * 2).await;
-    hub.heard("w", Some((true, false)));
+    hub.heard("w", Some(vec![Task::Picture]));
     let mut ends = hub.ends();
     hub.fail_unattended(limit).await.unwrap();
     assert_eq!(failure(&picture).await, None);
@@ -107,13 +105,49 @@ async fn jobs_fail_only_once_no_worker_makes_their_kind() {
     assert_eq!(ends.try_recv().unwrap(), (video, false));
 
     // One a worker holds is its own to end, however long it was silent.
-    let held = db.claim("w", false, until(), &[]).await.unwrap().unwrap();
+    let held = db
+        .claim("w", &[Task::Picture], until(), &[])
+        .await
+        .unwrap()
+        .unwrap();
     tokio::time::sleep(limit * 2).await;
     hub.fail_unattended(limit).await.unwrap();
     assert_eq!(failure(&picture).await, None);
     db.release("w", &held.id, 0).await.unwrap();
     hub.fail_unattended(limit).await.unwrap();
     assert_eq!(failure(&picture).await, Some(Failure::Unattended));
+}
+
+/// A HEIC goes to a worker with ffmpeg and to no other, and with none there it fails, saying so, rather than wait.
+#[tokio::test]
+async fn a_heic_waits_for_a_worker_that_can_read_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = Db::temp().await;
+    let config = crate::config::Config::test(dir.path().to_path_buf());
+    let hub = Hub::new(db.clone(), Store::memory(), &config).unwrap();
+    let ann = crate::db::tests::person(&db, "ann").await;
+    let uploads = crate::db::tests::begin(&db, &ann, None, &["a.heic", "b.heic"]).await;
+    let first = crate::db::tests::added(&db, &ann, &uploads[0]).await;
+    let of = |makes: &[Task]| Want {
+        now: makes.to_vec(),
+        makes: makes.to_vec(),
+        making: vec![],
+    };
+    let without = hub.claim("w1", of(&[Task::Picture]), Duration::ZERO).await;
+    assert_eq!(without.unwrap(), None);
+    assert!(hub.takes(Task::Picture) && !hub.takes(Task::Heif));
+    let with = of(&[Task::Picture, Task::Heif]);
+    let job = hub.claim("w2", with, Duration::ZERO).await.unwrap();
+    assert!(job.is_some() && hub.takes(Task::Heif));
+
+    let second = crate::db::tests::added(&db, &ann, &uploads[1]).await;
+    let limit = Duration::from_millis(200);
+    tokio::time::sleep(limit * 2).await;
+    hub.heard("w1", None);
+    hub.fail_unattended(limit).await.unwrap();
+    let failure = async |id: &str| db.photo(ann.id, id).await.unwrap().unwrap().failure;
+    assert_eq!(failure(&second).await, Some(Failure::Unattended));
+    assert_eq!(failure(&first).await, None, "a worker has it");
 }
 
 #[test]

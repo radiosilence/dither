@@ -27,7 +27,7 @@ use tokio::sync::{Semaphore, watch};
 use crate::config::Config;
 use crate::db::Made;
 use crate::details::Details;
-use crate::format::Format;
+use crate::format::{Format, Task};
 use crate::jobs::{self, Job, LEASE, Outcome, Source, Want};
 use crate::sanitize::Container;
 use crate::store::Variant;
@@ -68,10 +68,8 @@ pub struct Worker {
     budget_mib: u32,
     pictures: Arc<Semaphore>,
     videos: Arc<Semaphore>,
-    /// Whether it makes pictures: it has slots for them.
-    makes_pictures: bool,
-    /// Whether it makes videos: it has ffmpeg, and slots for them.
-    makes_videos: bool,
+    /// What it makes: what it has slots for, and ffmpeg if it takes that.
+    makes: Vec<Task>,
     /// The jobs being made now.
     making: parking_lot::Mutex<std::collections::HashSet<String>>,
 }
@@ -158,8 +156,17 @@ pub async fn run(config: &Config) -> anyhow::Result<()> {
         budget_mib: mib,
         pictures: Arc::new(Semaphore::new(config.workers.pictures)),
         videos: Arc::new(Semaphore::new(config.workers.videos)),
-        makes_pictures: config.workers.pictures > 0,
-        makes_videos: tools.is_some() && config.workers.videos > 0,
+        makes: Task::ALL
+            .into_iter()
+            .filter(|task| match task {
+                Task::Picture => config.workers.pictures > 0,
+                Task::Heif => config.workers.pictures > 0 && tools.is_some(),
+                Task::Video => {
+                    let on = config.video.mode != crate::config::VideoMode::Off;
+                    config.workers.videos > 0 && tools.is_some() && on
+                }
+            })
+            .collect(),
         tools,
         making: Default::default(),
     });
@@ -168,11 +175,11 @@ pub async fn run(config: &Config) -> anyhow::Result<()> {
         worker = %worker.name,
         queue = %worker.queue,
         pictures = config.workers.pictures,
-        videos = if worker.makes_videos { config.workers.videos } else { 0 },
+        videos = if worker.makes(Task::Video) { config.workers.videos } else { 0 },
         "working"
     );
     let videos = async {
-        if worker.makes_videos {
+        if worker.makes(Task::Video) {
             worker.clone().claim_forever(true).await;
         }
         std::future::pending::<()>().await;
@@ -188,6 +195,10 @@ pub async fn run(config: &Config) -> anyhow::Result<()> {
 }
 
 impl Worker {
+    fn makes(&self, task: Task) -> bool {
+        self.makes.contains(&task)
+    }
+
     fn request(&self, method: reqwest::Method, path: &str) -> reqwest::RequestBuilder {
         let request = self
             .http
@@ -216,16 +227,17 @@ impl Worker {
     /// slot for one, and make each.
     async fn claim_forever(self: Arc<Self>, video: bool) {
         let slots = if video { &self.videos } else { &self.pictures };
+        let (videos, pictures): (Vec<_>, Vec<_>) =
+            self.makes.iter().partition(|task| **task == Task::Video);
+        let now = if video { videos } else { pictures };
         let mut unreachable = false;
         loop {
             let Ok(slot) = slots.clone().acquire_owned().await else {
                 return;
             };
             let want = Want {
-                pictures: !video,
-                videos: video,
-                makes_pictures: self.makes_pictures,
-                makes_videos: self.makes_videos,
+                now: now.clone(),
+                makes: self.makes.clone(),
                 making: self.making.lock().iter().cloned().collect(),
             };
             let asked = self.ask(&want).await;
@@ -257,7 +269,7 @@ impl Worker {
     /// jobs, from its thumbnail. Two workers making the same one waste a
     /// moment and agree, so nothing is claimed.
     async fn wash_forever(&self) {
-        if !self.makes_pictures {
+        if !self.makes(Task::Picture) {
             return std::future::pending().await;
         }
         loop {
@@ -508,12 +520,26 @@ impl Worker {
             stop: stopped,
             done,
         };
-        let mut said = Details::default();
-        let outcome = self.photo(&job, &making, &mut said).await;
+        // A task of its own, so that a panic ends the job rather than leave
+        // the claim kept and nothing made.
+        let photo = {
+            let this = self.clone();
+            tokio::spawn(async move {
+                let mut said = Details::default();
+                let outcome = this.photo(&job, &making, &mut said).await;
+                (outcome, said)
+            })
+        };
+        let (outcome, said) = photo.await.unwrap_or_else(|e| {
+            let failed = Problem::Failed(format!("making it: {e}"));
+            (Err(failed), Details::default())
+        });
         keeper.abort();
         let _ = tokio::fs::remove_dir_all(self.work(&id)).await;
         let outcome = match outcome {
-            Ok(made) => Outcome::Made { made },
+            Ok(made) => Outcome::Made {
+                made: Box::new(made),
+            },
             Err(Problem::Rejected(key, detail)) => Outcome::Refused {
                 key: key.into(),
                 detail,
@@ -742,17 +768,22 @@ impl Worker {
             Reject::Broken(why) => Problem::Rejected(jobs::FAILED_UNREADABLE, why),
         };
         let panicked = |e| Problem::Failed(format!("processing panicked: {e}"));
-        let read = || async {
+        let read = async |path: &Path| {
             tokio::fs::read(path)
                 .await
                 .map(Bytes::from)
                 .map_err(|e| Problem::Failed(e.to_string()))
         };
+        let sized = async |path: &Path, bytes| match media::cost_of(path, bytes, max).await {
+            Ok(cost) => Ok(cost),
+            Err(media::Unsized::Refused(r)) => Err(refused(r)),
+            Err(media::Unsized::Unread(e)) => Err(Problem::Failed(e.to_string())),
+        };
         let (bytes, turned, held) = match source.format {
             Format::Raw => {
                 // Searched whole, so held whole, with the picture found in it.
                 let held = self.hold(source.bytes).await?;
-                let raw = read().await?;
+                let raw = read(path).await?;
                 let turned = details.orientation;
                 let found = tokio::task::spawn_blocking(move || embedded(&raw, max))
                     .await
@@ -773,17 +804,22 @@ impl Worker {
                     .tools
                     .as_ref()
                     .ok_or_else(|| Problem::Failed("this worker has no ffmpeg".into()))?;
-                let png = tools.still(path, &making.stop).await.map_err(|e| {
+                let still = self.work(id).join("still.png");
+                tools.still(path, &still, &making.stop).await.map_err(|e| {
                     if e == "stopped" {
                         Problem::Stopped
-                    } else if e.starts_with(video::LOCAL) {
+                    } else if e.starts_with(video::LOCAL) || e.contains("No space left on device") {
                         Problem::Failed(e)
                     } else {
                         Problem::Rejected(jobs::FAILED_UNREADABLE, e)
                     }
                 })?;
-                let cost = media::cost(&png, png.len() as u64, max).map_err(refused)?;
-                let held = self.hold(cost).await?;
+                let bytes = tokio::fs::metadata(&still)
+                    .await
+                    .map_err(|e| Problem::Failed(e.to_string()))?
+                    .len();
+                let held = self.hold(sized(&still, bytes).await?).await?;
+                let png = read(&still).await?;
                 let jpeg = tokio::task::spawn_blocking(move || media::developed(&png, max))
                     .await
                     .map_err(panicked)?
@@ -791,13 +827,8 @@ impl Worker {
                 (Bytes::from(jpeg), Some(1), held)
             }
             _ => {
-                let cost = match media::cost_of(path, source.bytes, max).await {
-                    Ok(cost) => cost,
-                    Err(media::Unsized::Refused(r)) => return Err(refused(r)),
-                    Err(media::Unsized::Unread(e)) => return Err(Problem::Failed(e.to_string())),
-                };
-                let held = self.hold(cost).await?;
-                (read().await?, None, held)
+                let held = self.hold(sized(path, source.bytes).await?).await?;
+                (read(path).await?, None, held)
             }
         };
         if making.stopped() {

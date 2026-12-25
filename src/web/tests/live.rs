@@ -405,9 +405,9 @@ async fn held(app: &App, album: &str, name: &str, n: usize) -> Vec<(String, Stri
     let mut held = Vec::new();
     for upload in shared::begin(db, &app.dev, Some(album), &vec![name; n]).await {
         let photo = shared::added(db, &app.dev, &upload).await;
-        let video = name.ends_with("mp4");
         let until = crate::db::now() + 600_000;
-        let claimed = db.claim("w", video, until, &[]).await.unwrap().unwrap();
+        let any = &crate::format::Task::ALL;
+        let claimed = db.claim("w", any, until, &[]).await.unwrap().unwrap();
         assert_eq!(claimed.photo, photo);
         held.push((photo, claimed.id));
     }

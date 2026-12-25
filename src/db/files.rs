@@ -79,15 +79,17 @@ impl File {
 }
 
 /// Which of a photo's current files its pictures are made of: the newest finished one, or else a picture the camera
-/// made, before the raw beside it, whose own picture is often smaller.
+/// made, before the raw beside it, whose own picture is often smaller, and either before a video, such as the moving
+/// part of a phone's photo.
 pub fn shown(files: &[File]) -> Option<&File> {
     let rank = |f: &&File| {
         let made = matches!(f.role, FileRole::Edit | FileRole::Export);
         let place = match (made, f.format) {
-            (true, Format::Raw) => 1,
-            (true, _) => 3,
-            (false, Format::Raw) => 0,
-            (false, _) => 2,
+            (true, Format::Raw) => 2,
+            (true, _) => 4,
+            (false, Format::Raw) => 1,
+            (false, format) if format.is_video() => 0,
+            (false, _) => 3,
         };
         // Of the camera's own the first to come stays, and of the finished ones the last.
         let time = if made { f.added_at } else { -f.added_at };
@@ -107,6 +109,17 @@ pub(super) fn current(c: &Connection, photo: &str) -> Result<Vec<File>> {
     )?
     .query_map([photo], File::from_row)?
     .collect()
+}
+
+/// The latest of photo `photo`'s sidecars, which one that comes is a new version of.
+pub(super) fn sidecar(c: &Connection, photo: &str) -> Result<Option<String>> {
+    c.prepare_cached(
+        "SELECT id FROM files f WHERE photo = ?1 AND role = 'sidecar' \
+         AND NOT EXISTS (SELECT 1 FROM files WHERE replaces = f.id AND photo = f.photo) \
+         ORDER BY added_at DESC, id LIMIT 1",
+    )?
+    .query_row([photo], |r| r.get(0))
+    .optional()
 }
 
 impl Db {

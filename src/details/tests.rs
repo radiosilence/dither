@@ -383,6 +383,9 @@ fn a_video_says_where_and_when_by_its_tags() {
         (place.latitude, place.longitude, place.altitude),
         (51.5074, -0.1278, Some(35.0))
     );
+    // Anything can follow the time, or be in place of it.
+    let odd = said(&[("creation_time", "2026-05-01T11:34:5\u{e9}\u{e9}+0100")]);
+    assert_eq!((odd.taken, odd.zone), (None, None));
     let camera = said(&[("creation_time", "2026-05-01T11:34:56.000000Z")]);
     assert_eq!(camera.taken.as_deref(), Some("2026-05-01T11:34:56"));
     assert_eq!(

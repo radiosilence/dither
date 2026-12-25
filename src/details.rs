@@ -276,7 +276,7 @@ pub fn of_tags(tags: &std::collections::HashMap<String, String>) -> Details {
     ]);
     Details {
         taken: taken.and_then(time),
-        zone: taken.filter(|t| t.len() > 19).and_then(|t| zone(&t[19..])),
+        zone: taken.and_then(|t| zone(t.get(19..)?)),
         make: tag(&["com.apple.quicktime.make", "make"]).map(Into::into),
         model: tag(&["com.apple.quicktime.model", "model"]).map(Into::into),
         place: place.and_then(iso6709),

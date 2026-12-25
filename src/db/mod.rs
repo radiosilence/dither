@@ -33,6 +33,7 @@ use koan_auth::users::UserRow;
 use rusqlite::{Connection, OptionalExtension, Row, TransactionBehavior, params};
 use tokio::sync::{broadcast, watch};
 
+use crate::format::Task;
 use crate::sanitize::Kind;
 use crate::topics::{Topic, Topics};
 

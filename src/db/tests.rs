@@ -48,6 +48,7 @@ pub async fn arrive(db: &Db, of: &Person, upload: &Upload, bytes: &[u8]) -> Reco
         "xmp" => Format::Xmp,
         "mp4" => Format::Mp4,
         "png" => Format::Png,
+        "heic" => Format::Heif,
         _ => Format::Jpeg,
     };
     let arrived = Arrived {
@@ -69,13 +70,14 @@ pub async fn added(db: &Db, of: &Person, upload: &Upload) -> String {
 }
 
 /// The next job of a kind, claimed by the worker `w`.
-pub async fn claim(db: &Db, video: bool) -> Option<Claimed> {
-    db.claim("w", video, now() + 60_000, &[]).await.unwrap()
+pub async fn claim(db: &Db, task: Task) -> Option<Claimed> {
+    let until = now() + 60_000;
+    db.claim("w", &[task], until, &[]).await.unwrap()
 }
 
 /// Make every picture that is waiting.
 pub async fn make_all(db: &Db) {
-    while let Some(job) = claim(db, false).await {
+    while let Some(job) = claim(db, Task::Picture).await {
         let made = Made {
             width: 400,
             height: 300,

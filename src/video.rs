@@ -562,18 +562,22 @@ impl Tools {
 }
 
 impl Tools {
-    /// The picture in `path`, a HEIC or an AVIF, as PNG: put together from its
-    /// tiles, upright, and with its colour profile, all of which ffmpeg does
-    /// of itself.
+    /// The picture in `from`, a HEIC or an AVIF, as the PNG `to`: put together
+    /// from its tiles, upright, and with its colour profile, all of which
+    /// ffmpeg does of itself. A file, since a large one's runs to hundreds of
+    /// megabytes.
     pub async fn still(
         &self,
-        path: &Path,
+        from: &Path,
+        to: &Path,
         stop: &watch::Receiver<bool>,
-    ) -> Result<Vec<u8>, String> {
+    ) -> Result<(), String> {
         let mut args = self.ffmpeg_args();
         args.extend(self.threads());
         args.extend(Self::input(Container::Mp4).iter().map(Into::into));
-        args.extend(["-i".into(), file(path)]);
+        args.extend(["-i".into(), file(from)]);
+        // `image2pipe` writes one file as it is named, where `image2` reads
+        // its name as a pattern.
         args.extend(
             [
                 "-map_metadata",
@@ -584,20 +588,19 @@ impl Tools {
                 "image2pipe",
                 "-c:v",
                 "png",
-                "pipe:1",
             ]
             .iter()
             .map(Into::into),
         );
+        args.push(file(to));
         let limit = Duration::from_secs(120);
-        let reads = Sandbox::reading(&[path]);
-        let png = self
-            .run(&self.ffmpeg, args, &reads, limit, stop.clone(), None)
+        let sandbox = self.writes(from, to)?;
+        self.run(&self.ffmpeg, args, &sandbox, limit, stop.clone(), None)
             .await?;
-        if png.is_empty() {
-            return Err("no picture came out".into());
+        match tokio::fs::metadata(to).await {
+            Ok(png) if png.len() > 0 => Ok(()),
+            _ => Err("no picture came out".into()),
         }
-        Ok(png)
     }
 }
 
