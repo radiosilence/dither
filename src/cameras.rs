@@ -37,7 +37,7 @@ const NAME_MAX: usize = 300;
 pub enum Stage {
     /// It asked where Frame.io is, and was sent here.
     Asked,
-    /// It would not go on with the certificate it was shown.
+    /// It ended the connection once it was shown the certificate.
     Refused(String),
     /// It accepted the certificate.
     Trusted,
@@ -67,6 +67,8 @@ struct Host {
     uploads: Arc<Uploads>,
     /// The last first.
     steps: parking_lot::Mutex<VecDeque<Seen>>,
+    /// Whether the server is stopping. Held to read while a file is taken.
+    stopping: tokio::sync::RwLock<bool>,
 }
 
 /// All of them PEM.
@@ -118,6 +120,7 @@ impl Cameras {
             db,
             uploads,
             steps: Default::default(),
+            stopping: Default::default(),
         };
         Ok(Self {
             receiver: Arc::new(Receiver::new(host, dir.join("incoming"))?),
@@ -170,6 +173,12 @@ impl Cameras {
         });
     }
 
+    /// Take no more files, once those being taken are in: what a camera is told has arrived has to be in the last copy
+    /// of the database. It sends the others again.
+    pub async fn stop(&self) {
+        *self.receiver.host().stopping.write().await = true;
+    }
+
     /// The root for a camera's memory card. The `unlimited` one is for a camera that refuses the other, which can
     /// vouch for Frame.io's names alone.
     pub fn root(&self, unlimited: bool) -> &str {
@@ -190,16 +199,18 @@ impl Cameras {
     }
 }
 
-/// A file's name, without the folders a camera may put before it.
-fn named(file: &File) -> String {
-    let name = file.name.rsplit(['/', '\\']).next().unwrap_or_default();
-    cut(name, NAME_MAX)
+/// The folder and the name of a file, which a camera may give as one path.
+fn named(file: &File) -> (String, String) {
+    let path = file.name.as_str();
+    let (folder, name) = path.rsplit_once(['/', '\\']).unwrap_or(("", path));
+    (cut(folder, NAME_MAX), cut(name, NAME_MAX))
 }
 
 impl Host {
     /// Note what became of a file that `camera` offered: why it was not kept, or nothing.
     async fn sent(&self, camera: &Paired, file: &File, refused: &str) {
-        if let Err(e) = self.db.camera_sent(&camera.id, &named(file), refused).await {
+        let (_, name) = named(file);
+        if let Err(e) = self.db.camera_sent(&camera.id, &name, refused).await {
             tracing::warn!(error = %e, "noting what a camera sent failed");
         }
     }
@@ -221,7 +232,7 @@ impl c2c::Host for Host {
     }
 
     async fn wants(&self, camera: &Paired, file: &File) -> Wanted {
-        if let Err(why) = self.uploads.may_take(&named(file), file.size) {
+        if let Err(why) = self.uploads.may_adopt(&named(file).1, file.size) {
             self.sent(camera, file, &why).await;
             return Wanted::Never(why);
         }
@@ -235,9 +246,14 @@ impl c2c::Host for Host {
     }
 
     async fn take(&self, camera: &Paired, file: &File, path: &Path) -> Result<(), Error> {
+        let stopping = self.stopping.read().await;
+        if *stopping {
+            return Err("the server is stopping".into());
+        }
+        let (folder, name) = named(file);
         let upload = self
             .db
-            .begin_from_camera(&camera.id, &named(file), file.size)
+            .begin_from_camera(&camera.id, &folder, &name, file.size)
             .await?
             .ok_or("the camera is no longer paired")?;
         match self.uploads.adopt(upload.clone(), path).await {
@@ -255,10 +271,13 @@ impl c2c::Host for Host {
     }
 
     fn saw(&self, from: IpAddr, step: Step) {
+        // Anything may connect to an open port. A camera asked where it is first, or says whom it came for.
+        let a_camera =
+            |named: bool| named || self.steps.lock().iter().any(|seen| seen.from == from);
         let stage = match step {
             Step::Asked { answered: true, .. } => Stage::Asked,
-            Step::Refused { why } => Stage::Refused(why),
-            Step::Trusted { .. } => Stage::Trusted,
+            Step::Refused { why, named } if a_camera(named) => Stage::Refused(why),
+            Step::Trusted { named } if a_camera(named) => Stage::Trusted,
             Step::Code { .. } => Stage::Code,
             Step::Paired { .. } => Stage::Paired,
             Step::Taken { name, size } => {
@@ -274,9 +293,12 @@ impl c2c::Host for Host {
                 tracing::info!(%from, what, body, "a camera did something unknown");
                 return;
             }
-            Step::Asked { .. } | Step::Offered { .. } | Step::Part { .. } | Step::Called { .. } => {
-                return;
-            }
+            Step::Asked { .. }
+            | Step::Refused { .. }
+            | Step::Trusted { .. }
+            | Step::Offered { .. }
+            | Step::Part { .. }
+            | Step::Called { .. } => return,
         };
         // Each connection a paired camera opens is another of these.
         tracing::debug!(%from, ?stage, "a camera");
@@ -317,7 +339,7 @@ mod tests {
     }
 
     #[test]
-    fn a_file_is_named_without_its_folders() {
+    fn a_file_is_named_apart_from_its_folder() {
         let named = |name: &str| {
             named(&File {
                 name: name.into(),
@@ -325,8 +347,12 @@ mod tests {
                 size: 1,
             })
         };
-        assert_eq!(named("DCIM/101_FUJI/DSCF0001.RAF"), "DSCF0001.RAF");
-        assert_eq!(named("DCIM\\DSCF0001.RAF"), "DSCF0001.RAF");
-        assert_eq!(named("DSCF0001.RAF"), "DSCF0001.RAF");
+        for (path, folder) in [
+            ("DCIM/101_FUJI/DSCF0001.RAF", "DCIM/101_FUJI"),
+            ("DCIM\\DSCF0001.RAF", "DCIM"),
+            ("DSCF0001.RAF", ""),
+        ] {
+            assert_eq!(named(path), (folder.into(), "DSCF0001.RAF".into()));
+        }
     }
 }

@@ -33,8 +33,10 @@ use crate::web::routes::_signed_in::_writer::library::Library;
 /// The signal the code is bound to: the page's own, never sent, so that
 /// pairing a camera can empty it.
 pub const CODE: &str = "_code";
-/// The longest name of a camera kept, in characters.
-const NAME_MAX: usize = 100;
+/// The longest name of a camera kept, in characters: all that `c2c` takes of one, since it is what tells two apart.
+const NAME_MAX: usize = 200;
+/// How many of the files that were not kept are named for each camera.
+const REFUSED: usize = 5;
 
 #[get("/cameras")]
 pub struct Cameras {}
@@ -66,6 +68,13 @@ pub struct CamerasPage {
 #[view("_signed-in/_writer/cameras/-list.html")]
 struct List {
     cameras: Vec<PairedCamera>,
+}
+
+impl List {
+    /// How many files of `camera`'s were not kept besides those named.
+    fn unnamed(&self, camera: &PairedCamera) -> u64 {
+        camera.refused.len().saturating_sub(REFUSED) as u64
+    }
 }
 
 #[view("_signed-in/_writer/cameras/-steps.html")]
@@ -149,7 +158,7 @@ impl Page for Cameras {
             }
             .draw(),
             dns: cameras.ip.to_string(),
-            takes_videos: state.uploads.max_video_bytes().is_some(),
+            takes_videos: state.config.max_video_bytes().is_some(),
             steps: match session.admin() {
                 true => Some(Steps::live((), cx).await?),
                 false => None,

@@ -15,33 +15,32 @@
         "The names in capitals are a Fujifilm's, in its network and USB settings, under Frame.io Camera to Cloud.",
     )
 }}</p>
-<div class="prose max-w-form">
-  <ol>
-    <li>
-      <p>{{ __("Check the camera's date and time. If they are wrong, it refuses the certificate.") }}</p>
-    </li>
-    <li>
-      <p>{{
+<ol class="mt-0 mb-8 grid max-w-form list-decimal gap-6 pl-6">
+    <li class="pl-1"><div class="grid gap-3">
+      <p class="m-0">{{ __("Check the camera's date and time. If they are wrong, it refuses the certificate.") }}</p>
+    </div></li>
+    <li class="pl-1"><div class="grid gap-3">
+      <p class="m-0">{{
           __(
               "Copy this certificate to a memory card, outside any folder, and load it in the camera with %{menu}. It lets the camera trust this server in Frame.io's place, and nothing else.",
           )
           .with("menu", "ROOT CERTIFICATE › LOAD FROM MEMORY CARD")
       }}</p>
-      <p>{{
+      <div>{{
           kit::Button::bordered(__("download the certificate"))
               .href(paths::CAMERA_ROOT)
               .attr("rel", "external")
               .attr("download", "ca.crt")
-      }}</p>
-    </li>
-    <li>
-      <p>{{
+      }}</div>
+    </div></li>
+    <li class="pl-1"><div class="grid gap-3">
+      <p class="m-0">{{
           __(
               "Connect the camera to Wi-Fi with %{menu}, and enter these for the network it is on. The camera remembers one for each network.",
           )
           .with("menu", "CONNECT › CREATE NEW › WIRELESS LAN › IP ADDRESS SETTING › MANUAL")
       }}</p>
-      <p>{{ __("Through an iPhone's personal hotspot:") }}</p>
+      <p class="m-0">{{ __("Through an iPhone's personal hotspot:") }}</p>
       {{
           kit::Pairs::new()
               .pair("IP ADDRESS", "172.20.10.14")
@@ -49,7 +48,7 @@
               .pair("GATEWAY ADDRESS", "172.20.10.1")
               .pair("DNS SERVER ADDRESS", dns.as_str())
       }}
-      <p>{{ __("At home:") }}</p>
+      <p class="m-0">{{ __("At home:") }}</p>
       {{
           kit::Pairs::new()
               .pair(
@@ -62,10 +61,10 @@
               .pair("GATEWAY ADDRESS", __("the router's address, often 192.168.0.1 or 192.168.1.1"))
               .pair("DNS SERVER ADDRESS", dns.as_str())
       }}
-      <p>{{ __("Wi-Fi that asks for a sign-in page doesn't work: use the hotspot there.") }}</p>
-    </li>
-    <li>
-      <p>{{
+      <p class="m-0">{{ __("Wi-Fi that asks for a sign-in page doesn't work: use the hotspot there.") }}</p>
+    </div></li>
+    <li class="pl-1"><div class="grid gap-3">
+      <p class="m-0">{{
           __("Choose %{menu}, and type the six digits it shows here within five minutes.")
               .with("menu", "GET PAIRING CODE")
       }}</p>
@@ -85,9 +84,9 @@
         {{ kit::Button::primary(__("pair")).submit() }}
       </form>
       {{ outcome }}
-    </li>
-    <li>
-      <p>{% if takes_videos %}{{
+    </div></li>
+    <li class="pl-1"><div class="grid gap-3">
+      <p class="m-0">{% if takes_videos %}{{
           __(
               "Choose what it sends with %{types}: raws, JPEGs, HEIFs and videos are all taken. To send everything as you take it, turn on %{auto}.",
           )
@@ -100,9 +99,8 @@
           .with("types", "SELECT FILE TYPE")
           .with("auto", "UPLOAD SETTING › AUTO IMAGE TRANSFER ORDER")
       }}{% endif %}</p>
-    </li>
-  </ol>
-</div>
+    </div></li>
+</ol>
 {% if let Some(steps) = steps %}
 <h2 class="section-title">{{ __("how far it has got") }}</h2>
 {{ steps }}

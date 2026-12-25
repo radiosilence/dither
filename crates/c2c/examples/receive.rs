@@ -87,7 +87,7 @@ fn words(step: &Step) -> String {
             answered: true,
         } => format!("asked where {name} is, and was sent here"),
         Step::Asked { name, .. } => format!("asked where {name} is, and was told nothing"),
-        Step::Refused { why } => format!("DID NOT CONNECT: {why}"),
+        Step::Refused { why, .. } => format!("DID NOT CONNECT: {why}"),
         Step::Trusted { named: true } => "accepted the certificate".into(),
         Step::Trusted { .. } => {
             "accepted the certificate, without saying which name it came for".into()

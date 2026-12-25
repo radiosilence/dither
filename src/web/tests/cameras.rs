@@ -155,8 +155,10 @@ async fn a_camera_is_paired_and_sends_photos() {
         camera.send("DSCF0003.JPG", b"not a photo at all").await,
         200
     );
+    assert_eq!(camera.send("DSCF0001.JPG", &jpeg).await, 200);
     let page = app.get("/cameras").await.text();
     assert!(page.contains("DSCF0003.JPG was not kept"), "{page}");
+    assert!(page.contains("last sent DSCF0001.JPG"), "{page}");
     let photos = app
         .state
         .db
@@ -164,6 +166,10 @@ async fn a_camera_is_paired_and_sends_photos() {
         .await
         .unwrap();
     assert_eq!(photos.len(), 1);
+
+    // A server that is stopping says that nothing more arrived.
+    app.state.cameras.as_ref().unwrap().stop().await;
+    assert_eq!(camera.send("DSCF0005.JPG", &jpeg).await, 500);
 
     // Unpaired, it is let do nothing more.
     let id = &app.state.db.paired_cameras(who, library).await.unwrap()[0].id;

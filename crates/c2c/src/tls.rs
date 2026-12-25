@@ -12,18 +12,19 @@ use hyper_util::rt::{TokioIo, TokioTimer};
 use hyper_util::service::TowerToHyperService;
 use tokio::io::AsyncReadExt as _;
 use tokio::net::{TcpListener, TcpStream};
-use tokio_rustls::TlsAcceptor;
+use tokio::sync::Semaphore;
+use tokio_rustls::LazyConfigAcceptor;
 use tokio_rustls::rustls::pki_types::pem::PemObject as _;
 use tokio_rustls::rustls::pki_types::{CertificateDer, PrivateKeyDer};
-use tokio_rustls::rustls::{ServerConfig, crypto::aws_lc_rs};
+use tokio_rustls::rustls::{self, ServerConfig, crypto::aws_lc_rs, server::Acceptor};
 
-use crate::{Error, Host, QUIET, Receiver, Step};
+use crate::{Error, Host, NAME, QUIET, Receiver, Step};
 
 /// How long a handshake may take.
 const HANDSHAKE: Duration = Duration::from_secs(15);
 
 /// Connections open at once, in all and from one address. Anyone can open one, and a camera uses a few.
-const OPEN: usize = 512;
+const OPEN: usize = if cfg!(test) { 40 } else { 512 };
 const OPEN_EACH: usize = 32;
 
 /// How a header of the PROXY protocol's second version begins.
@@ -51,7 +52,7 @@ impl Open {
             v4 => v4,
         };
         let mut open = self.0.lock();
-        if open.values().sum::<usize>() >= OPEN || open.get(&by).is_some_and(|n| *n >= OPEN_EACH) {
+        if open.get(&by).is_some_and(|n| *n >= OPEN_EACH) {
             return None;
         }
         *open.entry(by).or_default() += 1;
@@ -72,6 +73,20 @@ impl Drop for Held {
                 open.remove(&self.by);
             }
         }
+    }
+}
+
+/// What a handshake that failed after the certificate was shown says of whoever it was with.
+fn ended(e: &std::io::Error, named: bool) -> Step {
+    let why = e.to_string();
+    let inner = e.get_ref().and_then(|e| e.downcast_ref());
+    match inner {
+        // It objected, or hung up.
+        None | Some(rustls::Error::AlertReceived(_)) => Step::Refused { why, named },
+        Some(_) => Step::Unknown {
+            what: "a handshake".into(),
+            body: why,
+        },
     }
 }
 
@@ -122,12 +137,12 @@ pub async fn serve<H: Host>(
         .with_no_client_auth()
         .with_single_cert(chain, PrivateKeyDer::from_pem_slice(key.as_bytes())?)?;
     config.alpn_protocols = vec![b"http/1.1".to_vec()];
-    let acceptor = TlsAcceptor::from(Arc::new(config));
+    let config = Arc::new(config);
     let app = crate::router(receiver.clone());
     let mut http = http1::Builder::new();
     // Waiting for a request to begin counts, so a connection nobody uses is closed.
     http.timer(TokioTimer::new()).header_read_timeout(QUIET);
-    let open = Arc::new(Open::default());
+    let (all, open) = (Arc::new(Semaphore::new(OPEN)), Arc::new(Open::default()));
     loop {
         let (mut stream, peer) = match listener.accept().await {
             Ok(accepted) => accepted,
@@ -137,9 +152,15 @@ pub async fn serve<H: Host>(
                 continue;
             }
         };
-        let (receiver, acceptor, http) = (receiver.clone(), acceptor.clone(), http.clone());
+        // Counted before it has said anything.
+        let Ok(slot) = all.clone().try_acquire_owned() else {
+            tracing::debug!(%peer, "too many connections are open");
+            continue;
+        };
+        let (receiver, config, http) = (receiver.clone(), config.clone(), http.clone());
         let (app, open) = (app.clone(), open.clone());
         tokio::spawn(async move {
+            let _slot = slot;
             let from = if proxied {
                 match tokio::time::timeout(HANDSHAKE, announced(&mut stream)).await {
                     Ok(Ok(Some(from))) => from,
@@ -153,13 +174,20 @@ pub async fn serve<H: Host>(
                 peer
             };
             let Some(_held) = open.hold(from.ip()) else {
-                tracing::debug!(%from, "too many connections are open");
+                tracing::debug!(%from, "too many connections are open from there");
                 return;
             };
-            let handshake = tokio::time::timeout(HANDSHAKE, acceptor.accept(stream)).await;
-            let why = match handshake {
+            let hello = LazyConfigAcceptor::new(Acceptor::default(), stream);
+            // Whatever does not begin as TLS does is no camera.
+            let Ok(Ok(hello)) = tokio::time::timeout(HANDSHAKE, hello).await else {
+                tracing::debug!(%from, "a connection that is not TLS");
+                return;
+            };
+            let name = hello.client_hello().server_name().map(str::to_lowercase);
+            let named = name.as_deref() == Some(NAME);
+            let handshake = tokio::time::timeout(HANDSHAKE, hello.into_stream(config)).await;
+            let failed = match handshake {
                 Ok(Ok(stream)) => {
-                    let named = stream.get_ref().1.server_name().is_some();
                     receiver.host.saw(from.ip(), Step::Trusted { named });
                     let app = app.layer(Extension(ConnectInfo(Peer(from))));
                     let app = TowerToHyperService::new(app);
@@ -169,10 +197,13 @@ pub async fn serve<H: Host>(
                     }
                     return;
                 }
-                Ok(Err(e)) => e.to_string(),
-                Err(_) => format!("it said nothing for {} seconds", HANDSHAKE.as_secs()),
+                Ok(Err(e)) => ended(&e, named),
+                Err(_) => Step::Refused {
+                    why: format!("it said nothing for {} seconds", HANDSHAKE.as_secs()),
+                    named,
+                },
             };
-            receiver.host.saw(from.ip(), Step::Refused { why });
+            receiver.host.saw(from.ip(), failed);
         });
     }
 }
@@ -332,14 +363,30 @@ mod tests {
         assert!(seen.try_recv().is_err());
     }
 
+    #[tokio::test]
+    async fn connections_that_say_nothing_are_counted() {
+        let (at, _connector, _dir) = serving_as(Nobody, true).await;
+        let mut silent = Vec::new();
+        for _ in 0..OPEN {
+            silent.push(TcpStream::connect(at).await.unwrap());
+        }
+        let mut more = TcpStream::connect(at).await.unwrap();
+        assert!(closes(&mut more).await);
+        silent.clear();
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        let mut after = TcpStream::connect(at).await.unwrap();
+        let closed = closes(&mut after);
+        let closed = tokio::time::timeout(Duration::from_millis(300), closed).await;
+        assert!(closed.is_err(), "it is let stay");
+    }
+
     #[test]
     fn a_connection_let_go_of_makes_room() {
         let open = Arc::new(Open::default());
-        let at = |n: u32| IpAddr::from(n.to_be_bytes());
-        let all: Vec<Held> = (0..OPEN as u32)
-            .map(|n| open.hold(at(n)).unwrap())
-            .collect();
-        assert!(open.hold(at(9999)).is_none());
+        let at = IpAddr::from([192, 0, 2, 7]);
+        let all: Vec<Held> = (0..OPEN_EACH).map(|_| open.hold(at).unwrap()).collect();
+        assert!(open.hold(at).is_none());
+        assert!(open.hold([192, 0, 2, 8].into()).is_some());
         drop(all);
         assert!(open.0.lock().is_empty());
         // One household's IPv6 addresses count as one.

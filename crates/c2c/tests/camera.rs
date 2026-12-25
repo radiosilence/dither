@@ -10,6 +10,7 @@ use c2c::{Digest, Error, File, Host, Paired, Receiver, Step, Wanted, certificate
 use futures_util::{SinkExt as _, StreamExt as _};
 use reqwest::{Certificate, Client, StatusCode, multipart::Form};
 use serde_json::{Value, json};
+use tokio::io::AsyncWriteExt as _;
 
 #[derive(Default)]
 struct Kept {
@@ -422,12 +423,24 @@ async fn either_root_vouches_for_the_one_name_and_a_strange_root_does_not() {
 
     let strange = certificate::make().unwrap().root;
     assert!(camera(&server, &strange).get(&health).send().await.is_err());
+    let refused = || {
+        let steps = server.receiver.host().steps.lock().unwrap();
+        let refused = |s: &&Step| matches!(s, Step::Refused { .. });
+        steps.iter().filter(refused).count()
+    };
     tokio::time::sleep(Duration::from_millis(200)).await;
+    // What only knocks is not taken for a camera that refused.
+    let before = refused();
+    let mut knock = tokio::net::TcpStream::connect(server.at).await.unwrap();
+    knock.write_all(b"GET / HTTP/1.1\r\n\r\n").await.unwrap();
+    drop(tokio::net::TcpStream::connect(server.at).await.unwrap());
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!(refused(), before);
     let steps = server.receiver.host().steps.lock().unwrap();
     assert!(
         steps
             .iter()
-            .any(|s| matches!(s, Step::Refused { why } if why.contains("UnknownCA"))),
+            .any(|s| matches!(s, Step::Refused { why, named: true } if why.contains("UnknownCA"))),
         "{steps:?}"
     );
 }

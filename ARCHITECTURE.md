@@ -232,13 +232,13 @@ the account signed in from in the last week.
 
 **A file is acknowledged once the host has it.** Parts arrive in any order and are kept on disk, so a restart loses none. The last part's answer waits for the file to be taken, and a failure there has the camera send that part again. Taking a file is a task of its own, so a camera that hangs up does not stop it half way, and the note that it was taken means that a part sent again is not a second file.
 
-**What a camera sends is an upload like any other**, sent as whoever paired it and only while that account may write to the library (`src/cameras.rs`, `db::cameras`). It has no browser to group its files, so a file joins the last photo of the same import whose name differs only in the extension, unless that photo has a file of that very name: cameras use their names again. An import ends when a camera has sent nothing for twelve hours. A file dïther does not take is refused as it is offered; one that turns out not to be a photo is acknowledged and dropped, since the camera would send it for ever, and the Cameras page says so.
+**What a camera sends is an upload like any other**, sent as whoever paired it and only while that account may write to the library (`src/cameras.rs`, `db::cameras`). It has no browser to group its files, so a file joins the last photo of the same import and folder whose name differs only in the extension. It does not if that photo has a file of that very name, since cameras use their names again, or has been thrown away. An import ends when a camera has sent nothing for twelve hours. A file dïther does not take is refused as it is offered; one that turns out not to be a photo is acknowledged and dropped, since the camera would send it for ever, and the Cameras page says so until that file is kept. A video is kept even while no worker is there to convert it, because a camera that is refused one does not offer it again. A server that is stopping takes no more files, so everything a camera was told had arrived is in the last copy of the database.
 
 **The certificates are in the state directory**, made at first start, and not in the database, whose copies in the bucket must not be enough to speak as the server.
 
 **It can stand behind a proxy** that passes TLS on by the name asked for. The PROXY protocol's header then says where the camera is, which the limits below go by, and a connection without one is closed.
 
-**Its port is open to anyone**, since a camera away from home comes from any address. Connections are counted by address and in all, one that says nothing for a minute is closed, and an address has five codes in use at most. A code pairs one camera once. What the host is told of a request it does not know has any key taken out.
+**Its port is open to anyone**, since a camera away from home comes from any address. Connections are counted in all from the moment they open, and by address, one that says nothing for a minute is closed, and an address has five codes in use at most. A code pairs one camera once. What the host is told of a request it does not know has any key taken out.
 
 ## Picture effects
 

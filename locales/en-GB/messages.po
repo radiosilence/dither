@@ -327,13 +327,13 @@ msgid "It has no link, so only you can see it."
 msgstr ""
 
 #: templates/_signed-in/_writer/cameras/-steps.html
-msgid "It is paired."
+msgid ""
+"It hung up when it was shown the certificate. Check its date and time and "
+"load the certificate again."
 msgstr ""
 
 #: templates/_signed-in/_writer/cameras/-steps.html
-msgid ""
-"It refused the certificate. Check its date and time and load the certificate "
-"again."
+msgid "It is paired."
 msgstr ""
 
 #: templates/macros.html
@@ -703,6 +703,12 @@ msgstr ""
 #: templates/_signed-in/_writer/photos/$id/view.html
 msgid "amiga HAM"
 msgstr ""
+
+#: templates/_signed-in/_writer/cameras/-list.html
+msgid "and %{count} more"
+msgid_plural "and %{count} more"
+msgstr[0] ""
+msgstr[1] ""
 
 #: templates/_signed-in/_writer/photos/$id/view.html
 msgid "animated"
