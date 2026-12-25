@@ -463,6 +463,14 @@ fn an_exported_folder_dropped_back_sends_what_changed_in_it() {
 }
 
 #[test]
+fn what_follows_one_the_library_has_joins_its_photo_whatever_came_before_it() {
+    let (told, _) = sent_with(&["1.jpg"], &["1.raf", "1.jpg", "1.xmp"], None);
+    let names: Vec<&str> = told.iter().map(|u| u.name.as_str()).collect();
+    assert_eq!(names, ["1.raf", "1.jpg", "1.xmp"]);
+    assert_eq!(told[2].photo, "photo of 1.jpg");
+}
+
+#[test]
 fn a_sidecar_alone_is_that_of_the_raw_beside_it_or_of_its_name() {
     let (told, _) = sent_with(&["1.raf"], &["1.xmp"], None);
     assert_eq!(told[0].photo, "photo of 1.raf");

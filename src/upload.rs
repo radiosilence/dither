@@ -459,9 +459,13 @@ impl Uploads {
                 gone().await;
                 Outcome::Done(photo)
             }
-            Ok(Recorded::Alone) => {
+            Ok(Recorded::Alone { photos }) => {
                 gone().await;
-                let why = "a sidecar goes with a photo, and no one photo here has its name: send it with its photo";
+                let why = if photos == 0 {
+                    "a sidecar goes with a photo, and none here has its name: send the photo it is for with it"
+                } else {
+                    "several photos here have this sidecar's name: send it as a new version of the one it is for"
+                };
                 self.reject(&upload, why.into()).await
             }
             // Ended another way first: cancelled, or its album deleted.

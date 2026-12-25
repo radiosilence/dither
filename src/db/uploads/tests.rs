@@ -172,6 +172,27 @@ async fn a_photo_is_shown_by_the_same_file_whichever_came_first() {
     }
 }
 
+/// The moving part of a phone's photo sent again, converted since, is a version of that part, not what the photo shows.
+#[tokio::test]
+async fn a_new_version_of_a_video_is_shown_only_where_there_is_no_picture() {
+    let db = Db::temp().await;
+    let ann = person(&db, "ann").await;
+    for (names, shown) in [(&["a.mp4", "a.jpg"][..], "a.jpg"), (&["a.mp4"], "a.mp4")] {
+        let uploads = begin(&db, &ann, None, names).await;
+        let photo = added(&db, &ann, &uploads[0]).await;
+        for upload in &uploads[1..] {
+            added(&db, &ann, upload).await;
+        }
+        let again = begin_for(&db, &ann, &photo, &["a.mp4"], false).await;
+        added(&db, &ann, &again[0]).await;
+        let files = db.files(ann.id, &photo).await.unwrap();
+        let edit = files.iter().find(|f| f.role == FileRole::Edit).unwrap();
+        let is = files::shown(&files).unwrap();
+        assert_eq!(is.name, shown);
+        assert_eq!(is.id == edit.id, names.len() == 1);
+    }
+}
+
 /// A sidecar for a video that was made has it read again by a worker that makes videos.
 #[tokio::test]
 async fn a_sidecar_for_a_made_video_is_a_video_job() {
@@ -239,7 +260,8 @@ async fn a_sidecar_alone_is_refused_and_one_ahead_of_its_photo_is_not() {
     let db = Db::temp().await;
     let ann = person(&db, "ann").await;
     let alone = begin(&db, &ann, None, &["a.xmp"]).await;
-    assert_eq!(arrive(&db, &ann, &alone[0], b"xmp").await, Recorded::Alone);
+    let alone = arrive(&db, &ann, &alone[0], b"xmp").await;
+    assert_eq!(alone, Recorded::Alone { photos: 0 });
     let both = begin(&db, &ann, None, &["a.xmp", "a.nef"]).await;
     added(&db, &ann, &both[0]).await;
 }
@@ -340,7 +362,7 @@ async fn a_sidecar_alone_goes_to_the_one_photo_of_its_name() {
     // Nobody else's photo is found by its name.
     let theirs = begin(&db, &bob, None, &["DSCF1.xmp"]).await;
     let theirs = arrive(&db, &bob, &theirs[0], b"xmp").await;
-    assert_eq!(theirs, Recorded::Alone);
+    assert_eq!(theirs, Recorded::Alone { photos: 0 });
 
     // Of two by the name, that in the album it is sent to, and neither where there is nothing to tell them by.
     let trip = album(&db, &ann, "trip").await;
@@ -351,7 +373,7 @@ async fn a_sidecar_alone_goes_to_the_one_photo_of_its_name() {
     assert_eq!(added(&db, &ann, &there[0]).await, again);
     let either = begin(&db, &ann, None, &["DSCF1.xmp"]).await;
     let either = arrive(&db, &ann, &either[0], b"which").await;
-    assert_eq!(either, Recorded::Alone);
+    assert_eq!(either, Recorded::Alone { photos: 2 });
     // One in the trash is no longer in the way.
     db.trash(ann.id, vec![again], true).await.unwrap();
     let left = begin(&db, &ann, None, &["DSCF1.xmp"]).await;
@@ -432,7 +454,10 @@ async fn a_file_declared_by_its_hash_is_there_already() {
                 None => assert!(matches!(sent, Recorded::Added { .. })),
             }
         }
-        assert_eq!(order(&db, &ann, &trip.id).await, [photo.clone()]);
+        assert_eq!(
+            order(&db, &ann, &trip.id).await,
+            std::slice::from_ref(&photo)
+        );
     }
     let files = db.files(ann.id, &photo).await.unwrap();
     assert_eq!(files.len(), 3, "the raw once, and two sidecars");

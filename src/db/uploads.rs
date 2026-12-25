@@ -113,8 +113,8 @@ pub enum Recorded {
     Known { photo: String },
     /// The upload ended another way first: cancelled, or its album deleted.
     Ended,
-    /// It is a sidecar, and there is no photo for it to be beside, nor one on its way.
-    Alone,
+    /// It is a sidecar, and there is no one photo for it to be beside, nor one on its way: this many have its name.
+    Alone { photos: usize },
 }
 
 /// [`Db::begin_uploads`], as part of a write.
@@ -192,7 +192,11 @@ pub(super) fn begin_batch(
             None => {
                 let group = group(&file);
                 let there = match is_sidecar(&file) && !whole.contains(&group) {
-                    true => files::named(w, library, batch.album.as_deref(), &file.name)?,
+                    true => {
+                        let photos = files::named(w, library, batch.album.as_deref(), &file.name)?;
+                        let one = photos.len() == 1;
+                        photos.into_iter().next().filter(|_| one)
+                    }
                     false => None,
                 };
                 match there {
@@ -423,7 +427,9 @@ impl Db {
                     )?
                     .exists([&upload.photo, &id])?;
                 if !coming {
-                    return Ok(Recorded::Alone);
+                    let album = upload.album.as_deref();
+                    let photos = files::named(w, library, album, &upload.name)?.len();
+                    return Ok(Recorded::Alone { photos });
                 }
             }
             let n = w.change(library)?;

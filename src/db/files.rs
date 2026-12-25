@@ -1,5 +1,7 @@
 //! The files a photo is: each kept as it arrived, and only ever added.
 
+use std::collections::HashSet;
+
 use super::*;
 use crate::format::Format;
 
@@ -84,12 +86,10 @@ impl File {
 pub fn shown(files: &[File]) -> Option<&File> {
     let rank = |f: &&File| {
         let made = matches!(f.role, FileRole::Edit | FileRole::Export);
-        let place = match (made, f.format) {
-            (true, Format::Raw) => 2,
-            (true, _) => 4,
-            (false, Format::Raw) => 1,
-            (false, format) if format.is_video() => 0,
-            (false, _) => 3,
+        let place = match (f.format, made) {
+            (format, made) if format.is_video() => u8::from(made),
+            (Format::Raw, made) => 2 + u8::from(made),
+            (_, made) => 4 + u8::from(made),
         };
         // Of the camera's own the first to come stays, and of the finished ones the last.
         let time = if made { f.added_at } else { -f.added_at };
@@ -163,14 +163,14 @@ pub(super) fn edit(c: &Connection, photo: &str, name: &str) -> Result<Option<Str
     .optional()
 }
 
-/// The one photo that a file called `name` is of, by the name of what the camera made: among those `album` lists, if
-/// any there has it, or else in all of `library`. None where several do, since cameras use the same names again.
+/// The photos that a file called `name` may be of, by the names of what the camera made: those among them that `album`
+/// lists, if it lists any, or else all in `library`. Cameras use the same names again, so there may be several.
 pub(super) fn named(
     c: &Connection,
     library: &str,
     album: Option<&str>,
     name: &str,
-) -> Result<Option<String>> {
+) -> Result<HashSet<String>> {
     let stem = crate::format::stem(name);
     let found: Vec<(String, String, bool)> = c
         .prepare_cached(
@@ -186,25 +186,12 @@ pub(super) fn named(
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
         )?
         .collect::<Result<_>>()?;
-    let of = |listed: bool| {
-        let photos: std::collections::HashSet<&String> = found
-            .iter()
-            .filter(|(name, _, here)| {
-                (*here || !listed) && crate::format::stem(name).eq_ignore_ascii_case(stem)
-            })
-            .map(|(_, photo, _)| photo)
-            .collect();
-        photos
-    };
-    let mut photos = of(true);
-    if photos.is_empty() {
-        photos = of(false);
-    }
-    Ok(photos
-        .iter()
-        .next()
-        .filter(|_| photos.len() == 1)
-        .map(|photo| (*photo).clone()))
+    let (here, elsewhere): (Vec<_>, Vec<_>) = found
+        .into_iter()
+        .filter(|(name, ..)| crate::format::stem(name).eq_ignore_ascii_case(stem))
+        .partition(|(.., here)| *here);
+    let photos = if here.is_empty() { elsewhere } else { here };
+    Ok(photos.into_iter().map(|(_, photo, _)| photo).collect())
 }
 
 impl Db {

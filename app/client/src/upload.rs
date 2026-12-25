@@ -293,7 +293,7 @@ struct Job {
     /// The photo it is a file of, as it is declared, and as the server
     /// answered of the first of its files.
     photo: Option<String>,
-    said: Arc<OnceLock<String>>,
+    said: Arc<Mutex<Option<String>>>,
     edited: bool,
     /// The import it came with, once the first of it is declared.
     import: Arc<OnceLock<String>>,
@@ -464,7 +464,7 @@ impl Uploads {
             .filter(|(path, _)| files.version_of.is_some() || !is_sidecar(path))
             .map(|(_, photo)| photo.clone())
             .collect();
-        let mut said: HashMap<String, Arc<OnceLock<String>>> = HashMap::new();
+        let mut said: HashMap<String, Arc<Mutex<Option<String>>>> = HashMap::new();
         let import = Arc::new(OnceLock::new());
         {
             let mut state = self.shared.lock();
@@ -742,8 +742,10 @@ fn preparer(shared: &Shared) {
             let state = shared.lock();
             (state.client.clone(), state.me.clone())
         };
-        // The server's answer is of a photo it may have had already.
-        let photo = said.get().cloned().or(photo).or_else(|| {
+        // The server's latest answer is of a photo it may have had already, to
+        // which it moved those of this one's files still on their way.
+        let answered = said.lock().unwrap().clone();
+        let photo = answered.or(photo).or_else(|| {
             let sums: Vec<String> = beside(&path)
                 .iter()
                 .filter_map(|p| hash(p, &stop).ok()?)
@@ -779,7 +781,7 @@ fn preparer(shared: &Shared) {
                 Some(begun) => {
                     let _ = import.set(batch.import);
                     if !begun.photo.is_empty() {
-                        let _ = said.set(begun.photo.clone());
+                        *said.lock().unwrap() = Some(begun.photo.clone());
                     }
                     (begun, batch.chunk)
                 }
@@ -947,6 +949,19 @@ fn prepare(
                 Err(_) => return limit(as_is(None), max),
             };
             if probe.compatible() {
+                return limit(as_is(None), max);
+            }
+            // One the library has as recorded would be another file converted.
+            let (client, me) = {
+                let state = shared.lock();
+                (state.client.clone(), state.me.clone())
+            };
+            let sum = hash(path, stop).map_err(|e| format!("it can't be read: {e}"))?;
+            if let Some(sum) = sum
+                && let Some(Ok(known)) =
+                    with_retries(stop, || client.known(&me, std::slice::from_ref(&sum)))
+                && known.contains_key(&sum)
+            {
                 return limit(as_is(None), max);
             }
             if let Some(seconds) = limits.video_seconds

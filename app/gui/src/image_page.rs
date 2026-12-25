@@ -894,7 +894,6 @@ impl Render for ImagePage {
             .space(Space::S)
             .children(pager)
             .child(self.picture(&image, &look, window, cx))
-            .children(effects)
             .child(Text::new(TypeRole::Title).tone(Tone::Ink).child(title))
             .children(
                 status.map(|(text, tone)| Text::new(TypeRole::Control).tone(tone).child(text)),
@@ -978,6 +977,7 @@ impl Render for ImagePage {
         }
         form = form
             .section(self.files(&image, detail.as_ref(), writes, &look, cx))
+            .sections(effects)
             .section(links)
             .section(about);
         if writes {
