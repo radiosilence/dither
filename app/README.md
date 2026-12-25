@@ -56,9 +56,10 @@ photo's raw, JPEG and latest `.xmp` come together, checked against what the serv
 holds. Export into a folder that Lightroom, Capture One or another editor works from,
 and the adjustments in the `.xmp` are there when it opens the raw.
 
-Nothing that an editor has changed in the folder is replaced. Exporting an album
-again adds what is missing, and brings a later `.xmp` where the one there is still as
-it was exported. If another file has a photo's name, the photo's files are all given a
+Nothing that an editor has changed in the folder is replaced, unless *overwrite .xmp
+files changed in the folder* is on in Settings: an `.xmp` there then always becomes the
+library's. Exporting an album again adds what is missing, and brings a later `.xmp`
+where the one there is still as it was exported. If another file has a photo's name, the photo's files are all given a
 number, so they still belong together; a JPEG on its own that an editor has written to
 counts as another file, and comes again with a number. To bring an edit back, upload
 the photo's files again: the raw is recognised, and the `.xmp` becomes its latest

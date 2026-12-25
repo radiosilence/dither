@@ -1264,6 +1264,14 @@ impl Library {
         cx.notify();
     }
 
+    /// Keeps the export settings, for the exports begun from now on.
+    pub fn set_exporting(&mut self, exporting: config::Exporting, cx: &mut Context<Self>) {
+        if let Err(e) = self.config.set_exporting(exporting) {
+            self.problem = Some(e);
+        }
+        cx.notify();
+    }
+
     /// Keeps the update settings, and has the updater follow them.
     #[cfg(not(target_os = "ios"))]
     pub fn set_updates(&mut self, updates: dither_client::config::Updates, cx: &mut Context<Self>) {

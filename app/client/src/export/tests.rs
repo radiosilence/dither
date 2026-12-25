@@ -87,7 +87,14 @@ fn library(photos: &[&[(&str, &str, &str)]]) -> Library {
 
 impl Library {
     fn export(&self, to: &Path) -> Exported {
-        export(&self.client, &self.photos, to, &Stop::new(), |_| {})
+        export(
+            &self.client,
+            &self.photos,
+            to,
+            Exporting::default(),
+            &Stop::new(),
+            |_| {},
+        )
     }
 }
 
@@ -128,6 +135,7 @@ fn a_photo_is_written_with_its_latest_sidecar() {
         &library.client,
         &library.photos,
         to.path(),
+        Exporting::default(),
         &Stop::new(),
         |p| {
             *lock(&last) = p;
@@ -164,7 +172,14 @@ fn photos_of_the_same_name_are_numbered_whole() {
     // One at a time, for the order.
     for photo in &library.photos {
         let photo = std::slice::from_ref(photo);
-        let done = export(&library.client, photo, to.path(), &Stop::new(), |_| {});
+        let done = export(
+            &library.client,
+            photo,
+            to.path(),
+            Exporting::default(),
+            &Stop::new(),
+            |_| {},
+        );
         assert_eq!((done.photos, done.failed), (1, vec![]));
     }
     let files = [
@@ -261,6 +276,38 @@ fn a_sidecar_nobody_changed_gives_way_to_a_later_one() {
 }
 
 #[test]
+fn a_sidecar_changed_in_the_folder_is_overwritten_when_asked() {
+    let to = tempfile::tempdir().unwrap();
+    let library = library(&[&[
+        ("original", "a.RAF", "raw"),
+        ("original", "a.JPG", "jpeg"),
+        ("sidecar", "a.xmp", "the library's"),
+    ]]);
+    library.export(to.path());
+    std::fs::write(to.path().join("a.xmp"), "edited in lightroom").unwrap();
+    std::fs::write(to.path().join("a.JPG"), "jpeg, rated").unwrap();
+    let overwrite = Exporting {
+        overwrite_xmp: true,
+    };
+    let done = export(
+        &library.client,
+        &library.photos,
+        to.path(),
+        overwrite,
+        &Stop::new(),
+        |_| {},
+    );
+    // Only the sidecar: the JPEG is left as ever.
+    assert_eq!((done.photos, done.left, done.failed), (1, 1, vec![]));
+    let files = [
+        ("a.JPG", "jpeg, rated"),
+        ("a.RAF", "raw"),
+        ("a.xmp", "the library's"),
+    ];
+    assert_eq!(held(to.path()), pairs(&files));
+}
+
+#[test]
 fn a_jpeg_an_editor_wrote_to_does_not_bring_its_raw_again() {
     let to = tempfile::tempdir().unwrap();
     let library = library(&[&[("original", "a.RAF", "raw"), ("original", "a.JPG", "jpeg")]]);
@@ -313,8 +360,16 @@ fn a_file_that_arrives_damaged_is_not_kept() {
     lock(&library.answers).insert("/files/p0f0".into(), b"RAW".to_vec());
     let stop = Stop::new();
     let done = std::thread::scope(|threads| {
-        let export =
-            threads.spawn(|| export(&library.client, &library.photos, to.path(), &stop, |_| {}));
+        let export = threads.spawn(|| {
+            export(
+                &library.client,
+                &library.photos,
+                to.path(),
+                Exporting::default(),
+                &stop,
+                |_| {},
+            )
+        });
         // It is asked for again: mended meanwhile, it is written.
         std::thread::sleep(Duration::from_millis(300));
         lock(&library.answers).insert("/files/p0f0".into(), b"raw".to_vec());
@@ -330,7 +385,14 @@ fn a_stopped_export_leaves_nothing_half_written() {
     let library = library(&[&[("original", "a.RAF", "raw")]]);
     let stop = Stop::new();
     stop.stop();
-    let done = export(&library.client, &library.photos, to.path(), &stop, |_| {});
+    let done = export(
+        &library.client,
+        &library.photos,
+        to.path(),
+        Exporting::default(),
+        &stop,
+        |_| {},
+    );
     assert_eq!(done, Exported::default());
     assert_eq!(held(to.path()), []);
 }

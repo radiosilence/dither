@@ -6,9 +6,10 @@
 //! belong together: where something else has the name, whatever its extension,
 //! the whole photo is numbered (`DSCF0001 2.RAF`, `DSCF0001 2.xmp`).
 //!
-//! Nothing that anyone changed in the folder is replaced: what an editor has
-//! written to since an export is left. A sidecar still as an earlier export
-//! wrote it gives way to a later version. Sidecars are written before the
+//! What an editor has written to in the folder since an export is left, except
+//! that a sidecar gives way to the library's where the settings say so
+//! ([`Exporting`]). One still as an earlier export wrote it always gives way
+//! to a later version. Sidecars are written before the
 //! files they are for, and each file takes its name only once it is whole, so
 //! an editor watching the folder never reads half a photo.
 
@@ -23,6 +24,7 @@ use sha2::{Digest as _, Sha256};
 
 use crate::Stop;
 use crate::api::{Client, Error, Photo, PhotoFile};
+use crate::config::Exporting;
 use crate::upload::EXTENSIONS;
 
 /// Photos fetched at once.
@@ -59,12 +61,14 @@ pub fn export(
     client: &Client,
     photos: &[Photo],
     folder: &Path,
+    settings: Exporting,
     stop: &Stop,
     progress: impl Fn(Progress) + Sync,
 ) -> Exported {
     let run = Run {
         client,
         folder,
+        settings,
         stop,
         before: (std::fs::read_dir(folder).into_iter().flatten().flatten())
             .map(|entry| stem(&entry.file_name().to_string_lossy()))
@@ -121,6 +125,7 @@ fn lock<T>(of: &Mutex<T>) -> MutexGuard<'_, T> {
 struct Run<'a, P> {
     client: &'a Client,
     folder: &'a Path,
+    settings: Exporting,
     stop: &'a Stop,
     /// The names in the folder as the export began, and those it has given
     /// to photos, as [`stem`] has them.
@@ -145,12 +150,19 @@ impl<P: Fn(Progress) + Sync> Run<'_, P> {
         for (file, (to, there)) in files.iter().zip(self.place(&files, &earlier)) {
             match there {
                 There::Same => self.wrote(file.bytes),
+                There::Other if file.role == "sidecar" && self.settings.overwrite_xmp => {
+                    self.tried(|| self.fetch(file, &to, |_| true))?;
+                }
                 There::Other => {
                     left += 1;
                     self.wrote(file.bytes);
                 }
-                There::Earlier => self.tried(|| self.fetch(file, &to, &earlier))?,
-                There::Nothing => self.tried(|| self.fetch(file, &to, &[]))?,
+                There::Earlier => {
+                    // Read again: an editor may have written to it meanwhile.
+                    let still = |to: &Path| which(to, &earlier).is_ok_and(|f| f.is_some());
+                    self.tried(|| self.fetch(file, &to, still))?;
+                }
+                There::Nothing => self.tried(|| self.fetch(file, &to, |_| false))?,
             }
         }
         Ok(left)
@@ -174,8 +186,14 @@ impl<P: Fn(Progress) + Sync> Run<'_, P> {
         ask()
     }
 
-    /// Writes `file` at `to`, over one of `earlier` if that is there.
-    fn fetch(&self, file: &PhotoFile, to: &Path, earlier: &[&PhotoFile]) -> Result<(), Error> {
+    /// Writes `file` at `to`: over what is there if `over` says so of it once
+    /// the file has come, and otherwise only where nothing is.
+    fn fetch(
+        &self,
+        file: &PhotoFile,
+        to: &Path,
+        over: impl Fn(&Path) -> bool,
+    ) -> Result<(), Error> {
         // Beside where it goes, so that taking its name is one step.
         let coming = format!(".dither-{}-{:x}.part", file.id, self.run);
         let coming = self.folder.join(coming);
@@ -203,8 +221,7 @@ impl<P: Fn(Progress) + Sync> Run<'_, P> {
                 if !holds(&coming, file) {
                     return Err(Error::Network("it arrived damaged".into()));
                 }
-                // Read again: an editor may have written to it meanwhile.
-                if which(to, earlier).is_ok_and(|f| f.is_some()) {
+                if over(to) {
                     return std::fs::rename(&coming, to).map_err(failed);
                 }
                 match put(&coming, to) {

@@ -1,11 +1,12 @@
 //! Settings: the account signed in to, and what is done to files here
-//! before they are sent.
+//! before they are sent and as they are exported.
 
-use dither_client::config::Encoding;
+use dither_client::config::{Encoding, Exporting};
 use koan_kit::app::*;
 use koan_kit::components::{Button, ButtonKind, Form, FormRow, FormSection, Toggle};
 use koan_kit::theme::Look;
 
+use crate::export::EXPORTS;
 use crate::library::{Library, library};
 
 pub struct SettingsPage {
@@ -71,6 +72,27 @@ impl Render for SettingsPage {
             ),
         );
         let here = encoding_section(&encoding, lib.tools.as_ref());
+        let overwrite_xmp = lib.config.settings.exporting.overwrite_xmp;
+        let exporting = EXPORTS.then(|| {
+            FormSection::titled("exporting")
+                .row(
+                    Toggle::new(
+                        "overwrite-xmp",
+                        "overwrite .xmp files changed in the folder",
+                        overwrite_xmp,
+                    )
+                    .on_change(|on, _, cx| {
+                        let overwrite_xmp = *on;
+                        library(cx).update(cx, |lib, cx| {
+                            lib.set_exporting(Exporting { overwrite_xmp }, cx)
+                        });
+                    }),
+                )
+                .footer(
+                    "exporting files again leaves an .xmp that an editor has changed there. \
+                     overwritten, it becomes the library's, and edits not uploaded are lost",
+                )
+        });
         let about = FormSection::titled("about")
             .row(FormRow::new("app").value(format!("dïther {}", crate::VERSION)));
         #[cfg(not(target_os = "ios"))]
@@ -80,6 +102,7 @@ impl Render for SettingsPage {
         Form::new("settings")
             .section(account)
             .section(here)
+            .sections(exporting)
             .sections(updates)
             .section(about)
             .build(&look)

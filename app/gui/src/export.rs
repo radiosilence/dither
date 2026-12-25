@@ -93,11 +93,12 @@ pub fn choose(photos: Vec<Photo>, cx: &mut App) {
         if !begun {
             return;
         }
+        let settings = cx.update(|cx| lib.read(cx).config.settings.exporting);
         let (tx, mut rx) = mpsc::unbounded::<Progress>();
         let done = {
             let stop = stop.clone();
             blocking(move || {
-                export::export(&session.client, &photos, &to, &stop, |at| {
+                export::export(&session.client, &photos, &to, settings, &stop, |at| {
                     let _ = tx.unbounded_send(at);
                 })
             })

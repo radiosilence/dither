@@ -3,6 +3,7 @@
 //! `DITHER_PASSWORD=… cargo run -p dither-client --example export -- <server> <username> <album's title> <folder>`.
 //! For trying the client against a server from a terminal.
 
+use dither_client::config::Exporting;
 use dither_client::export::export;
 use dither_client::{Client, Stop};
 
@@ -24,6 +25,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         &client,
         &detail.photos,
         folder.as_ref(),
+        Exporting::default(),
         &Stop::new(),
         |at| {
             println!(
