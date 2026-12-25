@@ -234,8 +234,9 @@ function reflect(panel: HTMLElement, look: Look) {
 
 let previewed = 0;
 
-/** Draws the picture's middle in each effect over its button, a few milliseconds at a time. */
+/** Draws the picture's middle in each effect over its button, a few milliseconds at a time, once they are in sight. */
 function preview(panel: HTMLElement, img: HTMLImageElement) {
+  if (panel.closest("details")?.open === false) return;
   const waiting = [...panel.querySelectorAll<HTMLCanvasElement>("canvas[data-shows]")];
   const run = ++previewed;
   const full = trueSize(img);
@@ -295,6 +296,11 @@ function init() {
     if (img.complete && img.naturalWidth) preview(panel, img);
   }
   syncViewer();
+  viewer.addEventListener("toggle", (event) => {
+    const found = parts();
+    if (!found || !(event.target instanceof Element) || !event.target.contains(found.panel)) return;
+    if (found.img.complete && found.img.naturalWidth) preview(found.panel, found.img);
+  }, true);
   new MutationObserver(syncViewer).observe(viewer, { childList: true, subtree: true, attributes: true, attributeFilter: ["data-effects"] });
   let frame = 0;
   function change(panel: HTMLElement, img: HTMLImageElement, look: Look) {

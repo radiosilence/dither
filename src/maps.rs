@@ -3,7 +3,7 @@
 //! is credited wherever a map is shown: <https://operations.osmfoundation.org/policies/tiles/>.
 //!
 //! OpenStreetMap learns roughly where a photo was taken, though not from whom: the pieces are fetched by the server and
-//! kept in its state directory. A library has no maps until someone in it asks (`Db::set_maps`).
+//! kept in its state directory. A library has maps until someone in it hides them (`Db::set_maps`).
 
 use std::f64::consts::PI;
 use std::path::{Path, PathBuf};

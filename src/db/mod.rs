@@ -79,6 +79,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../../migrations/0014_library.sql"),
     include_str!("../../migrations/0015_paired_cameras.sql"),
     include_str!("../../migrations/0016_versions.sql"),
+    include_str!("../../migrations/0017_maps.sql"),
 ];
 
 /// Idle connections kept: more than the service's usual concurrency, so the

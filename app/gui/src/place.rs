@@ -1,4 +1,4 @@
-//! Where a photo was taken: on a small map, once the library is shown on
+//! Where a photo was taken: on a small map, unless the library has hidden
 //! those, and by links to larger ones. The server lays the map out from
 //! OpenStreetMap's pieces and fetches them itself, so nobody else hears from
 //! this machine until a link is pressed.
@@ -68,6 +68,7 @@ pub fn section(
     let href = photo.href.clone();
     let shown = Button::new("show-maps", ButtonKind::Bordered)
         .label(if on { "hide maps" } else { "show maps" })
+        .help("maps come from OpenStreetMap, which learns roughly where your photos were taken")
         .on_click(move |_, _, cx| {
             let href = href.clone();
             library(cx).update(cx, |lib, cx| lib.set_maps(!on, href, cx));
