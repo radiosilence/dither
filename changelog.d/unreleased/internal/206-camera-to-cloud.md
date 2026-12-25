@@ -1,0 +1,1 @@
+- **Frame.io's Camera to Cloud, received.** `crates/c2c` stands in for it, for cameras that upload by themselves. Nothing uses it yet.
