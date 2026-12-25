@@ -102,7 +102,7 @@ impl Render for SettingsPage {
         Form::new("settings")
             .section(account)
             .section(here)
-            .sections(exporting)
+            .sections(exporting.map(IntoElement::into_any_element))
             .sections(updates)
             .section(about)
             .build(&look)
