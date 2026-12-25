@@ -291,8 +291,10 @@ function paintSelection() {
     if (move.dataset["url"] !== to) move.dataset["url"] = to;
   }
   const remove = $<HTMLButtonElement>("[data-delete]");
-  const ask = sayN(remove?.dataset["delete"] ?? "", n);
-  if (remove && remove.dataset["ask"] !== ask) remove.dataset["ask"] = ask;
+  if (remove) {
+    const ask = "forever" in remove.dataset ? sayN("purge n?", n) : sayN("delete n?", n);
+    if (remove.dataset["ask"] !== ask) remove.dataset["ask"] = ask;
+  }
 }
 
 // A box clicked, or pressed with Space, is remembered as it toggles, at its

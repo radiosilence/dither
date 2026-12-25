@@ -45,7 +45,7 @@
           .post(TrashChosen::at())
           .sends("chosen")
           .confirm("", __p("Button", "delete"))
-          .data("delete", "delete n?")
+          .data("delete", "")
   }}
   {{ kit::Button::standard(__p("Button: stop choosing photos", "done")).data("select-done", "") }}
 {% endfilter %}

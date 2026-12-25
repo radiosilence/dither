@@ -114,13 +114,12 @@ async fn a_video_is_made_in_the_background_then_played_in_ranges_and_previewed()
     );
     assert!(page.contains("data-player"));
     assert!(page.contains("content=\"video.other\""));
-    assert!(page.contains(&format!(
-        "<meta property=\"og:video\" content=\"http://app.test/{link}.mp4\">"
-    )));
-    assert!(page.contains(&format!(
-        "<meta property=\"og:image\" content=\"http://app.test{}\">",
-        paths::Copies::Share(&app.state.db.share(&link).await.unwrap().unwrap()).preview(&video)
-    )));
+    let given = app.state.db.share(&link).await.unwrap().unwrap();
+    let to = paths::Copies::Share(&given);
+    for (property, uri) in [("video", to.full(&video)), ("image", to.preview(&video))] {
+        let said = format!("<meta property=\"og:{property}\" content=\"http://app.test{uri}\">");
+        assert!(page.contains(&said), "{said} in {page}");
+    }
     assert!(page.contains("· 0:02 ·"), "{page}");
     let public = app.get(&format!("/a/{share}")).await.text();
     let source = format!("src=\"/a/{share}/{id}.mp4");
@@ -204,9 +203,11 @@ async fn a_video_that_will_not_decode_is_converted_and_its_owner_told() {
         &dir.path().join("bad.mp4"),
     ))
     .unwrap();
+    // The same video, which would otherwise be the one the library has.
+    let another = [&spoiled[..], b"\0\0\0\x08free"].concat();
     let notice = "Converted: this video";
-    for as_recorded in [true, false] {
-        let (_, id) = app.upload_video(&spoiled, as_recorded).await;
+    for (video, as_recorded) in [(spoiled, true), (another, false)] {
+        let (_, id) = app.upload_video(&video, as_recorded).await;
         let video = made(&app, &id).await;
         assert!(video.ready(), "converted, not failed");
         assert_eq!(video.converted_from_recorded, as_recorded);

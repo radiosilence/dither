@@ -68,7 +68,7 @@ else.
 - **Shares** give clean copies unless `metadata` is set, which offers pictures as they
   were uploaded, location included, or `originals`, which offers every file and implies
   `metadata`.
-- **Ids** of albums may be chosen by the client: ten characters of `A-Z a-z 0-9 _ -`.
+- **Ids** of albums may be chosen by the client: ten characters of `A-Z a-z 0-9`.
   One already taken is refused with a 409. Shares' are the server's.
 
 ### Keeping a copy
@@ -84,7 +84,7 @@ how far each photo being processed has got, in thousandths. Use it instead of po
 ## Uploading
 
 ```text
-POST   /api/uploads                {album?, files: [{name, folder?, size, type?}], as_recorded?}
+POST   /api/uploads                {album?, source?, as_recorded?, files: [{name, folder?, size, type?}]}
                                                                 → {import, uploads: [{id, photo, url, finish}], chunk}
 PUT    /api/uploads/{id}           Content-Range: bytes a-b/size, the bytes → {received}
 GET    /api/uploads/{id}                                        → {received, size, photo?, error?}
@@ -96,7 +96,7 @@ DELETE /api/uploads/{id}
    files in the same folder whose names differ only in their extensions are one photo.
    `type` is a MIME type, which decides whether the picture or video size limit
    applies; what the file is, its content decides. `as_recorded` keeps videos
-   unconverted where possible. To send only what the library lacks, ask
+   unconverted where possible. `source` names the client. To send only what the library lacks, ask
    `/api/photos/known` first.
 2. `PUT` the bytes in order, in chunks of `chunk` bytes.
 3. `finish`. A file of a kind the server does not take is refused at once, with a 422.

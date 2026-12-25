@@ -143,7 +143,7 @@ async fn what_a_photo_says_reaches_a_visitor_only_where_its_link_gives_it() {
                 }
             }
             let page = app.get_anonymous(&to.page(&photo)).await.text();
-            for secret in ["SERIAL-0042", "X-T5", "51.5", "0.jpg\"", &file.id] {
+            for secret in ["SERIAL-0042", "X-T5", "51.5", "/o/"] {
                 assert!(!page.contains(secret), "{secret} in {page}");
             }
             app.get_anonymous(&as_it_came).await.status

@@ -1,12 +1,14 @@
 {
-  "image": {
+  "photo": {
     "bytes": 4096,
-    "file": "https://dither.test/i1b2c3d4.jpg",
+    "failure": "unreadable",
+    "file": "https://dither.test/a/s1b2c3d4/p1b2c3d4.jpg",
     "height": 2000,
-    "id": "i1b2c3d4",
-    "page": "https://dither.test/i1b2c3d4",
+    "href": "/api/photos/p1b2c3d4",
+    "id": "p1b2c3d4",
+    "page": "https://dither.test/a/s1b2c3d4/p1b2c3d4",
     "processing": true,
-    "thumb": "/t/i1b2c3d4.webp",
+    "thumb": "/photos/p1b2c3d4/thumb.webp?v=f1b2c3d4.1",
     "width": 3000
   }
 }

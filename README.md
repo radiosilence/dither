@@ -7,7 +7,7 @@ behind a sign-in, each file kept exactly as it was uploaded, and are shared by
 unlisted links that preview in chat apps and on social sites. Accounts are by
 invite; there is no feed, no public sign-up, no ads and no tracking.
 
-- Camera raws, JPEG, HEIC, PNG, GIF, WebP and TIFF, and video from phones and cameras
+- Camera raws, JPEG, HEIC, AVIF, PNG, GIF, WebP and TIFF, and video from phones and cameras
 - A raw, its JPEG and the sidecar an editor wrote kept together as one photo
 - When, where and with what each photo was taken, read from its files
 - Location, camera details and all other metadata left out of what a link gives,
@@ -130,7 +130,7 @@ thumbnail and, for large pictures, a 2048-pixel copy are made beside it.
 | File | Shown as |
 |---|---|
 | JPEG, PNG, GIF, WebP | Itself, cleaned |
-| HEIC and HEIF | A JPEG, converted by ffmpeg |
+| HEIC, HEIF and AVIF | A JPEG, converted by ffmpeg |
 | TIFF | A PNG of its first page |
 | Camera raw | The JPEG the camera put in it, or the JPEG uploaded with it |
 | DNG without a JPEG | A plain development of its picture, where it is stored already demosaiced |
@@ -141,7 +141,7 @@ drones, are known to work. A raw with no picture in it that dïther can show, su
 GoPro's GPR, is kept with its details and says so. Serial numbers and lenses that a
 maker writes only in its own notes are not read.
 
-The default limits are 256 MB and 120 megapixels. AVIF, SVG and BMP are refused.
+The default limits are 256 MB and 120 megapixels. SVG and BMP are refused.
 Some less common TIFF encodings, such as palette, JPEG-compressed, YCbCr and Lab, are
 kept but cannot be shown.
 

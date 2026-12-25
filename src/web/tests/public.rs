@@ -77,7 +77,7 @@ async fn a_photo_is_shared_as_a_file_a_page_and_in_its_album() {
     assert!(html.contains(&srcset), "{html}");
     assert!(html.contains("<meta property=\"og:title\" content=\"trip\">"));
     let page = app.get(&to.page(&photo)).await.text();
-    let back = format!("href=\"/a/{link}#{id}\"");
+    let back = format!("href=\"/a/{link}\"");
     assert!(page.contains(&back), "{page}");
 }
 
@@ -355,7 +355,7 @@ async fn views_are_counted_anonymously_and_go_with_their_photo() {
     assert_eq!(stats(&app, of.clone()).await.all.views, 5);
 
     // Counts gathered before a photo is deleted and written after it are
-    // dropped, and what was counted goes with it.
+    // dropped, and what its own link counted goes with it.
     app.get_with(&page, &from("192.0.2.3")).await;
     let ids = json!({ "ids": [id] });
     for what in ["trash", "purge"] {
@@ -363,7 +363,9 @@ async fn views_are_counted_anonymously_and_go_with_their_photo() {
         assert_eq!(gone.json()["ids"], ids["ids"], "{}", gone.text());
     }
     app.state.views.flush(&app.state.db, true).await;
-    assert_eq!(stats(&app, of).await, crate::views::Stats::default());
+    let left = stats(&app, of).await;
+    assert!(left.shared.is_empty(), "{left:?}");
+    assert_eq!(left.all.views, 1, "what its album's link counted");
 }
 
 /// Everything counted of `of`, as its owner is told.

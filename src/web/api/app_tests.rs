@@ -116,7 +116,7 @@ impl Client<'_> {
 
     async fn post<T: serde::de::DeserializeOwned>(&self, uri: &str, body: Value) -> T {
         let reply = self.send("POST", uri, Some(body)).await;
-        assert_eq!(reply.status, StatusCode::OK, "{uri}: {}", reply.text());
+        assert!(reply.status.is_success(), "{uri}: {}", reply.text());
         reply.answer()
     }
 }

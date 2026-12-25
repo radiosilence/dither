@@ -6,25 +6,25 @@ msgstr ""
 "Language: en-GB\n"
 "Plural-Forms: nplurals=2; plural=n != 1;\n"
 
-#: templates/accounts/list.html templates/albums/usage.html
+#: templates/albums/usage.html
 msgid "%{count} album"
 msgid_plural "%{count} albums"
 msgstr[0] ""
 msgstr[1] ""
 
-#: templates/album/mover.html templates/albums/usage.html templates/macros.html templates/public/album.html templates/public/image.html templates/public/layout.html
-msgid "%{count} image"
-msgid_plural "%{count} images"
+#: templates/accounts/list.html templates/albums/usage.html templates/macros.html templates/photo/mover.html templates/public/album.html templates/public/layout.html templates/public/photo.html
+msgid "%{count} photo"
+msgid_plural "%{count} photos"
 msgstr[0] ""
 msgstr[1] ""
 
-#: templates/album/views.html
+#: templates/share/views.html
 msgid "%{count} view"
 msgid_plural "%{count} views"
 msgstr[0] ""
 msgstr[1] ""
 
-#: templates/album/views.html
+#: templates/share/views.html
 msgid "%{count} visitor"
 msgid_plural "%{count} visitors"
 msgstr[0] ""
@@ -38,10 +38,6 @@ msgstr ""
 msgid "%{done} uploaded, %{failed} failed"
 msgstr ""
 
-#: templates/album/mover.html
-msgid "%{images} · %{size}"
-msgstr ""
-
 #: templates/layout.html
 msgid "%{left} left"
 msgstr ""
@@ -52,21 +48,29 @@ msgid ""
 "links no longer work. Send them this link to choose a new one."
 msgstr ""
 
-#: templates/album/viewer/body.html
+#: templates/photo/viewer.html
 msgid "%{n} of %{total}"
 msgstr ""
 
-#: templates/album/edited.html
+#: templates/album/edited.html templates/library/page.html templates/trash/page.html
 msgid "%{n} selected"
 msgid_plural "%{n} selected"
 msgstr[0] ""
 msgstr[1] ""
 
+#: templates/photo/mover.html
+msgid "%{photos} · private"
+msgstr ""
+
+#: templates/photo/mover.html
+msgid "%{photos} · public"
+msgstr ""
+
 #: templates/layout.html
 msgid "%{rate}/s"
 msgstr ""
 
-#: templates/album/views.html
+#: templates/share/views.html
 msgid "%{site} %{count}"
 msgid_plural "%{site} %{count}"
 msgstr[0] ""
@@ -76,7 +80,7 @@ msgstr[1] ""
 msgid "%{size} is over the %{max} limit"
 msgstr ""
 
-#: templates/album/views.html
+#: templates/share/views.html
 msgid "%{views} · %{visitors} · %{size} served"
 msgstr ""
 
@@ -92,7 +96,7 @@ msgstr ""
 msgid "Accounts are made by an admin, who sends an invite."
 msgstr ""
 
-#: templates/album/viewer/body.html
+#: templates/photo/viewer.html
 msgid "Add a caption"
 msgstr ""
 
@@ -100,19 +104,39 @@ msgstr ""
 msgid "Add a description"
 msgstr ""
 
+#: templates/photo/moved.html
+msgid "Added %{n} photo."
+msgid_plural "Added %{n} photos."
+msgstr[0] ""
+msgstr[1] ""
+
+#: templates/photo/viewer.html
+msgid "Also in"
+msgstr ""
+
 #: templates/live.html
 msgid "Another broadcast is using this server."
 msgstr ""
 
-#: templates/album/viewer/body.html
+#: templates/photo/mover.html
+msgid ""
+"Anyone with a public album's link sees what is in it. A new album is public "
+"until you make it private."
+msgstr ""
+
+#: templates/share/list.html
+msgid "Anyone with its link can see it."
+msgstr ""
+
+#: templates/photo/viewer.html
 msgid "C64"
 msgstr ""
 
-#: templates/album/viewer/body.html
+#: templates/photo/viewer.html
 msgid "CGA"
 msgstr ""
 
-#: templates/album/viewer/body.html
+#: templates/photo/viewer.html
 msgid "CPC"
 msgstr ""
 
@@ -124,11 +148,11 @@ msgstr ""
 msgid "Choose a password for your account. The invite works once."
 msgstr ""
 
-#: templates/album/viewer/body.html
+#: templates/photo/viewer.html
 msgid "Converted: this video couldn't be kept as recorded."
 msgstr ""
 
-#: templates/album/viewer/body.html
+#: templates/photo/viewer.html
 msgid "Could not save the effect. Try again."
 msgstr ""
 
@@ -140,13 +164,7 @@ msgstr ""
 msgid "Could not update this broadcast. Reload and try again."
 msgstr ""
 
-#: templates/album/failed.html
-msgid "Couldn't delete it."
-msgid_plural "Couldn't delete them."
-msgstr[0] ""
-msgstr[1] ""
-
-#: templates/album/failed.html
+#: templates/photo/failed.html
 msgid "Couldn't delete the album."
 msgstr ""
 
@@ -165,28 +183,31 @@ msgstr ""
 
 #: templates/accounts/list.html
 msgid ""
-"Delete this account, with its albums and images? Their links stop working. "
-"This can't be undone."
+"Delete this account, with its albums and every photo and file in its "
+"library? Their links stop working. This can't be undone."
 msgstr ""
 
 #: templates/album/foot.html
 msgid ""
-"Delete this album and its image? Its link stops working. This can't be "
-"undone."
+"Delete this album? Its links stop working, and this can't be undone. Its "
+"photos stay in your library."
+msgstr ""
+
+#: templates/layout.html
+msgid "Delete this photo for good, with every file of it? This can't be undone."
 msgid_plural ""
-"Delete this album and its %{n} images? Its link stops working. This can't be "
+"Delete these %{n} photos for good, with every file of them? This can't be "
 "undone."
 msgstr[0] ""
 msgstr[1] ""
 
-#: templates/album/foot.html
-msgid "Delete this album? Its link stops working. This can't be undone."
-msgstr ""
-
-#: templates/album/viewer/body.html templates/layout.html
-msgid "Delete this image? Links to it stop working. This can't be undone."
+#: templates/layout.html templates/photo/viewer.html
+msgid ""
+"Delete this photo? Links to it stop working. It stays in the trash for 30 "
+"days."
 msgid_plural ""
-"Delete these %{n} images? Links to them stop working. This can't be undone."
+"Delete these %{n} photos? Links to them stop working. They stay in the trash "
+"for 30 days."
 msgstr[0] ""
 msgstr[1] ""
 
@@ -194,18 +215,34 @@ msgstr[1] ""
 msgid "Download it"
 msgstr ""
 
-#: templates/album/viewer/body.html
+#: templates/photo/viewer.html
 msgid "EGA"
 msgstr ""
 
 #: templates/accounts/page.html
 msgid ""
-"Each account has albums of its own and sees nobody else's. Admins manage the "
-"accounts; a read-only account sees its albums and changes nothing."
+"Each account has a library of its own and sees nobody else's. Admins manage "
+"the accounts; a read-only account sees its library and changes nothing."
 msgstr ""
 
-#: templates/layout.html
-msgid "HEIC isn't supported yet: export it as JPEG"
+#: templates/macros.html
+msgid ""
+"Each file is kept exactly as it came. What a link shows leaves out where and "
+"with what it was taken, unless you choose otherwise for that link."
+msgstr ""
+
+#: templates/share/list.html
+msgid ""
+"End this link? It stops working for everyone who has it, and can't be "
+"brought back."
+msgstr ""
+
+#: templates/share/list.html
+msgid "Every file can be downloaded as it came, raws among them."
+msgstr ""
+
+#: templates/photo/viewer.html
+msgid "In"
 msgstr ""
 
 #: templates/live.html
@@ -216,77 +253,121 @@ msgstr ""
 
 #: templates/macros.html
 msgid ""
-"It can't be read: it may be damaged, or of a kind this server doesn't take."
+"It can't be read: it may be damaged, or of a kind this server doesn't know."
 msgstr ""
 
 #: templates/macros.html
-msgid "It couldn't be processed. Delete it and upload it again."
+msgid "It couldn't be processed."
+msgstr ""
+
+#: templates/share/list.html
+msgid "It has no link, so only you can see it."
 msgstr ""
 
 #: templates/macros.html
-msgid "It's larger than this server takes."
+msgid "It's larger than this server converts."
 msgstr ""
 
 #: templates/macros.html
-msgid "It's longer than this server takes."
+msgid "It's longer than this server converts."
 msgstr ""
 
-#: templates/albums/page.html
-msgid ""
-"JPEG, PNG, GIF, WebP or TIFF up to %{max} each, and videos up to %{video}. "
-"Where a photo or video was taken and what took it are removed before "
-"anything is stored, except in a TIFF itself, which only you can download."
-msgstr ""
-
-#: templates/albums/page.html
-msgid ""
-"JPEG, PNG, GIF, WebP or TIFF, up to %{max} each. Where a photo was taken and "
-"what took it are removed before anything is stored, except in a TIFF itself, "
-"which only you can download."
-msgstr ""
-
-#: templates/album/viewer/body.html
+#: templates/photo/viewer.html
 msgid "LCD"
 msgstr ""
 
-#: templates/album/moved.html
-msgid "Moved %{n} image."
-msgid_plural "Moved %{n} images."
+#: templates/photo/moved.html
+msgid "Moved %{n} photo."
+msgid_plural "Moved %{n} photos."
 msgstr[0] ""
 msgstr[1] ""
 
-#: templates/album/viewer/body.html
+#: templates/photo/viewer.html
 msgid "NES"
 msgstr ""
 
 #: templates/albums/page.html
-msgid "No albums yet. Drop some images in to start one."
+msgid "No albums yet. Drop some photos in to start one."
+msgstr ""
+
+#: templates/share/list.html
+msgid "Not shared: only you can see it."
 msgstr ""
 
 #: templates/accounts/problems.html
 msgid "Not your own account: another admin can do that."
 msgstr ""
 
-#: templates/album/grid.html
+#: templates/album/grid.html templates/library/days.html
 msgid "Nothing here yet."
 msgstr ""
 
-#: templates/album/viewer/body.html
+#: templates/trash/grid.html
+msgid "Nothing in the trash."
+msgstr ""
+
+#: templates/photo/viewer.html
 msgid "Only shared pages change. Downloads keep the original."
 msgstr ""
 
-#: templates/album/edited.html templates/albums/page.html
+#: templates/macros.html
 msgid ""
-"Otherwise a video is converted to H.264 at its own size, which plays "
-"everywhere."
+"Otherwise a copy in H.264, at the video's own size, is made to play and "
+"share, since that plays everywhere. The video itself is kept either way."
+msgstr ""
+
+#: templates/photo/viewer.html
+msgid "Out of this album. It stays in your library."
+msgstr ""
+
+#: templates/album/edited.html
+msgid "Out of this album. They stay in your library."
 msgstr ""
 
 #: templates/account/outcome.html templates/sign/problem.html
 msgid "Passwords are at least 8 characters."
 msgstr ""
 
-#: templates/album/viewer/body.html
-msgid "Processing. It can be shared once it's done."
+#: templates/share/list.html
+msgid ""
+"Photos can also be had as the camera wrote them, with where and when they "
+"were taken and with what."
+msgstr ""
+
+#: templates/trash/page.html
+msgid ""
+"Photos here are in no album and no link shows them. Each is deleted for good "
+"30 days after it was put here."
+msgstr ""
+
+#: templates/macros.html
+msgid ""
+"Photos up to %{max} each, raws and their XMP sidecars included, and videos "
+"up to %{video}."
+msgstr ""
+
+#: templates/macros.html
+msgid "Photos up to %{max} each, raws and their XMP sidecars included."
+msgstr ""
+
+#: templates/share/list.html
+msgid "Private: its links open for nobody until it is public again."
+msgstr ""
+
+#: templates/photo/viewer.html
+msgid "Processing. It is kept already; this makes what is shown of it."
+msgstr ""
+
+#: templates/share/list.html
+msgid "Public, in %{album}."
+msgstr ""
+
+#: templates/share/list.html
+msgid "Public, in an untitled album."
+msgstr ""
+
+#: templates/share/list.html
+msgid "Public: anyone with a link sees every photo in it, and any added later."
 msgstr ""
 
 #: templates/accounts/list.html
@@ -295,11 +376,11 @@ msgid ""
 "already sent stop working."
 msgstr ""
 
-#: templates/album/viewer/body.html
+#: templates/photo/viewer.html
 msgid "SNES"
 msgstr ""
 
-#: templates/album/viewer/body.html
+#: templates/photo/viewer.html
 msgid "ST"
 msgstr ""
 
@@ -335,7 +416,7 @@ msgid ""
 "both links."
 msgstr ""
 
-#: templates/album/viewer/body.html
+#: templates/photo/viewer.html
 msgid "TV"
 msgstr ""
 
@@ -347,12 +428,22 @@ msgstr ""
 msgid "That didn't work. Try again."
 msgstr ""
 
+#: templates/photo/failed.html
+msgid "That didn't work: the photo is as it was."
+msgid_plural "That didn't work: the photos are as they were."
+msgstr[0] ""
+msgstr[1] ""
+
 #: templates/sign/problem.html
 msgid "That isn't the setup code. It is in the server's log."
 msgstr ""
 
 #: templates/account/outcome.html
 msgid "The current password is wrong."
+msgstr ""
+
+#: templates/photo/viewer.html
+msgid "The files are kept as they came."
 msgstr ""
 
 #: templates/accounts/problems.html
@@ -372,9 +463,7 @@ msgid "The server can't be reached."
 msgstr ""
 
 #: templates/macros.html
-msgid ""
-"The server had nothing running to process it. Delete it and upload it again "
-"later."
+msgid "The server had nothing running to process it."
 msgstr ""
 
 #: templates/account/outcome.html templates/sign/problem.html
@@ -437,8 +526,12 @@ msgstr ""
 msgid "Your password was changed or reset meanwhile. Sign in again."
 msgstr ""
 
-#: templates/album/mover.html
+#: templates/photo/mover.html
 msgid "a new album"
+msgstr ""
+
+#: templates/public/layout.html
+msgid "a photo"
 msgstr ""
 
 #: templates/player.html templates/public/layout.html
@@ -453,15 +546,19 @@ msgstr ""
 msgid "accounts"
 msgstr ""
 
-#: templates/album/edited.html
-msgid "add images"
+#: templates/album/edited.html templates/library/page.html
+msgid "add photos"
 msgstr ""
 
-#: templates/album/viewer/body.html
+#: templates/library/page.html templates/photo/dialogs.html templates/photo/viewer.html
+msgid "add to album"
+msgstr ""
+
+#: templates/photo/viewer.html
 msgid "album cover"
 msgstr ""
 
-#: templates/album/page.html templates/albums/page.html
+#: templates/album/page.html templates/albums/page.html templates/layout.html
 msgid "albums"
 msgstr ""
 
@@ -471,7 +568,7 @@ msgid_plural "all %{count} albums"
 msgstr[0] ""
 msgstr[1] ""
 
-#: templates/album/views.html
+#: templates/share/views.html
 msgid "all time"
 msgstr ""
 
@@ -479,35 +576,39 @@ msgstr ""
 msgid "allow hearts"
 msgstr ""
 
-#: templates/album/viewer/body.html
+#: templates/photo/viewer.html
 msgid "amiga"
 msgstr ""
 
-#: templates/album/viewer/body.html
+#: templates/photo/viewer.html
 msgid "amiga HAM"
 msgstr ""
 
-#: templates/public/layout.html
-msgid "an image"
-msgstr ""
-
-#: templates/album/viewer/body.html
+#: templates/photo/viewer.html
 msgid "animated"
 msgstr ""
 
-#: templates/album/viewer/body.html
+#: templates/share/list.html
+msgid "another link"
+msgstr ""
+
+#: templates/photo/viewer.html
 msgid "apple II"
 msgstr ""
 
-#: templates/album/viewer/body.html
+#: templates/photo/viewer.html
 msgid "atkinson"
 msgstr ""
 
-#: templates/album/viewer/body.html
+#: templates/photo/viewer.html
 msgid "brightness"
 msgstr ""
 
-#: templates/album/viewer/body.html
+#: templates/photo/viewer.html
+msgid "camera"
+msgstr ""
+
+#: templates/photo/viewer.html
 msgid "caption"
 msgstr ""
 
@@ -516,26 +617,26 @@ msgid "change password"
 msgstr ""
 
 #: templates/albums/page.html
-msgid "choose images"
+msgid "choose photos"
 msgstr ""
 
-#: templates/album/viewer/body.html
+#: templates/photo/viewer.html
 msgid "colour"
 msgstr ""
 
-#: templates/album/viewer/body.html
+#: templates/photo/viewer.html
 msgid "comic"
 msgstr ""
 
-#: templates/album/viewer/body.html
+#: templates/photo/viewer.html
 msgid "contrast"
 msgstr ""
 
-#: templates/accounts/outcome.html templates/album/edited.html
+#: templates/accounts/outcome.html templates/share/list.html
 msgid "copy link"
 msgstr ""
 
-#: templates/album/tile.html
+#: templates/photo/tile.html
 msgid "couldn't process"
 msgstr ""
 
@@ -551,24 +652,32 @@ msgstr ""
 msgid "delete album"
 msgstr ""
 
+#: templates/trash/page.html
+msgid "delete for good"
+msgstr ""
+
 #: templates/album/edited.html
 msgid "description"
 msgstr ""
 
-#: templates/album/viewer/body.html
+#: templates/photo/viewer.html
 msgid "diffusion"
 msgstr ""
 
-#: templates/album/viewer/body.html
+#: templates/macros.html
+msgid "don't convert videos"
+msgstr ""
+
+#: templates/photo/viewer.html
 msgid "dot size"
 msgstr ""
 
-#: templates/album/viewer/body.html
-msgid "download"
+#: templates/photo/viewer.html
+msgid "download %{name} as it came"
 msgstr ""
 
-#: templates/album/viewer/body.html
-msgid "download TIFF"
+#: templates/photo/viewer.html
+msgid "download without metadata"
 msgstr ""
 
 #: templates/layout.html
@@ -579,7 +688,7 @@ msgstr ""
 msgid "dïther: your albums"
 msgstr ""
 
-#: templates/album/viewer/body.html
+#: templates/photo/viewer.html
 msgid "effect saved"
 msgstr ""
 
@@ -587,11 +696,19 @@ msgstr ""
 msgid "end broadcast"
 msgstr ""
 
+#: templates/share/list.html
+msgid "end link"
+msgstr ""
+
 #: templates/player.html
 msgid "full screen"
 msgstr ""
 
-#: templates/album/tile.html
+#: templates/public/photo.html
+msgid "full size"
+msgstr ""
+
+#: templates/photo/tile.html
 msgid "has a caption"
 msgstr ""
 
@@ -599,15 +716,19 @@ msgstr ""
 msgid "heart sent"
 msgstr ""
 
-#: templates/album/viewer/body.html
+#: templates/photo/viewer.html
 msgid "hercules"
+msgstr ""
+
+#: templates/share/list.html
+msgid "include metadata"
 msgstr ""
 
 #: templates/accounts/outcome.html
 msgid "invite link"
 msgstr ""
 
-#: templates/album/viewer/body.html
+#: templates/photo/viewer.html
 msgid "its own"
 msgstr ""
 
@@ -615,47 +736,63 @@ msgstr ""
 msgid "join"
 msgstr ""
 
-#: templates/album/edited.html templates/albums/page.html
-msgid "keep videos as recorded"
+#: templates/photo/mover.html
+msgid "keep in this album too"
 msgstr ""
 
-#: templates/album/views.html
+#: templates/layout.html
+msgid "kept, but there is nothing to show of it"
+msgstr ""
+
+#: templates/share/views.html
 msgid "last 30 days"
 msgstr ""
 
-#: templates/album/viewer/body.html
+#: templates/photo/viewer.html
+msgid "lens"
+msgstr ""
+
+#: templates/photo/viewer.html
 msgid "lines"
 msgstr ""
 
-#: templates/album/viewer/body.html
-msgid "link to the image file"
+#: templates/share/list.html
+msgid "link"
 msgstr ""
 
-#: templates/album/viewer/body.html
-msgid "link to the image's page"
+#: templates/share/list.html
+msgid "link to the photo by itself"
 msgstr ""
 
-#: templates/album/edited.html
-msgid "link to this album"
+#: templates/share/list.html
+msgid "link to the photo's page"
 msgstr ""
 
-#: templates/album/views.html
+#: templates/share/views.html
 msgid "linked from"
+msgstr ""
+
+#: templates/share/list.html
+msgid "links"
 msgstr ""
 
 #: templates/albums/page.html templates/live.html
 msgid "live broadcast"
 msgstr ""
 
-#: templates/album/viewer/body.html
+#: templates/photo/viewer.html
 msgid "macintosh"
+msgstr ""
+
+#: templates/share/list.html
+msgid "make a link"
 msgstr ""
 
 #: templates/accounts/page.html
 msgid "make an account"
 msgstr ""
 
-#: templates/album/viewer/body.html
+#: templates/photo/viewer.html
 msgid "make cover"
 msgstr ""
 
@@ -663,11 +800,11 @@ msgstr ""
 msgid "make the account"
 msgstr ""
 
-#: templates/album/viewer/body.html
+#: templates/photo/viewer.html
 msgid "mega drive"
 msgstr ""
 
-#: templates/album/edited.html
+#: templates/photo/dialogs.html
 msgid "move to"
 msgstr ""
 
@@ -683,24 +820,16 @@ msgstr ""
 msgid "new password again"
 msgstr ""
 
-#: templates/album/viewer/body.html
+#: templates/photo/viewer.html
 msgid "newsprint"
 msgstr ""
 
-#: templates/album/viewer/body.html
-msgid "next image"
+#: templates/photo/viewer.html
+msgid "next photo"
 msgstr ""
 
-#: templates/album/viewer/body.html
+#: templates/photo/viewer.html
 msgid "noise"
-msgstr ""
-
-#: templates/layout.html
-msgid "not a JPEG, PNG, GIF, WebP or TIFF"
-msgstr ""
-
-#: templates/layout.html
-msgid "not a JPEG, PNG, GIF, WebP, TIFF or video"
 msgstr ""
 
 #: templates/public/missing.html
@@ -711,11 +840,15 @@ msgstr ""
 msgid "of %{total}"
 msgstr ""
 
+#: templates/share/list.html
+msgid "offer the originals"
+msgstr ""
+
 #: templates/live.html
 msgid "open player"
 msgstr ""
 
-#: templates/album/moved.html
+#: templates/photo/moved.html
 msgid "open that album"
 msgstr ""
 
@@ -728,18 +861,26 @@ msgid "or drop them anywhere, or paste"
 msgstr ""
 
 #: templates/albums/page.html
-msgid "or drop them anywhere, or paste. Each batch becomes an album."
+msgid ""
+"or drop them anywhere, or paste. Each batch becomes an album, which anyone "
+"with its link can see until you make it private."
 msgstr ""
 
-#: templates/album/viewer/body.html
+#: templates/library/page.html
+msgid ""
+"or drop them anywhere, or paste. Only you see them, until you share one or "
+"put it in a public album."
+msgstr ""
+
+#: templates/photo/viewer.html
 msgid "ordered"
 msgstr ""
 
-#: templates/album/viewer/body.html templates/public/image.html
+#: templates/photo/viewer.html
 msgid "original"
 msgstr ""
 
-#: templates/album/views.html
+#: templates/share/views.html
 msgid "other sites %{count}"
 msgid_plural "other sites %{count}"
 msgstr[0] ""
@@ -754,14 +895,18 @@ msgid "password again"
 msgstr ""
 
 #: templates/layout.html
-msgid "pasted image"
+msgid "pasted photo"
 msgstr ""
 
-#: templates/album/viewer/body.html
+#: templates/photo/viewer.html
 msgid "pattern"
 msgstr ""
 
-#: templates/album/viewer/body.html
+#: templates/layout.html templates/library/page.html templates/trash/page.html
+msgid "photos"
+msgstr ""
+
+#: templates/photo/viewer.html
 msgid "picture effect"
 msgstr ""
 
@@ -773,11 +918,11 @@ msgstr ""
 msgid "playback speed"
 msgstr ""
 
-#: templates/album/viewer/body.html
+#: templates/photo/viewer.html
 msgid "playstation"
 msgstr ""
 
-#: templates/album/viewer/body.html
+#: templates/photo/viewer.html
 msgid "pocket"
 msgstr ""
 
@@ -785,8 +930,8 @@ msgstr ""
 msgid "position in the video"
 msgstr ""
 
-#: templates/album/viewer/body.html
-msgid "previous image"
+#: templates/photo/viewer.html
+msgid "previous photo"
 msgstr ""
 
 #: templates/album/edited.html templates/albums/card.html
@@ -807,7 +952,7 @@ msgstr ""
 msgid "refused (%{status})"
 msgstr ""
 
-#: templates/album/viewer/body.html
+#: templates/photo/viewer.html
 msgid "reset adjustments"
 msgstr ""
 
@@ -815,7 +960,7 @@ msgstr ""
 msgid "reset password"
 msgstr ""
 
-#: templates/album/viewer/body.html
+#: templates/photo/viewer.html
 msgid "risograph"
 msgstr ""
 
@@ -823,11 +968,11 @@ msgstr ""
 msgid "role"
 msgstr ""
 
-#: templates/album/viewer/body.html
+#: templates/photo/viewer.html
 msgid "save effect"
 msgstr ""
 
-#: templates/album/viewer/body.html
+#: templates/photo/viewer.html
 msgid "screen"
 msgstr ""
 
@@ -847,7 +992,7 @@ msgstr ""
 msgid "setup code"
 msgstr ""
 
-#: templates/album/views.html
+#: templates/share/views.html
 msgid "shared on"
 msgstr ""
 
@@ -867,7 +1012,7 @@ msgstr ""
 msgid "skip to content"
 msgstr ""
 
-#: templates/album/viewer/body.html
+#: templates/photo/viewer.html
 msgid "spectrum"
 msgstr ""
 
@@ -875,11 +1020,11 @@ msgstr ""
 msgid "stream key"
 msgstr ""
 
-#: templates/album/viewer/body.html
+#: templates/photo/viewer.html
 msgid "strength"
 msgstr ""
 
-#: templates/album/viewer/body.html
+#: templates/photo/viewer.html
 msgid "teletext"
 msgstr ""
 
@@ -891,20 +1036,20 @@ msgstr ""
 msgid "the file is empty"
 msgstr ""
 
-#: templates/album/viewer/body.html
-msgid "the image in BBCode"
-msgstr ""
-
-#: templates/album/viewer/body.html
-msgid "the image in HTML"
-msgstr ""
-
-#: templates/album/viewer/body.html
-msgid "the image in Markdown"
-msgstr ""
-
-#: templates/album/mover.html
+#: templates/photo/mover.html
 msgid "the new album's title"
+msgstr ""
+
+#: templates/share/list.html
+msgid "the photo in BBCode"
+msgstr ""
+
+#: templates/share/list.html
+msgid "the photo in HTML"
+msgstr ""
+
+#: templates/share/list.html
+msgid "the photo in Markdown"
 msgstr ""
 
 #: templates/layout.html
@@ -915,11 +1060,23 @@ msgstr ""
 msgid "the upload failed"
 msgstr ""
 
+#: templates/public/photo.html
+msgid "the video by itself"
+msgstr ""
+
 #: templates/album/edited.html
 msgid "title"
 msgstr ""
 
-#: templates/album/edited.html templates/album/mover.html templates/album/page.html templates/albums/card.html
+#: templates/library/page.html templates/trash/page.html
+msgid "trash"
+msgstr ""
+
+#: templates/photo/viewer.html
+msgid "try again"
+msgstr ""
+
+#: templates/album/edited.html templates/album/page.html templates/albums/card.html templates/photo/mover.html templates/photo/viewer.html
 msgid "untitled"
 msgstr ""
 
@@ -931,7 +1088,7 @@ msgstr ""
 msgid "username"
 msgstr ""
 
-#: templates/album/tile.html
+#: templates/photo/tile.html
 msgid "video"
 msgstr ""
 
@@ -939,7 +1096,7 @@ msgstr ""
 msgid "viewer link"
 msgstr ""
 
-#: templates/album/viewer/body.html
+#: templates/photo/viewer.html
 msgid "virtual boy"
 msgstr ""
 
@@ -947,11 +1104,11 @@ msgstr ""
 msgid "volume"
 msgstr ""
 
-#: templates/album/viewer/body.html
+#: templates/photo/viewer.html
 msgid "web 216"
 msgstr ""
 
-#: templates/album/viewer/body.html
+#: templates/photo/viewer.html
 msgid "workbench"
 msgstr ""
 
@@ -959,32 +1116,42 @@ msgstr ""
 msgid "your account"
 msgstr ""
 
-#: templates/album/viewer/body.html
+#: templates/photo/viewer.html
+msgctxt "A camera's settings"
+msgid "settings"
+msgstr ""
+
+#: templates/share/list.html
 msgctxt "A copy button"
 msgid "copy"
 msgstr ""
 
-#: templates/accounts/outcome.html templates/album/edited.html templates/album/viewer/body.html
+#: templates/accounts/outcome.html templates/share/list.html
 msgctxt "A copy button, after copying"
 msgid "copied"
 msgstr ""
 
-#: templates/album/tile.html
+#: templates/photo/viewer.html
+msgctxt "A file with a newer version"
+msgid "replaced"
+msgstr ""
+
+#: templates/photo/tile.html
 msgctxt "An upload's state"
 msgid "processing"
 msgstr ""
 
-#: templates/accounts/list.html templates/album/edited.html templates/album/foot.html templates/album/viewer/body.html
+#: templates/accounts/list.html templates/album/edited.html templates/album/foot.html templates/library/page.html templates/photo/viewer.html
 msgctxt "Button"
 msgid "delete"
 msgstr ""
 
-#: templates/album/viewer/body.html
+#: templates/photo/viewer.html
 msgctxt "Button: close the viewer"
 msgid "close"
 msgstr ""
 
-#: templates/album/edited.html templates/layout.html
+#: templates/layout.html templates/photo/dialogs.html
 msgctxt "Button: dismiss a dialog"
 msgid "cancel"
 msgstr ""
@@ -1005,23 +1172,28 @@ msgid "invite"
 msgstr ""
 
 #: templates/album/edited.html
-msgctxt "Button: make the chosen image the album's cover"
+msgctxt "Button: make the chosen photo the album's cover"
 msgid "cover"
 msgstr ""
 
-#: templates/album/edited.html templates/album/viewer/body.html
-msgctxt "Button: move images to another album"
+#: templates/album/edited.html templates/photo/dialogs.html templates/photo/viewer.html
+msgctxt "Button: move photos to another album"
 msgid "move"
 msgstr ""
 
-#: templates/album/edited.html
-msgctxt "Button: open the album's public page"
+#: templates/share/list.html
+msgctxt "Button: open a link's page"
 msgid "open"
 msgstr ""
 
 #: templates/player.html
 msgctxt "Button: play a video"
 msgid "play"
+msgstr ""
+
+#: templates/photo/dialogs.html
+msgctxt "Button: put photos in an album"
+msgid "add"
 msgstr ""
 
 #: templates/layout.html
@@ -1039,13 +1211,13 @@ msgctxt "Button: start a video"
 msgid "play"
 msgstr ""
 
-#: templates/album/edited.html
-msgctxt "Button: start choosing images"
+#: templates/album/edited.html templates/library/page.html
+msgctxt "Button: start choosing photos"
 msgid "select"
 msgstr ""
 
-#: templates/album/edited.html
-msgctxt "Button: stop choosing images"
+#: templates/album/edited.html templates/library/page.html templates/trash/page.html
+msgctxt "Button: stop choosing photos"
 msgid "done"
 msgstr ""
 
@@ -1054,52 +1226,62 @@ msgctxt "Button: stop uploading"
 msgid "cancel"
 msgstr ""
 
+#: templates/album/edited.html templates/photo/viewer.html
+msgctxt "Button: take photos out of the album"
+msgid "remove"
+msgstr ""
+
+#: templates/trash/page.html
+msgctxt "Button: take photos out of the trash"
+msgid "put back"
+msgstr ""
+
 #: templates/layout.html
 msgctxt "Button: unfold the upload list"
 msgid "details"
 msgstr ""
 
-#: templates/album/edited.html
+#: templates/photo/dialogs.html
 msgctxt "Dialog name"
-msgid "image"
+msgid "photo"
 msgstr ""
 
-#: templates/album/viewer/body.html
+#: templates/photo/viewer.html
 msgctxt "Group of picture effects: games consoles"
 msgid "consoles"
 msgstr ""
 
-#: templates/album/viewer/body.html
+#: templates/photo/viewer.html
 msgctxt "Group of picture effects: home computers"
 msgid "computers"
 msgstr ""
 
-#: templates/album/viewer/body.html
+#: templates/photo/viewer.html
 msgctxt "Group of picture effects: printing"
 msgid "print"
 msgstr ""
 
-#: templates/album/viewer/body.html
+#: templates/photo/viewer.html
 msgctxt "Group of picture effects: television and the web"
 msgid "on air"
 msgstr ""
 
-#: templates/album/grid.html
+#: templates/album/grid.html templates/library/days.html
 msgctxt "Link: more of the list"
 msgid "more"
 msgstr ""
 
-#: templates/album/tile.html
-msgctxt "Mark on an animated image"
+#: templates/photo/tile.html
+msgctxt "Mark on an animated picture"
 msgid "gif"
 msgstr ""
 
-#: templates/album/tile.html
-msgctxt "Mark on the album's cover image"
+#: templates/photo/tile.html
+msgctxt "Mark on the album's cover photo"
 msgid "cover"
 msgstr ""
 
-#: templates/album/viewer/body.html
+#: templates/photo/viewer.html
 msgctxt "No screen is imitated"
 msgid "none"
 msgstr ""
@@ -1119,28 +1301,28 @@ msgctxt "Role"
 msgid "user"
 msgstr ""
 
-#: templates/album/viewer/body.html
-msgctxt "Share link: the image file"
-msgid "image"
+#: templates/share/list.html
+msgctxt "Share link: the photo by itself"
+msgid "file"
 msgstr ""
 
-#: templates/album/viewer/body.html
-msgctxt "Share link: the image in HTML"
+#: templates/share/list.html
+msgctxt "Share link: the photo in HTML"
 msgid "html"
 msgstr ""
 
-#: templates/album/viewer/body.html
-msgctxt "Share link: the image in Markdown"
+#: templates/share/list.html
+msgctxt "Share link: the photo in Markdown"
 msgid "markdown"
 msgstr ""
 
-#: templates/album/viewer/body.html
-msgctxt "Share link: the image in forum BBCode"
+#: templates/share/list.html
+msgctxt "Share link: the photo in forum BBCode"
 msgid "bbcode"
 msgstr ""
 
-#: templates/album/viewer/body.html
-msgctxt "Share link: the image's page"
+#: templates/share/list.html
+msgctxt "Share link: the photo's page"
 msgid "page"
 msgstr ""
 
@@ -1162,5 +1344,15 @@ msgstr ""
 #: templates/layout.html
 msgctxt "Upload state"
 msgid "waiting"
+msgstr ""
+
+#: templates/photo/viewer.html
+msgctxt "When a photo was taken"
+msgid "taken"
+msgstr ""
+
+#: templates/photo/viewer.html
+msgctxt "Where a photo was taken"
+msgid "place"
 msgstr ""
 

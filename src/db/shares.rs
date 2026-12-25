@@ -130,6 +130,12 @@ impl Db {
                 Target::Album(id) => (Of::Album, id),
                 Target::Photo(id) => (Of::Photo, id),
             };
+            if let Target::Photo(id) = &target {
+                let sql = "SELECT 1 FROM photos WHERE id = ?1 AND trashed_at IS NULL";
+                if !w.prepare_cached(sql)?.exists([id])? {
+                    return Ok(None);
+                }
+            }
             let Some((library, _)) = w.edits(who, of, id)? else {
                 return Ok(None);
             };

@@ -125,17 +125,18 @@ mod tests {
 
     #[test]
     fn a_picture_whose_first_byte_was_written_over_is_found_and_mended() {
-        let mut picture = jpeg(16, 12);
+        let picture = jpeg(16, 12);
         // One that begins with its tables, as those do, rather than with a JFIF header.
-        let tables = picture.windows(2).position(|w| w == [0xff, 0xdb]).unwrap();
-        picture.drain(2..tables);
+        let at = picture.windows(2).position(|w| w == [0xff, 0xdb]).unwrap();
+        let tables = &picture[at..at + 2 + usize::from(picture[at + 3])];
+        let picture = [b"\xff\xd8", tables, &picture[2..]].concat();
         let mut raw = b"\0MRM and the rest".to_vec();
         let start = raw.len();
         raw.extend(&picture);
         raw[start] = 0x02;
         let found = pictures(&raw);
         assert_eq!((found.len(), found[0].start), (1, start));
-        assert_eq!(found[0].of(&raw), picture);
+        assert_eq!(found[0].of(&raw)[..], picture[..]);
     }
 
     #[test]

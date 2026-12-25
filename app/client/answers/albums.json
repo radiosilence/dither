@@ -2,26 +2,28 @@
   "albums": [
     {
       "accepts_hearts": false,
+      "add": "/api/albums/a1b2c3d4/photos",
       "bytes": 4096,
       "count": 2,
-      "cover": "i1b2c3d4",
-      "created_at": 1700000000,
+      "cover": "p1b2c3d4",
+      "created_at": 1700000000000,
       "description": "by the sea",
       "hearts": 3,
       "href": "/api/albums/a1b2c3d4",
       "id": "a1b2c3d4",
       "private": true,
+      "remove": "/api/albums/a1b2c3d4/photos/remove",
       "reorder": "/api/albums/a1b2c3d4/order",
       "set_cover": "/api/albums/a1b2c3d4/cover",
-      "share": "https://dither.test/a/a1b2c3d4",
-      "thumb": "/t/i1b2c3d4.webp",
+      "share": "https://dither.test/a/s1b2c3d4",
+      "shares": "/api/albums/a1b2c3d4/shares",
+      "thumb": "/photos/p1b2c3d4/thumb.webp?v=f1b2c3d4.1",
       "title": "a trip",
-      "updated_at": 1700000100,
-      "uploads": "/api/albums/a1b2c3d4/uploads"
+      "updated_at": 1700000100000
     }
   ],
   "usage": {
     "bytes": 4096,
-    "images": 2
+    "photos": 2
   }
 }

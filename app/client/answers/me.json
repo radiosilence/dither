@@ -14,10 +14,15 @@
     "albums": "/api/albums",
     "broadcast": null,
     "changes": "/api/changes",
-    "delete": "/api/images/delete",
-    "move": "/api/images/move",
+    "known": "/api/photos/known",
+    "library": "/api/library",
+    "photos": "/api/photos",
+    "purge": "/api/photos/purge",
     "renew": "/api/session/renew",
-    "session": "/api/session"
+    "restore": "/api/photos/restore",
+    "session": "/api/session",
+    "trash": "/api/photos/trash",
+    "uploads": "/api/uploads"
   },
   "public_url": "https://dither.test",
   "version": "9.8.7"

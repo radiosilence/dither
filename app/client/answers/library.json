@@ -1,0 +1,125 @@
+{
+  "albums": [
+    {
+      "accepts_hearts": true,
+      "cover": "p1b2c3d4",
+      "created_at": 1700000000000,
+      "description": "by the sea",
+      "hearts": 3,
+      "href": "/api/albums/a1b2c3d4",
+      "id": "a1b2c3d4",
+      "photos": [
+        "p1b2c3d4"
+      ],
+      "private": true,
+      "title": "a trip",
+      "updated_at": 1700000100000
+    }
+  ],
+  "change": 17,
+  "gone": [
+    {
+      "id": "a5b6c7d8",
+      "kind": "album"
+    }
+  ],
+  "more": true,
+  "photos": [
+    {
+      "added_at": 1700000060000,
+      "animated": true,
+      "as_recorded": true,
+      "at": 1700000050000,
+      "audio": true,
+      "bytes": 2048,
+      "caption": "waves",
+      "clean": "/photos/p1b2c3d4/clean.mp4",
+      "converted_from_recorded": true,
+      "details": {
+        "aperture": 2.8,
+        "caption": "waves",
+        "exposure": 0.004,
+        "focal_length": 33.0,
+        "iso": 400,
+        "keywords": [
+          "sea"
+        ],
+        "label": "Red",
+        "lens": "XF33mmF1.4 R LM WR",
+        "make": "FUJIFILM",
+        "model": "X-H2",
+        "orientation": 6,
+        "place": {
+          "altitude": 120.0,
+          "latitude": 54.5,
+          "longitude": -3.2
+        },
+        "rating": 4,
+        "serial": "3A000001",
+        "taken": "2023-11-14T22:14:10",
+        "title": "a beach",
+        "zone": "+01:00"
+      },
+      "display": "/photos/p1b2c3d4/clean.mp4?v=f1b2c3d4.1",
+      "dot_size": 4,
+      "duration_ms": 4500,
+      "effect": "original",
+      "ext": "mp4",
+      "failure": "too-long",
+      "files": [
+        {
+          "added_at": 1700000060000,
+          "bytes": 2048,
+          "folder": "DCIM/100_FUJI",
+          "format": "raw",
+          "href": "/files/f1b2c3d4",
+          "id": "f1b2c3d4",
+          "name": "clip.mov",
+          "replaces": "f5b6c7d8",
+          "role": "edit",
+          "sha256": "abababababababababababababababababababababababababababababababab"
+        }
+      ],
+      "height": 1080,
+      "href": "/api/photos/p1b2c3d4",
+      "id": "p1b2c3d4",
+      "kind": "video",
+      "links": {
+        "bbcode": "[url]https://dither.test/s5b6c7d8[/url]",
+        "file": "https://dither.test/s5b6c7d8.mp4",
+        "html": "<video src=\"https://dither.test/s5b6c7d8.mp4\"></video>",
+        "markdown": "[waves](https://dither.test/s5b6c7d8)",
+        "page": "https://dither.test/s5b6c7d8"
+      },
+      "name": "clip.mov",
+      "poster": "/photos/p1b2c3d4/preview.jpg?v=f1b2c3d4.1",
+      "progress": 250,
+      "set_effect": "/photos/p1b2c3d4/effect",
+      "shares": "/api/photos/p1b2c3d4/shares",
+      "status": "processing",
+      "thumb": "/photos/p1b2c3d4/thumb.webp?v=f1b2c3d4.1",
+      "trashed_at": 1700000070000,
+      "tweaks": {
+        "brightness": 0,
+        "colour": 0,
+        "contrast": 0,
+        "pattern": "own",
+        "screen": "plain",
+        "strength": 100
+      },
+      "width": 1920
+    }
+  ],
+  "shares": [
+    {
+      "album": "a1b2c3d4",
+      "created_at": 1700000080000,
+      "href": "/api/shares/s1b2c3d4",
+      "id": "s1b2c3d4",
+      "metadata": true,
+      "originals": true,
+      "photo": "p1b2c3d4",
+      "url": "https://dither.test/a/s1b2c3d4"
+    }
+  ]
+}

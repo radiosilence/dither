@@ -362,7 +362,7 @@ impl App {
         let made = self
             .post(&format!("/api/photos/{photo}/shares"), json!({}))
             .await;
-        assert_eq!(made.status, StatusCode::OK, "{}", made.text());
+        assert_eq!(made.status, StatusCode::CREATED, "{}", made.text());
         made.json()["id"].as_str().unwrap().to_string()
     }
 

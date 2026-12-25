@@ -27,7 +27,8 @@
           .post(Purge::at())
           .sends("chosen")
           .confirm("", __("delete for good"))
-          .data("delete", "purge n?")
+          .data("delete", "")
+          .data("forever", "")
   }}
   {{ kit::Button::standard(__p("Button: stop choosing photos", "done")).data("select-done", "") }}
 {% endfilter %}

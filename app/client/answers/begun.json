@@ -1,9 +1,11 @@
 {
   "chunk": 8388608,
+  "import": "n1b2c3d4",
   "uploads": [
     {
       "finish": "/api/uploads/u1b2c3d4/finish",
       "id": "u1b2c3d4",
+      "photo": "p1b2c3d4",
       "url": "/api/uploads/u1b2c3d4"
     }
   ]

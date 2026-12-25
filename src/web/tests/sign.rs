@@ -88,7 +88,7 @@ async fn the_first_admin_needs_the_logged_code_and_is_made_once() {
     let app = app().await;
     app.state
         .db
-        .run(|c| c.execute("DELETE FROM users", []).map(drop))
+        .run(|c| c.execute_batch("DELETE FROM libraries; DELETE FROM users;"))
         .await
         .unwrap();
     let login = app.get_anonymous("/login").await;

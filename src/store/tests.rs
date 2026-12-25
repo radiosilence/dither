@@ -315,7 +315,7 @@ async fn copy_moves_every_object_and_resumes() {
 async fn a_store_elsewhere_is_kept_on_disk_as_it_is_read_and_written() {
     let dir = tempfile::tempdir().unwrap();
     let inner = object_store::memory::InMemory::new();
-    let k = file("abcdefghij");
+    let k = key(Variant::Thumb, "abcdefghij", 1);
     let bytes: Vec<u8> = (0..300_000u32).map(|i| (i % 251) as u8).collect();
     inner
         .put(&k, PutPayload::from(bytes.clone()))

@@ -309,7 +309,7 @@ async fn an_open_page_is_told_of_every_change() {
     told(&mut library, &[&progress]).await;
     let why = crate::jobs::Failure::TooLong;
     assert!(db.fail_job("w", &job, why, None).await.unwrap());
-    let says = ["couldn", "longer than this server takes"];
+    let says = ["couldn", "longer than this server converts"];
     told(&mut edited, &says).await;
     told(&mut library, &says).await;
 
