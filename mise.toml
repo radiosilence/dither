@@ -20,6 +20,9 @@ aube = "2.8.5"
 "github:radiosilence/sando" = { version = "latest", minimum_release_age = "0" }
 
 [settings]
+# Asks GitHub itself for a release of our own tools: mise's index of versions can be hours behind, and CI would run
+# the release before the one that a change needs.
+use_versions_host = false
 # Including tasks from a git source is experimental in mise.
 experimental = true
 
