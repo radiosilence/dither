@@ -1,0 +1,1 @@
+- **Export photos for an editor.** The app writes an album, or the photos you pick, to a folder as they arrived: each raw with its JPEG and its latest `.xmp`. Exporting again adds what is missing and leaves an `.xmp` that has changed since.
