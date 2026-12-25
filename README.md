@@ -116,7 +116,7 @@ A camera with Frame.io Camera to Cloud, such as Fujifilm's X-H2, can send its ph
 to dïther over Wi-Fi instead of to Frame.io. Set `CAMERA_IP` to the server's public
 IPv4 address, and the *cameras* page gives each person the certificate for their
 camera's memory card, the network settings to enter, and a field for the code that
-the camera shows.
+the camera shows. Its steps go by the names in a Fujifilm's menus.
 
 The camera asks the server for names, and is told that `api.frame.io` is there too.
 The server therefore needs two ports that a camera anywhere can reach: 53, over UDP

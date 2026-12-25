@@ -98,8 +98,8 @@ msgstr ""
 
 #: templates/_signed-in/_writer/cameras/page.html
 msgid ""
-"A camera that has Frame.io Camera to Cloud, such as Fujifilm's X-H2, can "
-"send photos to your library over Wi-Fi by itself."
+"A Fujifilm with Frame.io Camera to Cloud, such as the X-H2, can send photos "
+"to your library over Wi-Fi by itself."
 msgstr ""
 
 #: templates/sign/login.html
@@ -164,13 +164,8 @@ msgstr ""
 
 #: templates/_signed-in/_writer/cameras/page.html
 msgid ""
-"Check the camera's date and time. If they are wrong, it refuses the "
-"certificate."
-msgstr ""
-
-#: templates/_signed-in/_writer/cameras/page.html
-msgid ""
-"Choose %{menu}, and type the six digits it shows here within five minutes."
+"Choose %{menu}, then enter these with %{address}. The camera keeps them for "
+"each network, so home and a hotspot are each set up once."
 msgstr ""
 
 #: templates/sign/join.html
@@ -179,20 +174,14 @@ msgstr ""
 
 #: templates/_signed-in/_writer/cameras/page.html
 msgid ""
-"Choose what it sends with %{types}: raws, JPEGs and HEIFs are taken, and "
-"videos are not. To send everything as you take it, turn on %{auto}."
+"Choose what it sends with %{types}. RAW, JPEG, HEIF and TIFF are taken and "
+"videos are not, and a shot's RAW and JPEG become one photo."
 msgstr ""
 
 #: templates/_signed-in/_writer/cameras/page.html
 msgid ""
-"Choose what it sends with %{types}: raws, JPEGs, HEIFs and videos are all "
-"taken. To send everything as you take it, turn on %{auto}."
-msgstr ""
-
-#: templates/_signed-in/_writer/cameras/page.html
-msgid ""
-"Connect the camera to Wi-Fi with %{menu}, and enter these for the network it "
-"is on. The camera remembers one for each network."
+"Choose what it sends with %{types}. RAW, JPEG, HEIF, TIFF and videos are all "
+"taken, and a shot's RAW and JPEG become one photo."
 msgstr ""
 
 #: templates/_signed-in/_writer/photos/$id/view.html
@@ -295,6 +284,12 @@ msgstr ""
 msgid "Every file can be downloaded as it came, raws among them."
 msgstr ""
 
+#: templates/_signed-in/_writer/cameras/page.html
+msgid ""
+"If the camera cannot find an iPhone, keep Personal Hotspot open in the "
+"phone's settings with Maximise Compatibility on."
+msgstr ""
+
 #: templates/_signed-in/_writer/photos/$id/view.html
 msgid "In"
 msgstr ""
@@ -303,6 +298,16 @@ msgstr ""
 msgid ""
 "In OBS, select Custom and use H.264 video with AAC audio. Keep the key "
 "private."
+msgstr ""
+
+#: templates/_signed-in/_writer/cameras/page.html
+msgid "In the network/USB tab, turn %{menu} off."
+msgstr ""
+
+#: templates/_signed-in/_writer/cameras/page.html
+msgid ""
+"In the set-up tab, under %{menu}, check %{clock} and %{zone}. If they are "
+"wrong, the camera refuses the certificate."
 msgstr ""
 
 #: templates/_signed-in/_writer/cameras/-steps.html
@@ -332,8 +337,8 @@ msgstr ""
 
 #: templates/_signed-in/_writer/cameras/-steps.html
 msgid ""
-"It hung up when it was shown the certificate. Check its date and time and "
-"load the certificate again."
+"It hung up when it was shown the certificate. Check %{clock} on the camera "
+"and load the certificate again."
 msgstr ""
 
 #: templates/_signed-in/_writer/cameras/-steps.html
@@ -378,8 +383,8 @@ msgstr ""
 
 #: templates/_signed-in/_writer/cameras/-outcome.html
 msgid ""
-"No camera is showing that code. Codes last five minutes: get another one on "
-"the camera."
+"No camera is showing that code. Codes last five minutes: get another with "
+"%{menu}."
 msgstr ""
 
 #: templates/_signed-in/_writer/shares/$id/-list.html
@@ -396,6 +401,12 @@ msgstr ""
 
 #: templates/_signed-in/_writer/trash/-grid.html
 msgid "Nothing in the trash."
+msgstr ""
+
+#: templates/_signed-in/_writer/cameras/page.html
+msgid ""
+"Once it is connected, choose %{menu}, and type the six digits it shows here "
+"within five minutes."
 msgstr ""
 
 #: templates/_signed-in/_writer/photos/$id/view.html
@@ -548,18 +559,12 @@ msgstr ""
 
 #: templates/_signed-in/_writer/cameras/-steps.html
 msgid ""
-"The first thing one does is ask the DNS server above where Frame.io is. If "
-"that never shows here, check the camera's network settings."
+"The first thing one does is ask where Frame.io is. If that never shows here, "
+"check %{field} on the camera."
 msgstr ""
 
 #: templates/_signed-in/_writer/_admin/accounts/-problems.html
 msgid "The last admin can't be removed or made anything else."
-msgstr ""
-
-#: templates/_signed-in/_writer/cameras/page.html
-msgid ""
-"The names in capitals are a Fujifilm's, in its network and USB settings, "
-"under Frame.io Camera to Cloud."
 msgstr ""
 
 #: templates/_signed-in/account/-outcome.html
@@ -584,6 +589,10 @@ msgstr ""
 
 #: templates/sign/setup.html
 msgid "The server writes the code to its log when it starts with no account."
+msgstr ""
+
+#: templates/_signed-in/_writer/cameras/page.html
+msgid "Then pick the network with %{menu}, type its password and press MENU/OK."
 msgstr ""
 
 #: templates/_signed-in/_writer/_admin/accounts/-problems.html
@@ -622,6 +631,12 @@ msgstr ""
 msgid "Through an iPhone's personal hotspot:"
 msgstr ""
 
+#: templates/_signed-in/_writer/cameras/page.html
+msgid ""
+"To send everything as you take it, turn on %{auto}. To send only some, "
+"choose them with %{select}."
+msgstr ""
+
 #: templates/_signed-in/account/-outcome.html templates/sign/problem.html
 msgid "Too many tries. Wait a minute and try again."
 msgstr ""
@@ -641,7 +656,18 @@ msgid "Usernames are 1 to 64 characters, without spaces."
 msgstr ""
 
 #: templates/_signed-in/_writer/cameras/page.html
+msgid ""
+"What is in capitals is a menu on the camera, by the X-H2's names. Unless a "
+"step says otherwise, press MENU/OK and look in the network/USB tab, under "
+"Frame.io Camera to Cloud."
+msgstr ""
+
+#: templates/_signed-in/_writer/cameras/page.html
 msgid "Wi-Fi that asks for a sign-in page doesn't work: use the hotspot there."
+msgstr ""
+
+#: templates/_signed-in/_writer/cameras/page.html
+msgid "With %{menu} on, it goes on sending after you switch it off."
 msgstr ""
 
 #: templates/sign/problem.html
@@ -1173,7 +1199,7 @@ msgid "server"
 msgstr ""
 
 #: templates/_signed-in/_writer/cameras/page.html
-msgid "set a camera up"
+msgid "set a Fujifilm up"
 msgstr ""
 
 #: templates/sign/setup.html

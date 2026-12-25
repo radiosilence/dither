@@ -4,8 +4,9 @@
         kit::Empty::new(__("No camera has asked for this server yet."))
             .detail(
                 __(
-                    "The first thing one does is ask the DNS server above where Frame.io is. If that never shows here, check the camera's network settings.",
-                ),
+                    "The first thing one does is ask where Frame.io is. If that never shows here, check %{field} on the camera.",
+                )
+                .with("field", "DNS SERVER ADDRESS"),
             )
             .compact()
     }}
@@ -22,8 +23,9 @@
               {%- when Stage::Refused with (why) -%}
                 {{
                     __(
-                        "It hung up when it was shown the certificate. Check its date and time and load the certificate again.",
+                        "It hung up when it was shown the certificate. Check %{clock} on the camera and load the certificate again.",
                     )
+                    .with("clock", "DATE/TIME")
                 }}
                 {{
                     kit::Button::link(__("Or try this one, which some cameras need"))
