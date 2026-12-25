@@ -1340,7 +1340,7 @@ dependencies = [
 
 [[package]]
 name = "dither-client"
-version = "0.33.0"
+version = "0.34.0"
 dependencies = [
  "dirs",
  "dither-effects",
@@ -1366,7 +1366,7 @@ dependencies = [
 
 [[package]]
 name = "dither-gui"
-version = "0.33.0"
+version = "0.34.0"
 dependencies = [
  "dither-client",
  "futures",
