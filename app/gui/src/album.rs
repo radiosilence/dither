@@ -14,6 +14,7 @@ use koan_kit::components::{
 use koan_kit::theme::{Icon, Look, Tone, TypeRole};
 
 use crate::albums::{art, count, tile, title};
+use crate::export::{self, EXPORTS};
 use crate::library::{Library, library};
 use crate::pictures::pictures;
 use crate::sending;
@@ -122,6 +123,14 @@ impl AlbumPage {
         let detail = self.library.read(cx).details.get(&self.id)?;
         let image = detail.photos.get(self.leading?)?;
         image.thumb.clone()
+    }
+
+    /// The album's photos, in its order.
+    fn photos(&self, cx: &App) -> Vec<Photo> {
+        let details = &self.library.read(cx).details;
+        details
+            .get(&self.id)
+            .map_or(Vec::new(), |d| d.photos.clone())
     }
 
     /// Pictures dragged onto `onto`, put there in the album's order.
@@ -340,6 +349,14 @@ impl AlbumPage {
                             },
                         ));
                     }
+                    if EXPORTS {
+                        let page = page.clone();
+                        menu =
+                            menu.item(MenuEntry::new("export files…").on_click(move |_, _, cx| {
+                                let all = page.read_with(cx, |page, cx| page.photos(cx));
+                                export::choose(all.unwrap_or_default(), cx);
+                            }));
+                    }
                     menu.separator()
                         .item(MenuEntry::new("delete album…").destructive().on_click(
                             move |_, window, cx| {
@@ -547,6 +564,14 @@ impl AlbumPage {
                             },
                         ));
                     }
+                    if EXPORTS {
+                        let (page, id) = (entity.clone(), id.clone());
+                        menu =
+                            menu.item(MenuEntry::new("export files…").on_click(move |_, _, cx| {
+                                let ids = std::slice::from_ref(&id);
+                                export::choose(photos(&page, ids, cx), cx);
+                            }));
+                    }
                     if !writes {
                         return menu;
                     }
@@ -680,6 +705,12 @@ impl AlbumPage {
                 })
                 .child(Button::new("move-to-button", ButtonKind::Text).label("move to…")),
         );
+        if EXPORTS {
+            let (page, picked) = (cx.entity().downgrade(), picked.clone());
+            bar = bar.verb("export-picked", "export files…", move |_, _, cx| {
+                export::choose(photos(&page, &picked, cx), cx);
+            });
+        }
         let entity = cx.entity().downgrade();
         bar = bar.verb("delete-picked", "delete…", move |_, window, cx| {
             let (ids, done) = (picked.clone(), entity.clone());
@@ -701,6 +732,15 @@ impl AlbumPage {
         });
         Some(bar)
     }
+}
+
+/// The photos of `page`'s album among `ids`.
+fn photos(page: &WeakEntity<AlbumPage>, ids: &[String], cx: &App) -> Vec<Photo> {
+    let mut photos = page
+        .read_with(cx, |page, cx| page.photos(cx))
+        .unwrap_or_default();
+    photos.retain(|p| ids.contains(&p.id));
+    photos
 }
 
 impl Render for AlbumPage {
@@ -759,6 +799,13 @@ impl Render for AlbumPage {
         if !rows.is_empty() {
             collection = collection.section(CollectionSection::rows(
                 SectionHeading::new("sending").count(rows.len().to_string()),
+                rows,
+            ));
+        }
+        let rows = export::rows(cx);
+        if !rows.is_empty() {
+            collection = collection.section(CollectionSection::rows(
+                SectionHeading::new("exporting"),
                 rows,
             ));
         }

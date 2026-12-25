@@ -1349,6 +1349,7 @@ dependencies = [
  "reqwest",
  "serde",
  "serde_json",
+ "sha2",
  "tempfile",
  "thiserror 2.0.21",
  "toml_edit 0.23.10+spec-1.0.0",

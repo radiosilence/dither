@@ -48,6 +48,20 @@ Read from `config.toml`, then `config.local.toml`, then
 `DITHER_APP_<SECTION>__<KEY>` environment variables. The session token is kept in
 `config.local.toml`, readable only by its user; the password is not stored.
 
+## Editing photos
+
+*Export files…* writes photos to a folder as they arrived, for an editor to open: a
+whole album from its menu, those picked with *select*, or one from its own page. Each
+photo's raw, JPEG and latest `.xmp` come together, checked against what the server
+holds. Export into a folder that Lightroom, Capture One or another editor works from,
+and the adjustments in the `.xmp` are there when it opens the raw.
+
+Nothing in the folder is replaced. Exporting an album again adds what is missing and
+leaves an `.xmp` that an editor has changed since. If another file has a photo's name,
+the photo's files are all given a number, so they still belong together. To bring an
+edit back, upload the photo's files again: the raw is recognised, and the `.xmp`
+becomes its latest version.
+
 ## What it keeps
 
 The app opens on what it last showed and reads it again behind that: the

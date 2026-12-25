@@ -105,7 +105,7 @@ impl From<Vec<PathBuf>> for Files {
 
 /// What a file beside a sidecar is known by, since a name can have dots of its
 /// own: the server's own list (`format::ACCEPT`), but for the sidecar.
-const EXTENSIONS: &[&str] = &[
+pub(crate) const EXTENSIONS: &[&str] = &[
     "3fr", "3gp", "arw", "avif", "cr2", "cr3", "crw", "dng", "erf", "fff", "gif", "gpr", "heic",
     "heif", "hif", "iiq", "jpeg", "jpg", "m4v", "mkv", "mov", "mp4", "mrw", "nef", "nrw", "orf",
     "ori", "pef", "png", "raf", "rw2", "rwl", "sr2", "srf", "srw", "tif", "tiff", "webm", "webp",

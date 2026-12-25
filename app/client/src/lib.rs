@@ -9,6 +9,8 @@
 //! - [`encode`]: a video converted here before it is sent, where that is
 //!   asked for, to what dither would convert it to, so the server's worker
 //!   has less to do. Every other file is sent as it is.
+//! - [`export`]: photos' files written to a folder as they arrived, for an
+//!   editor.
 //! - [`changes`]: the server's change feed, so the app redraws when something
 //!   moves rather than asking on a timer.
 //! - [`cache`]: what the app last read, kept between launches so it opens
@@ -21,6 +23,7 @@ pub mod changes;
 pub mod config;
 pub use dither_effects as effects;
 pub mod encode;
+pub mod export;
 pub mod upload;
 
 pub use api::{Client, Error};

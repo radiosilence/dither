@@ -11,6 +11,7 @@ pub mod albums;
 mod broadcast;
 pub mod compose;
 pub mod demo;
+pub mod export;
 pub mod image_page;
 pub mod library;
 pub mod photos;

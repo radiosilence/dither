@@ -349,7 +349,37 @@ impl AlbumDetail {
 #[serde(default)]
 pub struct PhotoDetail {
     pub photo: Photo,
+    pub files: Vec<PhotoFile>,
     pub views: Views,
+}
+
+impl PhotoDetail {
+    /// Its files as they are now: those that no other is a new version of.
+    pub fn latest(&self) -> impl Iterator<Item = &PhotoFile> {
+        let replaced = |f: &PhotoFile| {
+            self.files
+                .iter()
+                .any(|g| g.replaces.as_ref() == Some(&f.id))
+        };
+        self.files.iter().filter(move |f| !replaced(f))
+    }
+}
+
+/// A file of a photo, as it arrived.
+#[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(default)]
+pub struct PhotoFile {
+    pub id: String,
+    /// `original`, `sidecar`, `edit` or `export`.
+    pub role: String,
+    pub name: String,
+    pub bytes: u64,
+    /// In hex.
+    pub sha256: String,
+    /// The file it is a new version of.
+    pub replaces: Option<String>,
+    /// Where it is downloaded, byte for byte.
+    pub href: String,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
