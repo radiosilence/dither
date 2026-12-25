@@ -229,7 +229,9 @@ the account signed in from in the last week.
 
 **A camera has one key**, kept here as its SHA-256. Frame.io replaces a camera's tokens at every renewal, and a camera that misses the answer has to be paired again, which over a phone's connection would be often. The key only lets files in, and stops working when the camera is unpaired.
 
-**A file is acknowledged once the host has it.** Parts arrive in any order and are kept on disk, so a restart loses none. The last part's answer waits for the file to be taken, and a failure there has the camera send that part again.
+**A file is acknowledged once the host has it.** Parts arrive in any order and are kept on disk, so a restart loses none. The last part's answer waits for the file to be taken, and a failure there has the camera send that part again. Taking a file is a task of its own, so a camera that hangs up does not stop it half way, and the note that it was taken means that a part sent again is not a second file.
+
+**Its port is open to anyone**, since a camera away from home comes from any address. Connections are counted by address and in all, one that says nothing for a minute is closed, and an address has five codes in use at most. A code pairs one camera once. What the host is told of a request it does not know has any key taken out.
 
 ## Picture effects
 
