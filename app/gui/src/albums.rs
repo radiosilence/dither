@@ -12,6 +12,7 @@ use koan_kit::components::{
 };
 use koan_kit::theme::{Icon, Look, Space, Tone, TypeRole};
 
+use crate::export;
 use crate::library::{Library, library};
 use crate::pictures::{Art, pictures};
 use crate::sending;
@@ -201,6 +202,13 @@ impl Render for AlbumsPage {
         if !rows.is_empty() {
             collection = collection.section(CollectionSection::rows(
                 SectionHeading::new("sending").count(rows.len().to_string()),
+                rows,
+            ));
+        }
+        let rows = export::rows(cx);
+        if !rows.is_empty() {
+            collection = collection.section(CollectionSection::rows(
+                SectionHeading::new("exporting"),
                 rows,
             ));
         }

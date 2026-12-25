@@ -2,7 +2,7 @@
 //! to copy, and what the server knows of it. A video plays in the browser:
 //! GPUI draws no video, so its picture opens the file's page there.
 
-use dither_client::api::{Photo, Status, Views, failure};
+use dither_client::api::{Photo, PhotoDetail, Status, failure};
 use dither_client::effects::{Effect, Look as Drawn, Pattern, Screen, Tweaks};
 use dither_client::upload::{clock, human};
 use koan_kit::app::*;
@@ -15,6 +15,7 @@ use koan_kit::components::{
 use koan_kit::theme::{Icon, Look, Space, Tone, TypeRole};
 
 use crate::albums::art;
+use crate::export::{self, EXPORTS};
 use crate::library::{Library, library};
 use crate::pictures::pictures;
 use crate::share_out::{self, SHARES, outbound};
@@ -92,7 +93,7 @@ pub struct ImagePage {
     poll: Option<Task<()>>,
     /// Deleted here: the picture as it was, drawn while the page slides
     /// away once the deletion is read back, rather than its absence.
-    leaving: Option<(Photo, Option<Views>)>,
+    leaving: Option<(Photo, Option<PhotoDetail>)>,
     _watch: Vec<Subscription>,
 }
 
@@ -143,7 +144,7 @@ impl ImagePage {
         self.leaving = lib
             .photos
             .get(&self.id)
-            .map(|d| (d.photo.clone(), Some(d.views.clone())))
+            .map(|d| (d.photo.clone(), Some(d.clone())))
             .or_else(|| {
                 let album = lib.details.get(&self.album)?;
                 let image = album.photos.iter().find(|i| i.id == self.id)?;
@@ -703,13 +704,14 @@ impl Render for ImagePage {
             .photos
             .get(&self.id)
             .cloned()
-            .map(|d| (d.photo, Some(d.views)));
+            .map(|d| (d.photo.clone(), Some(d)));
         let held = || {
             let album = lib.details.get(&self.album)?;
             let image = album.photos.iter().find(|i| i.id == self.id)?;
             Some((image.clone(), None))
         };
-        let Some((mut image, views)) = read.or_else(held).or_else(|| self.leaving.clone()) else {
+        let leaving = || self.leaving.clone();
+        let Some((mut image, detail)) = read.or_else(held).or_else(leaving) else {
             let gone = lib
                 .details
                 .get(&self.album)
@@ -808,12 +810,22 @@ impl Render for ImagePage {
                     .converted_note()
                     .map(|note| Text::new(TypeRole::Meta).tone(Tone::Muted).child(note)),
             );
-        let mut about = FormSection::titled("about")
-            .row(line(
-                "size",
-                format!("{}×{} · {}", image.width, image.height, human(image.bytes)),
-            ))
-            .row(line("file", image.name.clone()));
+        let mut about = FormSection::titled("about").row(line(
+            "size",
+            format!("{}×{} · {}", image.width, image.height, human(image.bytes)),
+        ));
+        let mut names: Vec<&str> = (detail.iter())
+            .flat_map(|d| d.latest().map(|f| f.name.as_str()))
+            .collect();
+        // Only its album's word for it so far, or kept by an app that did
+        // not read them.
+        if names.is_empty() {
+            names.push(&image.name);
+        }
+        about = about.row(line(
+            if names.len() == 1 { "file" } else { "files" },
+            names.join(", "),
+        ));
         if let Some(ms) = image.duration_ms {
             let sound = if image.audio { "with sound" } else { "silent" };
             about = about.row(line(
@@ -826,13 +838,23 @@ impl Render for ImagePage {
         } else if image.as_recorded {
             about = about.row(line("kept", "as recorded"));
         }
-        about = about.row(match views {
-            Some(views) => line(
+        about = about.row(match &detail {
+            Some(PhotoDetail { views, .. }) => line(
                 "views",
                 format!("{} · {} this month", views.all.views, views.recent.views),
             ),
             None => FormRow::new("views").control(Spinner::new(look.spaced(12.0))),
         });
+        if EXPORTS {
+            let photo = image.clone();
+            about = about.row(
+                FormRow::new("").control(
+                    Button::new("export", ButtonKind::Bordered)
+                        .label("export files…")
+                        .on_click(move |_, _, cx| export::choose(vec![photo.clone()], cx)),
+                ),
+            );
+        }
         // Each link under its name, so they line up however long they are.
         let link = |name: &'static str, text: &str| {
             FormRow::new(name).stacked().control(CopyText::new(
