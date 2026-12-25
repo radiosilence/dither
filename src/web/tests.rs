@@ -13,6 +13,7 @@ use crate::auth::cookie::SESSION_COOKIE;
 
 mod accounts;
 mod album;
+pub(super) mod cameras;
 mod files;
 mod library;
 mod live;

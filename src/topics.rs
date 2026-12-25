@@ -22,6 +22,10 @@ pub enum Topic {
     Photo(String),
     /// How far along the making of a photo is.
     Progress(String),
+    /// Which cameras send photos to this library, or what one last did.
+    Cameras(String),
+    /// How far cameras that are being set up have got.
+    CameraSteps,
 }
 
 impl Topic {

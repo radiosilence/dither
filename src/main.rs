@@ -2,6 +2,7 @@
 //! shared by unlisted links that preview anywhere a link can.
 
 mod auth;
+mod cameras;
 mod config;
 mod db;
 mod details;
@@ -170,7 +171,19 @@ async fn serve() -> anyhow::Result<()> {
         );
         Some(code)
     };
+    let cameras = match &config.cameras {
+        Some(settings) => {
+            let cameras =
+                cameras::Cameras::open(settings.ip, &config.state_dir, db.clone(), uploads.clone())
+                    .context("getting ready for cameras")?;
+            cameras.serve(settings).await?;
+            Some(cameras)
+        }
+        None => None,
+    };
     let state = web::AppState::new(web::Inner {
+        cameras,
+        camera_codes: koan_auth::limit::FailureLimiter::new(5),
         verifier: koan_auth::password::Verifier::new(),
         reactions: koan_auth::limit::RateLimiter::new(60, 20),
         sign_ins: koan_auth::limit::RateLimiter::default(),

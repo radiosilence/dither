@@ -22,6 +22,8 @@ icu_provider = { version = "2", features = ["sync"] }
 axum = { version = "0.8.9", features = ["macros"] }
 base64 = "0.23.1"
 bytes = "1.12.2"
+# What a camera uploads by itself, in Frame.io's place.
+c2c = { path = "crates/c2c" }
 # The picture effects' names and limits. build.rs compiles its filters for the browser.
 dither-effects = { path = "app/effects" }
 fast_image_resize = { version = "6.2.0", features = ["image"] }

@@ -4763,8 +4763,16 @@
     line-height: var(--tw-leading, var(--text-meta--line-height));
   }
 
+  .wrap-anywhere {
+    overflow-wrap: anywhere;
+  }
+
   .text-muted {
     color: var(--muted);
+  }
+
+  .text-strong {
+    color: var(--strong);
   }
 
   .lowercase {

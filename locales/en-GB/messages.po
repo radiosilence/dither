@@ -38,6 +38,10 @@ msgstr ""
 msgid "%{done} uploaded, %{failed} failed"
 msgstr ""
 
+#: templates/_signed-in/_writer/cameras/-list.html
+msgid "%{file} was not kept: %{why}"
+msgstr ""
+
 #: templates/layout.html
 msgid "%{left} left"
 msgstr ""
@@ -92,6 +96,12 @@ msgstr ""
 msgid "(you)"
 msgstr ""
 
+#: templates/_signed-in/_writer/cameras/page.html
+msgid ""
+"A camera that has Frame.io Camera to Cloud, such as Fujifilm's X-H2, can "
+"send photos to your library over Wi-Fi by itself."
+msgstr ""
+
 #: templates/sign/login.html
 msgid "Accounts are made by an admin, who sends an invite."
 msgstr ""
@@ -128,6 +138,10 @@ msgstr ""
 msgid "Anyone with its link can see it."
 msgstr ""
 
+#: templates/_signed-in/_writer/cameras/page.html
+msgid "At home:"
+msgstr ""
+
 #: templates/_signed-in/_writer/photos/$id/view.html
 msgid "C64"
 msgstr ""
@@ -144,12 +158,48 @@ msgstr ""
 msgid "Changing it signs you out everywhere but here."
 msgstr ""
 
+#: templates/_signed-in/_writer/cameras/page.html
+msgid ""
+"Check the camera's date and time. If they are wrong, it refuses the "
+"certificate."
+msgstr ""
+
+#: templates/_signed-in/_writer/cameras/page.html
+msgid ""
+"Choose %{menu}, and type the six digits it shows here within five minutes."
+msgstr ""
+
 #: templates/sign/join.html
 msgid "Choose a password for your account. The invite works once."
 msgstr ""
 
+#: templates/_signed-in/_writer/cameras/page.html
+msgid ""
+"Choose what it sends with %{types}: raws, JPEGs and HEIFs are taken, and "
+"videos are not. To send everything as you take it, turn on %{auto}."
+msgstr ""
+
+#: templates/_signed-in/_writer/cameras/page.html
+msgid ""
+"Choose what it sends with %{types}: raws, JPEGs, HEIFs and videos are all "
+"taken. To send everything as you take it, turn on %{auto}."
+msgstr ""
+
+#: templates/_signed-in/_writer/cameras/page.html
+msgid ""
+"Connect the camera to Wi-Fi with %{menu}, and enter these for the network it "
+"is on. The camera remembers one for each network."
+msgstr ""
+
 #: templates/_signed-in/_writer/photos/$id/view.html
 msgid "Converted: this video couldn't be kept as recorded."
+msgstr ""
+
+#: templates/_signed-in/_writer/cameras/page.html
+msgid ""
+"Copy this certificate to a memory card, outside any folder, and load it in "
+"the camera with %{menu}. It lets the camera trust this server in Frame.io's "
+"place, and nothing else."
 msgstr ""
 
 #: templates/_signed-in/_writer/photos/$id/view.html
@@ -251,6 +301,14 @@ msgid ""
 "private."
 msgstr ""
 
+#: templates/_signed-in/_writer/cameras/-steps.html
+msgid "It accepted the certificate."
+msgstr ""
+
+#: templates/_signed-in/_writer/cameras/-steps.html
+msgid "It asked where Frame.io is, and was sent here."
+msgstr ""
+
 #: templates/macros.html
 msgid ""
 "It can't be read: it may be damaged, or of a kind this server doesn't know."
@@ -260,8 +318,22 @@ msgstr ""
 msgid "It couldn't be processed."
 msgstr ""
 
+#: templates/_signed-in/_writer/cameras/-steps.html
+msgid "It got a pairing code to show."
+msgstr ""
+
 #: templates/_signed-in/_writer/shares/$id/-list.html
 msgid "It has no link, so only you can see it."
+msgstr ""
+
+#: templates/_signed-in/_writer/cameras/-steps.html
+msgid "It is paired."
+msgstr ""
+
+#: templates/_signed-in/_writer/cameras/-steps.html
+msgid ""
+"It refused the certificate. Check its date and time and load the certificate "
+"again."
 msgstr ""
 
 #: templates/macros.html
@@ -290,6 +362,16 @@ msgstr ""
 msgid "No albums yet. Drop some photos in to start one."
 msgstr ""
 
+#: templates/_signed-in/_writer/cameras/-steps.html
+msgid "No camera has asked for this server yet."
+msgstr ""
+
+#: templates/_signed-in/_writer/cameras/-outcome.html
+msgid ""
+"No camera is showing that code. Codes last five minutes: get another one on "
+"the camera."
+msgstr ""
+
 #: templates/_signed-in/_writer/shares/$id/-list.html
 msgid "Not shared: only you can see it."
 msgstr ""
@@ -310,6 +392,10 @@ msgstr ""
 msgid "Only shared pages change. Downloads keep the original."
 msgstr ""
 
+#: templates/_signed-in/_writer/cameras/-steps.html
+msgid "Or try this one, which some cameras need"
+msgstr ""
+
 #: templates/macros.html
 msgid ""
 "Otherwise a copy in H.264, at the video's own size, is made to play and "
@@ -322,6 +408,10 @@ msgstr ""
 
 #: templates/albums/$id/-edited.html
 msgid "Out of this album. They stay in your library."
+msgstr ""
+
+#: templates/_signed-in/_writer/cameras/-outcome.html
+msgid "Paired with %{name}. The camera says so in a few seconds."
 msgstr ""
 
 #: templates/_signed-in/account/-outcome.html templates/sign/problem.html
@@ -446,8 +536,20 @@ msgstr ""
 msgid "The files are kept as they came."
 msgstr ""
 
+#: templates/_signed-in/_writer/cameras/-steps.html
+msgid ""
+"The first thing one does is ask the DNS server above where Frame.io is. If "
+"that never shows here, check the camera's network settings."
+msgstr ""
+
 #: templates/_signed-in/_writer/_admin/accounts/-problems.html
 msgid "The last admin can't be removed or made anything else."
+msgstr ""
+
+#: templates/_signed-in/_writer/cameras/page.html
+msgid ""
+"The names in capitals are a Fujifilm's, in its network and USB settings, "
+"under Frame.io Camera to Cloud."
 msgstr ""
 
 #: templates/_signed-in/account/-outcome.html
@@ -506,12 +608,30 @@ msgstr ""
 msgid "This video can't play here."
 msgstr ""
 
+#: templates/_signed-in/_writer/cameras/page.html
+msgid "Through an iPhone's personal hotspot:"
+msgstr ""
+
 #: templates/_signed-in/account/-outcome.html templates/sign/problem.html
 msgid "Too many tries. Wait a minute and try again."
 msgstr ""
 
+#: templates/_signed-in/_writer/cameras/-outcome.html
+msgid "Too many wrong codes. Wait a minute and try again."
+msgstr ""
+
+#: templates/_signed-in/_writer/cameras/-list.html
+msgid ""
+"Unpair this camera? It can send nothing more until it is paired again. The "
+"photos it sent stay."
+msgstr ""
+
 #: templates/_signed-in/_writer/_admin/accounts/-problems.html templates/sign/problem.html
 msgid "Usernames are 1 to 64 characters, without spaces."
+msgstr ""
+
+#: templates/_signed-in/_writer/cameras/page.html
+msgid "Wi-Fi that asks for a sign-in page doesn't work: use the hotspot there."
 msgstr ""
 
 #: templates/sign/problem.html
@@ -608,6 +728,10 @@ msgstr ""
 msgid "camera"
 msgstr ""
 
+#: templates/_signed-in/_writer/cameras/page.html templates/_signed-in/_writer/library/page.html
+msgid "cameras"
+msgstr ""
+
 #: templates/_signed-in/_writer/photos/$id/view.html
 msgid "caption"
 msgstr ""
@@ -676,6 +800,10 @@ msgstr ""
 msgid "download %{name} as it came"
 msgstr ""
 
+#: templates/_signed-in/_writer/cameras/page.html
+msgid "download the certificate"
+msgstr ""
+
 #: templates/_signed-in/_writer/photos/$id/view.html
 msgid "download without metadata"
 msgstr ""
@@ -720,6 +848,10 @@ msgstr ""
 msgid "hercules"
 msgstr ""
 
+#: templates/_signed-in/_writer/cameras/page.html
+msgid "how far it has got"
+msgstr ""
+
 #: templates/_signed-in/_writer/shares/$id/-list.html
 msgid "include metadata"
 msgstr ""
@@ -746,6 +878,10 @@ msgstr ""
 
 #: templates/_signed-in/_writer/shares/$id/-views.html
 msgid "last 30 days"
+msgstr ""
+
+#: templates/_signed-in/_writer/cameras/-list.html
+msgid "last sent %{file}"
 msgstr ""
 
 #: templates/_signed-in/_writer/photos/$id/view.html
@@ -840,6 +976,10 @@ msgstr ""
 msgid "nothing here"
 msgstr ""
 
+#: templates/_signed-in/_writer/cameras/-list.html
+msgid "nothing sent yet"
+msgstr ""
+
 #: templates/layout.html
 msgid "of %{total}"
 msgstr ""
@@ -890,6 +1030,14 @@ msgid_plural "other sites %{count}"
 msgstr[0] ""
 msgstr[1] ""
 
+#: templates/_signed-in/_writer/cameras/page.html
+msgid "pair"
+msgstr ""
+
+#: templates/_signed-in/_writer/cameras/page.html
+msgid "pairing code"
+msgstr ""
+
 #: templates/_signed-in/account/page.html templates/sign/join.html templates/sign/login.html templates/sign/setup.html
 msgid "password"
 msgstr ""
@@ -906,7 +1054,7 @@ msgstr ""
 msgid "pattern"
 msgstr ""
 
-#: templates/_signed-in/_writer/library/page.html templates/_signed-in/_writer/trash/page.html templates/layout.html
+#: templates/_signed-in/_writer/cameras/page.html templates/_signed-in/_writer/library/page.html templates/_signed-in/_writer/trash/page.html templates/layout.html
 msgid "photos"
 msgstr ""
 
@@ -988,6 +1136,10 @@ msgstr ""
 msgid "server"
 msgstr ""
 
+#: templates/_signed-in/_writer/cameras/page.html
+msgid "set a camera up"
+msgstr ""
+
 #: templates/sign/setup.html
 msgid "set up"
 msgstr ""
@@ -1054,6 +1206,16 @@ msgstr ""
 
 #: templates/_signed-in/_writer/shares/$id/-list.html
 msgid "the photo in Markdown"
+msgstr ""
+
+#: templates/_signed-in/_writer/cameras/page.html
+msgid ""
+"the router's address with another last number that nothing else uses, such "
+"as 230"
+msgstr ""
+
+#: templates/_signed-in/_writer/cameras/page.html
+msgid "the router's address, often 192.168.0.1 or 192.168.1.1"
 msgstr ""
 
 #: templates/layout.html
@@ -1222,6 +1384,11 @@ msgstr ""
 #: templates/_signed-in/_writer/library/page.html templates/albums/$id/-edited.html
 msgctxt "Button: start choosing photos"
 msgid "select"
+msgstr ""
+
+#: templates/_signed-in/_writer/cameras/-list.html
+msgctxt "Button: stop a camera sending photos"
+msgid "unpair"
 msgstr ""
 
 #: templates/_signed-in/_writer/library/page.html templates/_signed-in/_writer/trash/page.html templates/albums/$id/-edited.html

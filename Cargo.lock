@@ -855,6 +855,7 @@ dependencies = [
  "axum",
  "base64 0.23.1",
  "bytes",
+ "c2c",
  "comrak",
  "dither-effects",
  "fast_image_resize",

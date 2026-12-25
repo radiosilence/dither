@@ -1,0 +1,31 @@
+<ul id="cameras" class="rows compact mt-6">
+  {% for c in cameras %}
+    <li>
+      <span class="truncate text-strong">{{ c.name }}</span>
+      <span class="grow text-fine text-muted wrap-anywhere">
+        {%- if !c.refused.is_empty() -%}
+          {{
+              __("%{file} was not kept: %{why}")
+                  .with("file", c.file.as_str())
+                  .with("why", c.refused.as_str())
+          }}
+        {%- else if !c.file.is_empty() -%}
+          {{ __("last sent %{file}").with("file", c.file.as_str()) }}
+        {%- else -%}
+          {{ __("nothing sent yet") }}
+        {%- endif %} · {{ kit::Time::millis(c.seen_at).relative() }}
+      </span>
+      {{
+          kit::Button::quiet(__p("Button: stop a camera sending photos", "unpair"))
+              .id(format!("unpair-{}", c.id))
+              .post(Unpair::at(&c.id))
+              .confirm(
+                  __(
+                      "Unpair this camera? It can send nothing more until it is paired again. The photos it sent stay.",
+                  ),
+                  __p("Button: stop a camera sending photos", "unpair"),
+              )
+      }}
+    </li>
+  {% endfor %}
+</ul>

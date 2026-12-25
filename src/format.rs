@@ -166,6 +166,19 @@ impl Format {
         })
     }
 
+    /// What a file is likely to be by its name alone, before any of it is here; `None` for what is not taken.
+    pub fn expected(name: &str) -> Option<Self> {
+        let ext = extension(name);
+        let offered = |accept: &str| accept.split(',').any(|a| a.strip_prefix('.') == Some(&ext));
+        match ext.as_str() {
+            "xmp" => Some(Self::Xmp),
+            _ if offered(ACCEPT_VIDEO) => Some(Self::Mp4),
+            _ if DRAWN.contains(&ext.as_str()) => Some(Self::Jpeg),
+            _ if offered(ACCEPT) => Some(Self::Raw),
+            _ => None,
+        }
+    }
+
     /// How the database and a worker's job name it.
     pub fn name(self) -> &'static str {
         match self {

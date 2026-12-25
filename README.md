@@ -14,6 +14,7 @@ invite; there is no feed, no public sign-up, no ads and no tracking.
   unless whoever shares it says otherwise
 - Albums that list photos rather than hold them, so one photo can be in several
 - Uploads that resume after a dropped connection
+- Photos straight from a [camera that uploads by itself](#cameras-that-upload-by-themselves)
 - View counts that store nothing about visitors
 - A [desktop and iOS app](app/README.md) and a [JSON API](docs/api.md)
 
@@ -106,6 +107,28 @@ other would let a client choose its own address.
 Shared caches keep public files for ten minutes, so a photo can still be served for
 that long after it is deleted, its album made private or its link ended. Requests the CDN answers itself are
 missing from the view counts.
+
+### Cameras that upload by themselves
+
+A camera with Frame.io Camera to Cloud, such as Fujifilm's X-H2, can send its photos
+to dïther over Wi-Fi instead of to Frame.io. Set `CAMERA_IP` to the server's public
+IPv4 address, and the *cameras* page gives each person the certificate for their
+camera's memory card, the network settings to enter, and a field for the code that
+the camera shows.
+
+The camera asks the server for names, and is told that `api.frame.io` is there too.
+The server therefore needs two ports that a camera anywhere can reach: 53, over UDP
+and TCP, and 443. The name server answers for `api.frame.io` alone.
+
+Port 443 is usually a reverse proxy's already. Have it pass on TLS for the server name
+`api.frame.io` without ending it, since only dïther has the certificate, to
+`CAMERA_ADDR` with a PROXY protocol header (version 2), and set
+`CAMERA_PROXY_PROTOCOL=on`. The name server can listen elsewhere with
+`CAMERA_DNS_ADDR`, but cameras always ask on port 53.
+
+The certificates are made at first start and kept in `STATE_DIR/cameras`, not in the
+bucket. If that directory is lost, every camera needs the new certificate and has to be
+paired again.
 
 ## What happens to an upload
 
@@ -248,6 +271,9 @@ Set through environment variables. A missing or malformed value stops startup.
 | `MAX_VIDEO_BYTES`, `MAX_VIDEO_SECONDS` | 1 000 000 000, 1800 | Per video. |
 | `VIDEO` | `auto` | `auto` takes videos when ffmpeg and ffprobe run, `on` fails startup without them, `off` takes none. HEIC and AVIF are kept whatever it says, and shown when a worker has ffmpeg. |
 | `FFMPEG`, `FFPROBE` | `ffmpeg`, `ffprobe` | By path or on `PATH`. The image sets both. |
+| `CAMERA_IP` | none | The public IPv4 address of this server. Answers [cameras that upload by themselves](#cameras-that-upload-by-themselves). |
+| `CAMERA_ADDR`, `CAMERA_DNS_ADDR` | `0.0.0.0:443`, `0.0.0.0:53` | Where cameras are answered over TLS, and where they ask for names. |
+| `CAMERA_PROXY_PROTOCOL` | `off` | `on` when `CAMERA_ADDR` is behind a proxy that sends the PROXY protocol, version 2. A connection without its header is then refused. |
 | `WORKER_ADDR` | `127.0.0.1:8081` | Where the web process serves the worker API. Anything but loopback requires `WORKER_TOKEN`. |
 | `WORKER_TOKEN` | none | Shared by the web process and its workers. |
 | `QUEUE_URL` | `http://127.0.0.1:8081` | Where a worker reaches the worker API. |

@@ -18,6 +18,7 @@ matter are:
 | `albums`, `album_photos` | Albums and what they list, in order. |
 | `shares` | An address anyone can open, for one album or one photo. |
 | `cameras`, `imports` | What a photo was taken with, and the act that brought it in. |
+| `paired_cameras` | The cameras that send photos by themselves, each with the account that paired it. |
 | `jobs` | What the workers have to do. |
 | `deletions` | What has gone, for a client that was away. |
 
@@ -231,6 +232,12 @@ the account signed in from in the last week.
 
 **A file is acknowledged once the host has it.** Parts arrive in any order and are kept on disk, so a restart loses none. The last part's answer waits for the file to be taken, and a failure there has the camera send that part again. Taking a file is a task of its own, so a camera that hangs up does not stop it half way, and the note that it was taken means that a part sent again is not a second file.
 
+**What a camera sends is an upload like any other**, sent as whoever paired it and only while that account may write to the library (`src/cameras.rs`, `db::cameras`). It has no browser to group its files, so a file joins the last photo of the same import whose name differs only in the extension, unless that photo has a file of that very name: cameras use their names again. An import ends when a camera has sent nothing for twelve hours. A file dïther does not take is refused as it is offered; one that turns out not to be a photo is acknowledged and dropped, since the camera would send it for ever, and the Cameras page says so.
+
+**The certificates are in the state directory**, made at first start, and not in the database, whose copies in the bucket must not be enough to speak as the server.
+
+**It can stand behind a proxy** that passes TLS on by the name asked for. The PROXY protocol's header then says where the camera is, which the limits below go by, and a connection without one is closed.
+
 **Its port is open to anyone**, since a camera away from home comes from any address. Connections are counted by address and in all, one that says nothing for a minute is closed, and an address has five codes in use at most. A code pairs one camera once. What the host is told of a request it does not know has any key taken out.
 
 ## Picture effects
@@ -361,6 +368,8 @@ and is alone in being read, drawn and sent when that changes, at most every
 |         | `Usage`    | `usage`          | `Albums`, `Usage`                                      | the usage        |
 | Library | `Days`     | `days`           | `Library`: which photos there are, or their order      | the photos shown |
 | Trash   | `Grid`     | `grid`           | `Library`                                              | what is in it    |
+| Cameras | `List`     | `cameras`        | `Cameras`: which are paired, and what each last sent   | the cameras      |
+|         | `Steps`    | `steps`          | `CameraSteps`; an admin's page only                    | the last steps, in memory |
 | Album   | the page   |                  | `Album`: the title, settings, cover and shares         | the album        |
 |         | `Summary`  | `summary`        | `Holds`: how many photos, what they take, hearts       | the album        |
 |         | `Foot`     | `foot`           | `Holds`                                                | the album        |

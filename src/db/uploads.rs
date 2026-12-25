@@ -108,6 +108,120 @@ pub enum Recorded {
     Alone,
 }
 
+/// [`Db::begin_uploads`], as part of a write.
+pub(super) fn begin_batch(
+    w: &mut Write,
+    who: i64,
+    library: &str,
+    batch: Batch,
+) -> Result<std::result::Result<Vec<Upload>, Refused>> {
+    if !w.may(who, library)? {
+        return Ok(Err(Refused::NotFound));
+    }
+    let start = match &batch.album {
+        Some(album) => {
+            let there = w
+                .prepare_cached("SELECT 1 FROM albums WHERE id = ?1 AND library = ?2")?
+                .exists([album, library])?;
+            if !there {
+                return Ok(Err(Refused::NotFound));
+            }
+            albums::reserve(w, library, album, batch.files.len())?
+        }
+        None => 0,
+    };
+    let import = match &batch.import {
+        Some(id) => {
+            let there = w
+                .prepare_cached(
+                    "SELECT 1 FROM imports WHERE id = ?1 AND library = ?2 AND account = ?3",
+                )?
+                .exists(params![id, library, who])?;
+            if !there {
+                return Ok(Err(Refused::NotFound));
+            }
+            id.clone()
+        }
+        None => {
+            let id = crate::id::new();
+            let n = w.change(library)?;
+            w.execute(
+                "INSERT INTO imports (id, library, account, source, began_at, change) \
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                params![id, library, who, batch.source, now(), n],
+            )?;
+            id
+        }
+    };
+    // Cameras use the same names again, so only files of one folder belong together by theirs, and two of the
+    // very same name do not.
+    let mut groups: HashMap<(String, String), (String, HashSet<String>)> = HashMap::new();
+    let created_at = now();
+    let mut uploads = Vec::with_capacity(batch.files.len());
+    for (i, file) in batch.files.into_iter().enumerate() {
+        let photo = match file.photo {
+            Some(id) => {
+                let elsewhere = w
+                    .prepare_cached("SELECT 1 FROM photos WHERE id = ?1 AND library <> ?2")?
+                    .exists([id.as_str(), library])?;
+                if elsewhere || !crate::id::valid(&id) {
+                    return Ok(Err(Refused::BadPhoto));
+                }
+                id
+            }
+            None => {
+                let name = file.name.to_lowercase();
+                let group = (file.folder.clone(), stem(&name).to_string());
+                let (photo, names) = groups.entry(group).or_default();
+                if photo.is_empty() || names.contains(&name) {
+                    *photo = crate::id::new();
+                    names.clear();
+                }
+                names.insert(name);
+                photo.clone()
+            }
+        };
+        let upload = Upload {
+            id: crate::id::new(),
+            library: library.to_string(),
+            account: who,
+            import: import.clone(),
+            photo,
+            album: batch.album.clone(),
+            position: start + i as i64,
+            name: file.name,
+            folder: file.folder,
+            size: file.size,
+            received: 0,
+            file: None,
+            error: None,
+            created_at,
+            as_recorded: batch.as_recorded,
+        };
+        w.prepare_cached(
+            "INSERT INTO uploads (id, library, account, import, photo, album, position, name, folder, \
+               size, as_recorded, created_at) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
+        )?
+        .execute(params![
+            upload.id,
+            upload.library,
+            who,
+            upload.import,
+            upload.photo,
+            upload.album,
+            upload.position,
+            upload.name,
+            upload.folder,
+            upload.size as i64,
+            upload.as_recorded,
+            created_at
+        ])?;
+        uploads.push(upload);
+    }
+    Ok(Ok(uploads))
+}
+
 impl Db {
     /// One upload per file, to be listed at the end of the album, if there is one, in the order given.
     pub async fn begin_uploads(
@@ -117,114 +231,8 @@ impl Db {
         batch: Batch,
     ) -> Result<std::result::Result<Vec<Upload>, Refused>> {
         let library = library.to_string();
-        self.write(move |w| {
-            if !w.may(who, &library)? {
-                return Ok(Err(Refused::NotFound));
-            }
-            let start = match &batch.album {
-                Some(album) => {
-                    let there = w
-                        .prepare_cached("SELECT 1 FROM albums WHERE id = ?1 AND library = ?2")?
-                        .exists([album, &library])?;
-                    if !there {
-                        return Ok(Err(Refused::NotFound));
-                    }
-                    albums::reserve(w, &library, album, batch.files.len())?
-                }
-                None => 0,
-            };
-            let import = match &batch.import {
-                Some(id) => {
-                    let there = w
-                        .prepare_cached(
-                            "SELECT 1 FROM imports WHERE id = ?1 AND library = ?2 AND account = ?3",
-                        )?
-                        .exists(params![id, library, who])?;
-                    if !there {
-                        return Ok(Err(Refused::NotFound));
-                    }
-                    id.clone()
-                }
-                None => {
-                    let id = crate::id::new();
-                    let n = w.change(&library)?;
-                    w.execute(
-                        "INSERT INTO imports (id, library, account, source, began_at, change) \
-                         VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-                        params![id, library, who, batch.source, now(), n],
-                    )?;
-                    id
-                }
-            };
-            // Cameras use the same names again, so only files of one folder belong together by theirs, and two of the
-            // very same name do not.
-            let mut groups: HashMap<(String, String), (String, HashSet<String>)> = HashMap::new();
-            let created_at = now();
-            let mut uploads = Vec::with_capacity(batch.files.len());
-            for (i, file) in batch.files.into_iter().enumerate() {
-                let photo = match file.photo {
-                    Some(id) => {
-                        let elsewhere = w
-                            .prepare_cached("SELECT 1 FROM photos WHERE id = ?1 AND library <> ?2")?
-                            .exists([&id, &library])?;
-                        if elsewhere || !crate::id::valid(&id) {
-                            return Ok(Err(Refused::BadPhoto));
-                        }
-                        id
-                    }
-                    None => {
-                        let name = file.name.to_lowercase();
-                        let group = (file.folder.clone(), stem(&name).to_string());
-                        let (photo, names) = groups.entry(group).or_default();
-                        if photo.is_empty() || names.contains(&name) {
-                            *photo = crate::id::new();
-                            names.clear();
-                        }
-                        names.insert(name);
-                        photo.clone()
-                    }
-                };
-                let upload = Upload {
-                    id: crate::id::new(),
-                    library: library.clone(),
-                    account: who,
-                    import: import.clone(),
-                    photo,
-                    album: batch.album.clone(),
-                    position: start + i as i64,
-                    name: file.name,
-                    folder: file.folder,
-                    size: file.size,
-                    received: 0,
-                    file: None,
-                    error: None,
-                    created_at,
-                    as_recorded: batch.as_recorded,
-                };
-                w.prepare_cached(
-                    "INSERT INTO uploads (id, library, account, import, photo, album, position, name, folder, \
-                       size, as_recorded, created_at) \
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
-                )?
-                .execute(params![
-                    upload.id,
-                    upload.library,
-                    who,
-                    upload.import,
-                    upload.photo,
-                    upload.album,
-                    upload.position,
-                    upload.name,
-                    upload.folder,
-                    upload.size as i64,
-                    upload.as_recorded,
-                    created_at
-                ])?;
-                uploads.push(upload);
-            }
-            Ok(Ok(uploads))
-        })
-        .await
+        self.write(move |w| begin_batch(w, who, &library, batch))
+            .await
     }
 
     /// Upload `id`, if it is `who`'s.

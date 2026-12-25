@@ -110,8 +110,9 @@ pub enum Step {
     Asked { name: String, answered: bool },
     /// It ended the connection rather than trust the certificate, or could not agree on how to speak.
     Refused { why: String },
-    /// It accepted the certificate.
-    Trusted,
+    /// It accepted the certificate. Whether it said which name it came for, which a proxy that sorts connections by
+    /// that needs.
+    Trusted { named: bool },
     /// It asked for a code to show.
     Code { code: String, client: String },
     /// It has its key.

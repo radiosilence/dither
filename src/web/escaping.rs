@@ -1,6 +1,7 @@
 //! Every page, whole, in place and sent again, and every region a page reads, drawn with markup-shaped text in every field a person controls: an
 //! album's title and description, a photo's caption, the name it was uploaded
-//! under and what its file says of the camera, and a username. Each answer must carry that text escaped
+//! under and what its file says of the camera, a username, and what a camera
+//! that sends photos by itself calls itself and them. Each answer must carry that text escaped
 //! exactly once, and no markup of the templates' own may come out escaped:
 //! that is a fragment spliced in as text, which shows a page of raw HTML.
 //!
@@ -13,10 +14,11 @@ use axum::body::Body;
 use axum::http::{Request, StatusCode, header};
 use serde_json::json;
 
-use super::fixture::{App, app, jpeg, photo_id};
+use super::fixture::{App, jpeg, photo_id};
 use super::paths;
 use super::routes::_signed_in::_writer::_admin::accounts::Accounts;
 use super::routes::_signed_in::_writer::albums::id::Cover;
+use super::routes::_signed_in::_writer::cameras::{Cameras, Pair};
 use super::routes::_signed_in::_writer::library::Library;
 use super::routes::_signed_in::_writer::photos::id::Open;
 use super::routes::_signed_in::_writer::photos::id::shares::SharePhoto;
@@ -25,6 +27,7 @@ use super::routes::_signed_in::_writer::trash::Trash;
 use super::routes::_signed_in::account::Account;
 use super::routes::albums::id::Album;
 use super::routes::index::Albums;
+use super::tests::cameras::{Camera, app_for_cameras};
 use crate::auth::cookie::SESSION_COOKIE;
 use crate::db::Target;
 use crate::details::tests::{Value, block};
@@ -109,7 +112,7 @@ impl App {
 
 #[tokio::test]
 async fn markup_from_people_is_escaped_once_everywhere() {
-    let mut app = app().await;
+    let mut app = app_for_cameras().await;
     let admin = app.cookie.clone();
     // The person whose albums these are, named with markup.
     let owner = app.session(NAME).await;
@@ -135,6 +138,23 @@ async fn markup_from_people_is_escaped_once_everywhere() {
         .await;
     app.post("/api/photos/trash", json!({ "ids": [binned] }))
         .await;
+    let code = Camera::new(&app).await.code(HOSTILE).await;
+    let code = [("code", code.as_str())];
+    let paired = app
+        .submit(&Pair::at().to_string(), &code, Some(&owner))
+        .await;
+    let db = &app.state.db;
+    let who = db.account_named(NAME).await.unwrap().unwrap().id;
+    let library: String = db
+        .run(move |c| {
+            let theirs = "SELECT library FROM members WHERE account = ?1";
+            c.query_row(theirs, [who], |r| r.get(0))
+        })
+        .await
+        .unwrap();
+    let camera = db.paired_cameras(who, &library).await.unwrap().remove(0);
+    let sent = db.camera_sent(&camera.id, HOSTILE, HOSTILE).await;
+    sent.unwrap();
     // A second album, for the move dialog to offer.
     app.post("/api/albums", json!({ "title": HOSTILE })).await;
 
@@ -160,6 +180,13 @@ async fn markup_from_people_is_escaped_once_everywhere() {
         }
     };
 
+    check(
+        "pairing a camera",
+        paired.status,
+        &paired.text(),
+        &[HOSTILE],
+    );
+    let cameras = Cameras::at().to_string();
     let (albums_page, account_page, accounts_page) = (
         Albums::at().to_string(),
         Account::at().to_string(),
@@ -168,11 +195,12 @@ async fn markup_from_people_is_escaped_once_everywhere() {
     let album_page = Album::at(&album).to_string();
     let (library, trash) = (Library::at().to_string(), Trash::at().to_string());
     // Each signed-in page, as whom, and what it must show.
-    let pages: [(&str, &str, &[&str]); 6] = [
+    let pages: [(&str, &str, &[&str]); 7] = [
         (&albums_page, &owner, &[HOSTILE, NAME]),
         (&album_page, &owner, &[HOSTILE, NAME]),
         (&library, &owner, &[HOSTILE, NAME]),
         (&trash, &owner, &[HOSTILE, NAME]),
+        (&cameras, &owner, &[HOSTILE, NAME]),
         (&account_page, &owner, &[NAME]),
         (&accounts_page, &admin, &[NAME]),
     ];
@@ -187,7 +215,7 @@ async fn markup_from_people_is_escaped_once_everywhere() {
             );
         }
     }
-    for uri in [&albums_page, &album_page, &library, &trash] {
+    for uri in [&albums_page, &album_page, &library, &trash, &cameras] {
         let (status, text) = reopened(&app, uri, &owner).await;
         check(
             &format!("{uri} (sent again)"),
@@ -213,8 +241,6 @@ async fn markup_from_people_is_escaped_once_everywhere() {
         check(&uri, status, &text, shows);
     }
     // What anyone with a link sees, of a photo given with its files' names.
-    let db = &app.state.db;
-    let who = db.account_named(NAME).await.unwrap().unwrap().id;
     let listed = db.album(who, &album).await.unwrap().unwrap().share.unwrap();
     let target = Target::Photo(photo.clone());
     let link = db.create_share(who, target, true, true).await;

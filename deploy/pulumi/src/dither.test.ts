@@ -63,6 +63,13 @@ describe("environment", () => {
     expect(env(base).WORKER_ADDR).toBe("0.0.0.0:8081");
   });
 
+  it("answers cameras only when given the address they reach", () => {
+    expect(Object.keys(env(base)).some((k) => k.startsWith("CAMERA"))).toBe(false);
+    const e = env({ ...base, cameras: { address: "192.0.2.1" } });
+    expect(e.CAMERA_IP).toBe("192.0.2.1");
+    expect(e.CAMERA_PROXY_PROTOCOL).toBe("on");
+  });
+
   it("gives the worker the disk's floor, which ffmpeg's files may not breach", () => {
     const w = Object.fromEntries(
       workerEnvironment({ name: "lady", queue: "http://q:8081", token: "t", minFreeBytes: 1024 }).map((e) => [

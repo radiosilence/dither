@@ -41,6 +41,7 @@ pub use rusqlite::Result;
 
 mod accounts;
 mod albums;
+mod cameras;
 mod files;
 mod jobs;
 mod libraries;
@@ -53,6 +54,7 @@ mod uploads;
 mod views;
 
 pub use albums::*;
+pub use cameras::*;
 pub use files::*;
 pub use jobs::*;
 pub use libraries::*;
@@ -75,6 +77,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../../migrations/0012_dot_size.sql"),
     include_str!("../../migrations/0013_looks.sql"),
     include_str!("../../migrations/0014_library.sql"),
+    include_str!("../../migrations/0015_paired_cameras.sql"),
 ];
 
 /// Idle connections kept: more than the service's usual concurrency, so the

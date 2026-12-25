@@ -80,9 +80,9 @@ async fn server() -> Server {
     let at = listener.local_addr().unwrap();
     {
         let receiver = receiver.clone();
-        tokio::spawn(
-            async move { tls::serve(receiver, listener, &made.certificate, &made.key).await },
-        );
+        tokio::spawn(async move {
+            tls::serve(receiver, listener, false, &made.certificate, &made.key).await
+        });
     }
     Server {
         receiver,
@@ -249,7 +249,7 @@ async fn a_camera_pairs_and_its_files_arrive_byte_for_byte() {
     let steps = host.steps.lock().unwrap();
     let taken = |s: &&Step| matches!(s, Step::Taken { name, size } if name == "DSCF0001.RAF" && *size == bytes.len() as u64);
     assert_eq!(steps.iter().filter(taken).count(), 1);
-    assert!(steps.contains(&Step::Trusted));
+    assert!(steps.contains(&Step::Trusted { named: true }));
 }
 
 #[tokio::test]
