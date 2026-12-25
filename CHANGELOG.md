@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.30.0
+
+### Added
+
+- **Photos belong to a library.** They are uploaded to it with or without an album, shown by date on their own page, and can be in several albums while being stored once. The files of one photo (a raw, the JPEG taken with it and the `.xmp` beside them) stay together.
+- **Several links to an album, and links to single photos.** Each can be ended by itself, and can include the photos' metadata or offer the original files. Neither is on unless asked for.
+- **Raws and HEIC.** A raw is shown by the picture its camera put in it. The viewer says when, where and with what each photo was taken, and downloads every file as it was uploaded.
+- **A trash.** Deleted photos can be put back for 30 days, and deleting an album leaves its photos in the library.
+- **Export photos for an editor.** The app writes an album, or the photos you pick, to a folder as they arrived: each raw with its JPEG and its latest `.xmp`. Exporting again adds what is missing and leaves an `.xmp` that has been changed there, or overwrites it if Settings says so.
+
+### Changed
+
+- **A new database and API.** Upgrading deletes every album and picture on the server and keeps the accounts. The app and the server need updating together. The change feed says what changed since any earlier point, so a client need not read everything again.
+- **Uploads are kept as they came.** Metadata is no longer taken out of what is stored, only out of the copies that links serve. The app sends originals too, and converts videos first only when set to.
+
 ## 0.29.1
 
 ### Changed
