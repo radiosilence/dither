@@ -150,7 +150,7 @@ jobs:
             printf '%s\n' "$files" | sed 's/^/  /'
             # Anything cargo compiles or that decides how. The server embeds
             # its templates and assets, so they are Rust too.
-            touches '^(src|templates|assets|browser|app/effects|migrations|locales)/|^build\.rs$|^Cargo\.(toml|lock)$|^\.cargo/|^rust-toolchain'"$github" || rust=false
+            touches '^(src|crates|templates|assets|browser|app/effects|migrations|locales)/|^build\.rs$|^Cargo\.(toml|lock)$|^\.cargo/|^rust-toolchain'"$github" || rust=false
             # The compiled stylesheet: its sources, everything Tailwind reads
             # class names from, the output itself, the recipe and tool pins
             # that build it, and Cargo.lock, which names the koan-kit-web
