@@ -17,9 +17,9 @@ use std::time::Duration;
 use koan_kit::app::*;
 use koan_kit::components::sheet::{self, Layer};
 use koan_kit::components::{
-    Banner, BlurHeader, Clear, DropTarget as _, Elastic, PageStack, Refresh, Stacked, Toolbar,
-    ToolbarButton, ToolbarTitle, bar_inset, draws_decorations, landed, moves_window, page_shown,
-    system_insets, window_buttons,
+    Banner, BlurHeader, Clear, DropTarget as _, Elastic, PageBehind, PageStack, Refresh, Stacked,
+    Toolbar, ToolbarButton, ToolbarTitle, bar_inset, draws_decorations, landed, moves_window,
+    page_shown, system_insets, window_buttons,
 };
 use koan_kit::theme::wash::{Wash, WindowWash};
 use koan_kit::theme::{Icon, KoanTheme, Look, Tone};
@@ -473,7 +473,9 @@ impl Render for Shell {
         let under = (library.signed_in() && self.stack.shows_under())
             .then(|| self.history.iter().rev().nth(1))
             .flatten()
-            .map(|(_, showing)| view(showing, self).into_any_element());
+            .map(|(route, showing)| {
+                PageBehind::new(key(route), view(showing, self)).into_any_element()
+            });
         let writes = library.signed_in() && library.writes();
         let problem = library
             .signed_in()
