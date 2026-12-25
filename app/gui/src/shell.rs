@@ -14,6 +14,7 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
+use dither_client::upload::within;
 use koan_kit::app::*;
 use koan_kit::components::sheet::{self, Layer};
 use koan_kit::components::{
@@ -32,6 +33,7 @@ use crate::library::{Library, library};
 use crate::pictures::pictures;
 use crate::settings::SettingsPage;
 use crate::sign_in::SignInPage;
+use crate::work::blocking;
 
 /// Where the window is.
 #[derive(Clone, Debug, PartialEq)]
@@ -340,15 +342,26 @@ impl Shell {
         self.wash.update(cx, |wash, cx| wash.set_sleeve(sleeve, cx));
     }
 
-    /// Files dropped on the window: to the album showing, or to a new album
-    /// opened for them.
+    /// Files dropped on the window, and those in folders dropped on it: to the
+    /// album showing, or to a new album opened for them.
     fn dropped(&mut self, paths: Vec<PathBuf>, cx: &mut Context<Self>) {
-        let files: Vec<PathBuf> = paths.into_iter().filter(|p| p.is_file()).collect();
-        if files.is_empty() || !self.library.read(cx).writes() {
+        if !self.library.read(cx).writes() {
             return;
         }
         landed(cx);
-        match self.route() {
+        let route = self.route();
+        cx.spawn(async move |this, cx| {
+            let files = blocking(move || within(paths)).await.unwrap_or_default();
+            if !files.is_empty() {
+                this.update(cx, |shell, cx| shell.take(route, files, cx))
+                    .ok();
+            }
+        })
+        .detach();
+    }
+
+    fn take(&mut self, route: Route, files: Vec<PathBuf>, cx: &mut Context<Self>) {
+        match route {
             Route::Album(id) | Route::Image { album: id, .. } => {
                 self.library
                     .update(cx, |lib, cx| lib.upload(&id, files, cx));

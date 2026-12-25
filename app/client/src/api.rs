@@ -6,6 +6,7 @@
 //! album's `href`, `add`, `reorder`; `/api/me`'s `links`): the app formats
 //! none but `/api/session` and `/api/me`.
 
+use std::collections::HashMap;
 use std::io::Read;
 use std::time::Duration;
 
@@ -112,8 +113,12 @@ pub struct Links {
     /// Where files are declared, into an album or none.
     pub uploads: String,
     pub albums: String,
+    /// Where it is asked which files the library has.
+    pub known: String,
     pub trash: String,
     pub changes: String,
+    /// Where it is said whether the library is shown on maps.
+    pub maps: String,
     pub session: String,
     pub renew: String,
 }
@@ -226,7 +231,137 @@ impl Photo {
     }
 }
 
-#[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq, Serialize)]
+/// Where a photo was taken: in degrees, and metres above the sea.
+#[derive(Debug, Clone, Copy, Default, Deserialize, PartialEq, Serialize)]
+#[serde(default)]
+pub struct Place {
+    pub latitude: f64,
+    pub longitude: f64,
+    pub altitude: Option<f64>,
+}
+
+impl Place {
+    /// As maps and their searches take it.
+    pub fn reading(&self) -> String {
+        format!("{:.5}, {:.5}", self.latitude, self.longitude)
+    }
+
+    /// The same place on maps with more to them, by name: the server's (`maps::elsewhere`).
+    pub fn elsewhere(&self) -> [(&'static str, String); 3] {
+        let Place {
+            latitude,
+            longitude,
+            ..
+        } = self;
+        let at = format!("{latitude:.6},{longitude:.6}");
+        [
+            (
+                "Apple Maps",
+                format!("https://maps.apple.com/?ll={at}&q={at}"),
+            ),
+            (
+                "Google Maps",
+                format!("https://www.google.com/maps/search/?api=1&query={at}"),
+            ),
+            (
+                "OpenStreetMap",
+                format!(
+                    "https://www.openstreetmap.org/?mlat={latitude:.6}&mlon={longitude:.6}#map=17/{latitude:.6}/{longitude:.6}"
+                ),
+            ),
+        ]
+    }
+}
+
+/// What a photo's files say of it: the camera's, and the sidecar's over them.
+#[derive(Debug, Clone, Default, Deserialize, PartialEq, Serialize)]
+#[serde(default)]
+pub struct Details {
+    /// `2023-11-14T22:14:10`, where it was taken.
+    pub taken: Option<String>,
+    pub make: Option<String>,
+    pub model: Option<String>,
+    pub lens: Option<String>,
+    pub focal_length: Option<f64>,
+    pub aperture: Option<f64>,
+    /// In seconds.
+    pub exposure: Option<f64>,
+    pub iso: Option<u32>,
+    pub place: Option<Place>,
+    pub rating: Option<i8>,
+    pub label: Option<String>,
+    pub keywords: Vec<String>,
+    pub title: Option<String>,
+    pub caption: Option<String>,
+}
+
+impl Details {
+    /// What there is to say, each under its name, as dither's pages word it.
+    pub fn facts(&self) -> Vec<(&'static str, String)> {
+        let text = |t: &Option<String>| t.clone().unwrap_or_default();
+        let settings = [
+            self.focal_length.map(|mm| format!("{} mm", short(mm))),
+            self.aperture.map(|f| format!("f/{}", short(f))),
+            self.exposure.map(exposure),
+            self.iso.map(|iso| format!("ISO {iso}")),
+        ];
+        let settings: Vec<String> = settings.into_iter().flatten().collect();
+        [
+            ("taken", self.when()),
+            ("camera", self.camera()),
+            ("lens", text(&self.lens)),
+            ("settings", settings.join(" · ")),
+            ("title", text(&self.title)),
+            ("description", text(&self.caption)),
+            ("label", text(&self.label)),
+            ("keywords", self.keywords.join(", ")),
+        ]
+        .into_iter()
+        .filter(|(_, value)| !value.is_empty())
+        .collect()
+    }
+
+    /// An editor's rating in stars, when it gave any.
+    pub fn stars(&self) -> Option<u8> {
+        self.rating
+            .and_then(|stars| u8::try_from(stars).ok())
+            .filter(|stars| (1..=5).contains(stars))
+    }
+
+    fn when(&self) -> String {
+        let to_the_minute = self.taken.as_deref().and_then(|t| t.get(..16));
+        to_the_minute.unwrap_or_default().replace('T', " ")
+    }
+
+    /// Some cameras say who made them in the model too: `NIKON Z 6`, by `NIKON CORPORATION`.
+    fn camera(&self) -> String {
+        let make = self.make.as_deref().unwrap_or_default();
+        let model = self.model.as_deref().unwrap_or_default();
+        let maker = make.split_whitespace().next().unwrap_or_default();
+        if model.to_lowercase().starts_with(&maker.to_lowercase()) {
+            model.into()
+        } else {
+            format!("{make} {model}").trim().into()
+        }
+    }
+}
+
+/// `2.8`, and `35` rather than `35.0`.
+fn short(n: f64) -> String {
+    let text = format!("{n:.1}");
+    text.strip_suffix(".0").map_or(text.clone(), str::to_string)
+}
+
+/// An exposure as cameras write it: `1/250 s`, or `2.5 s`.
+fn exposure(seconds: f64) -> String {
+    if seconds > 0.0 && seconds < 0.3 {
+        format!("1/{:.0} s", 1.0 / seconds)
+    } else {
+        format!("{} s", short(seconds))
+    }
+}
+
+#[derive(Debug, Clone, Default, Deserialize, PartialEq, Serialize)]
 #[serde(default)]
 pub struct Photo {
     pub id: String,
@@ -272,6 +407,7 @@ pub struct Photo {
     pub clean: Option<String>,
     /// How it is given to others; `None` where no link reaches it.
     pub links: Option<ShareLinks>,
+    pub details: Details,
 }
 
 impl Photo {
@@ -327,7 +463,7 @@ pub struct Views {
     pub referrers: Vec<(String, u64)>,
 }
 
-#[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Default, Deserialize, PartialEq, Serialize)]
 #[serde(default)]
 pub struct AlbumDetail {
     pub album: Album,
@@ -345,12 +481,36 @@ impl AlbumDetail {
     }
 }
 
-#[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Default, Deserialize, PartialEq, Serialize)]
 #[serde(default)]
 pub struct PhotoDetail {
     pub photo: Photo,
     pub files: Vec<PhotoFile>,
     pub views: Views,
+    /// Where it was taken, when its files say and the library is shown on maps.
+    pub map: Option<Map>,
+}
+
+/// A map to draw, with the place in the middle of it.
+#[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(default)]
+pub struct Map {
+    pub width: u32,
+    pub height: u32,
+    /// The side of a piece, which has twice as many pixels.
+    pub side: u32,
+    pub pieces: Vec<MapPiece>,
+    /// What is said wherever it is shown.
+    pub credit: String,
+}
+
+/// A square of a map, and where it goes on it.
+#[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(default)]
+pub struct MapPiece {
+    pub href: String,
+    pub left: i32,
+    pub top: i32,
 }
 
 impl PhotoDetail {
@@ -442,6 +602,13 @@ struct Ids {
     ids: Vec<String>,
 }
 
+#[derive(Debug, Clone, Default, Deserialize)]
+#[cfg_attr(test, derive(Serialize))]
+#[serde(default)]
+struct Known {
+    known: HashMap<String, String>,
+}
+
 /// A file declared in a batch: what `begin` is told of it.
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 pub struct Declared {
@@ -451,8 +618,16 @@ pub struct Declared {
     #[serde(rename = "type")]
     pub mime: String,
     /// The photo it is a file of, by an id made here: a raw, its JPEG and
-    /// their `.xmp` are declared one at a time and are one photo.
-    pub photo: String,
+    /// their `.xmp` are declared one at a time and are one photo. `None`
+    /// leaves a sidecar for the server to find the photo of, by its name.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub photo: Option<String>,
+    /// It is a new version of that photo, to be shown from then on.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub edited: bool,
+    /// In hex, for the server to say that it has it already.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sha256: Option<String>,
 }
 
 /// Where declared files go, and how.
@@ -471,6 +646,11 @@ pub struct Into {
 #[serde(default)]
 pub struct Begun {
     pub id: String,
+    /// The photo it will be a file of, which is another than was declared
+    /// where the server has a file of these bytes.
+    pub photo: String,
+    /// The server has it already: there is nothing to send.
+    pub known: bool,
     /// Where its chunks go, its state is read, and it is cancelled.
     pub url: String,
     pub finish: String,
@@ -830,6 +1010,26 @@ impl Client {
         )
     }
 
+    /// The photos that files the library has are of, by the SHA-256 of each
+    /// in hex.
+    pub fn known(&self, me: &Me, sha256: &[String]) -> Result<HashMap<String, String>> {
+        let known: Known = self.write(
+            reqwest::Method::POST,
+            &me.links.known,
+            &serde_json::json!({ "sha256": sha256 }),
+        )?;
+        Ok(known.known)
+    }
+
+    /// Show the library's photos on maps, or no longer.
+    pub fn set_maps(&self, me: &Me, on: bool) -> Result<()> {
+        self.act(
+            reqwest::Method::PUT,
+            &me.links.maps,
+            Some(&serde_json::json!({ "on": on })),
+        )
+    }
+
     pub fn set_effect(&self, url: &str, look: Look) -> Result<()> {
         self.act(reqwest::Method::POST, url, Some(&look))
     }
@@ -1138,11 +1338,37 @@ mod tests {
         agrees::<NewAlbum>("made-album", &[]);
         agrees::<Share>("share", &[]);
         agrees::<Ids>("ids", &[]);
+        agrees::<Known>("known", &[]);
         agrees::<Batch>("begun", &[]);
         agrees::<UploadState>("upload-status", &[]);
         agrees::<FinishAnswer>("finished", &[".received", ".error"]);
         agrees::<FinishAnswer>("incomplete", &[".photo"]);
         agrees::<crate::changes::Change>("change", &[]);
+    }
+
+    #[test]
+    fn details_read_as_dithers_pages_write_them() {
+        let details = Details {
+            taken: Some("2026-05-01T12:34:56".into()),
+            make: Some("NIKON CORPORATION".into()),
+            model: Some("NIKON Z 6".into()),
+            focal_length: Some(35.0),
+            aperture: Some(2.8),
+            exposure: Some(0.004),
+            iso: Some(400),
+            rating: Some(-1),
+            ..Details::default()
+        };
+        assert_eq!(
+            details.facts(),
+            [
+                ("taken", "2026-05-01 12:34".to_string()),
+                ("camera", "NIKON Z 6".to_string()),
+                ("settings", "35 mm · f/2.8 · 1/250 s · ISO 400".to_string()),
+            ]
+        );
+        assert_eq!(details.stars(), None);
+        assert_eq!(Details::default().facts(), []);
     }
 
     #[test]

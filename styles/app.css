@@ -324,6 +324,14 @@
     padding-bottom: max(16px, env(safe-area-inset-bottom));
   }
 
+  .map {
+    @apply block w-full max-w-[20rem] bg-surface;
+  }
+
+  .map-pin {
+    @apply fill-brand stroke-bg stroke-2;
+  }
+
   /* The view counts, quieter than the panel's own pairs. */
   .views {
     @apply text-fine text-muted;

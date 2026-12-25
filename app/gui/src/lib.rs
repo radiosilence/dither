@@ -16,6 +16,7 @@ pub mod image_page;
 pub mod library;
 pub mod photos;
 pub mod pictures;
+mod place;
 pub mod sending;
 pub mod settings;
 pub mod share_out;

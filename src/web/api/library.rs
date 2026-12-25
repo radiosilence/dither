@@ -5,12 +5,13 @@
 //!
 //! ```text
 //! GET    /api/library?since=N           → {change, more, photos, albums, shares, gone}
+//! PUT    /api/library/maps              {on} → 204
 //! GET    /api/photos?after=…            → {photos: [photo], next?}
 //! POST   /api/photos/known              {sha256: [hex]} → {known: {hex: photo id}}
 //! POST   /api/photos/trash              {ids} → {ids}
 //! POST   /api/photos/restore            {ids} → {ids}
 //! POST   /api/photos/purge              {ids} → {ids}
-//! GET    /api/photos/{id}               → {photo, files, albums, shares, views}
+//! GET    /api/photos/{id}               → {photo, files, albums, shares, views, map}
 //! PATCH  /api/photos/{id}               {caption} → 204
 //! POST   /api/photos/{id}/shares        {metadata?, originals?} → share
 //! GET    /api/albums                    → {albums: [album], usage: {photos, bytes}}
@@ -47,6 +48,7 @@ use serde::Deserialize;
 use crate::auth::session::Session;
 use crate::db::{Album, AlbumEdit, File, Photo, Share, Status, TEXT_MAX, TITLE_MAX, Target, cut};
 use crate::error::{AppError, AppResult};
+use crate::maps;
 use crate::views::{Stats, Totals};
 use crate::web::paths::Copies;
 use crate::web::routes::_signed_in::_writer::photos::id as photo;
@@ -54,8 +56,8 @@ use crate::web::{AppState, paths};
 
 use super::answers::{
     AlbumAnswer, AlbumOut, Albums, Count, FileOut, GoneOut, Ids, Known, LibraryAlbum,
-    LibraryAnswer, LibraryPhoto, PhotoAnswer, PhotoOut, Photos, ShareOut, TotalsOut, Usage,
-    ViewsOut,
+    LibraryAnswer, LibraryPhoto, MapOut, PhotoAnswer, PhotoOut, Photos, PieceOut, ShareOut,
+    TotalsOut, Usage, ViewsOut,
 };
 
 /// Photos in one answer to `/api/photos`.
@@ -488,6 +490,24 @@ pub async fn photo(
     let files = state.db.files(who, &id).await?;
     let albums = state.db.albums_with(who, &id).await?;
     let shares = state.db.shares(who, Target::Photo(id.clone())).await?;
+    let place = photo.said.place;
+    let map = match place {
+        Some(place) if state.db.maps(who, &photo.library).await? => Some(MapOut {
+            width: maps::WIDTH,
+            height: maps::HEIGHT,
+            side: maps::PIECE,
+            pieces: maps::pieces(place)
+                .iter()
+                .map(|piece| PieceOut {
+                    href: paths::map_piece(piece),
+                    left: piece.left,
+                    top: piece.top,
+                })
+                .collect(),
+            credit: maps::CREDIT.into(),
+        }),
+        _ => None,
+    };
     Ok(Json(PhotoAnswer {
         photo: PhotoOut::new(&state, photo, share.as_ref()),
         files: files.into_iter().map(FileOut::from).collect(),
@@ -497,7 +517,24 @@ pub async fn photo(
             .map(|s| ShareOut::new(&state, s))
             .collect(),
         views: views(&state, &session, Target::Photo(id)).await?,
+        map,
     }))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Maps {
+    on: bool,
+}
+
+/// Whether the library's photos are shown on maps, for everyone in it.
+pub async fn set_maps(
+    State(state): State<AppState>,
+    Extension(session): Extension<Session>,
+    Json(Maps { on }): Json<Maps>,
+) -> AppResult<StatusCode> {
+    let set = state.db.set_maps(session.user_id, &session.library, on);
+    made(set.await?)
 }
 
 #[derive(Deserialize)]

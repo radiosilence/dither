@@ -16,6 +16,7 @@
     "changes": "/api/changes",
     "known": "/api/photos/known",
     "library": "/api/library",
+    "maps": "/api/library/maps",
     "photos": "/api/photos",
     "purge": "/api/photos/purge",
     "renew": "/api/session/renew",

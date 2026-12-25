@@ -69,6 +69,7 @@ pub fn router(state: AppState) -> Router {
         // Their copies, and the files they came as
         .route(paths::COPY, get(files::library_copy))
         .route(paths::FILE, get(files::library_file))
+        .route(paths::MAP_PIECE, get(files::map_piece))
         .route(paths::CAMERA_ROOTS, get(writer::cameras::root))
         // The uploader's JSON
         .route(paths::API_UPLOADS, post(api::begin))
@@ -109,6 +110,7 @@ pub fn router(state: AppState) -> Router {
             axum::routing::patch(api::library::edit_share).delete(api::library::end_share),
         )
         .route(paths::API_LIBRARY, get(api::library::library))
+        .route(paths::API_MAPS, put(api::library::set_maps))
         .route(paths::API_CHANGES, get(api::changes::changes));
     let admin = Router::new()
         .route(paths::API_BROADCAST, get(live::details).post(live::change))

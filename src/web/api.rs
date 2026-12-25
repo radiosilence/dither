@@ -7,8 +7,8 @@
 //!
 //! ```text
 //! POST   /api/albums                 {id?, title?}       → {id, href, api}
-//! POST   /api/uploads                {files: [{name, size, type?, folder?, photo?}], album?, import?, source?, as_recorded?}
-//!                                                        → {import, uploads: [{id, photo, url, finish}], chunk}
+//! POST   /api/uploads                {files: [{name, size, type?, folder?, photo?, edited?, sha256?}], album?, import?, source?, as_recorded?}
+//!                                                        → {import, uploads: [{id, photo, url, finish, known}], chunk}
 //! PUT    /api/uploads/{id}           Content-Range: bytes a-b/size, the bytes → {received}
 //! GET    /api/uploads/{id}                               → {received, size, photo?, error?}
 //! POST   /api/uploads/{id}/finish                        → {photo: {..., processing}} | {error}
@@ -19,7 +19,13 @@
 //! names one. Files of one name in one `folder` are one photo: a raw, the
 //! JPEG taken with it and its sidecar. A client that knows better says which
 //! photo each is a file of, one that is there or an id it has made. More
-//! batches of one import name the first's.
+//! batches of one import name the first's. A sidecar with none of its photo's
+//! own files beside it goes to the one photo here with its name.
+//!
+//! `edited` marks a new version of the photo named, which is shown from then
+//! on. A file declared with its `sha256` that the library has already is
+//! `known`: its photo is listed where it was going, the files declared with
+//! it are of that photo, and it is not to be sent.
 //!
 //! A file's `type` is the MIME type its browser gives: a video's is held to
 //! the video limit rather than the photo one. `as_recorded` has the copy of a
@@ -109,6 +115,10 @@ pub struct File {
     folder: String,
     #[serde(default)]
     photo: Option<String>,
+    #[serde(default)]
+    edited: bool,
+    #[serde(default)]
+    sha256: Option<String>,
 }
 
 /// The video types dither takes, as browsers name them: the containers
@@ -203,6 +213,20 @@ pub async fn begin(
             "the disk is nearly full, so nothing more can be stored",
         );
     }
+    let hashes: Option<Vec<Option<[u8; 32]>>> = batch
+        .files
+        .iter()
+        .map(|f| match &f.sha256 {
+            Some(hex) => crate::hex::decode32(hex).map(Some),
+            None => Some(None),
+        })
+        .collect();
+    let Some(hashes) = hashes else {
+        return error(
+            StatusCode::BAD_REQUEST,
+            "a SHA-256 is 64 hexadecimal digits",
+        );
+    };
     let batch = db::Batch {
         album: batch.album,
         import: batch.import,
@@ -211,11 +235,14 @@ pub async fn begin(
         files: batch
             .files
             .into_iter()
-            .map(|f| Declared {
+            .zip(hashes)
+            .map(|(f, sha256)| Declared {
                 name: cut(&f.name, NAME_MAX),
                 folder: cut(&f.folder, FOLDER_MAX),
                 size: f.size,
                 photo: f.photo,
+                edited: f.edited,
+                sha256,
             })
             .collect(),
     };
@@ -234,6 +261,7 @@ pub async fn begin(
                 .map(|u| Begin {
                     url: paths::api_upload(&u.id),
                     finish: paths::api_finish(&u.id),
+                    known: u.file.is_some(),
                     photo: u.photo,
                     id: u.id,
                 })

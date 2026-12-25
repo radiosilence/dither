@@ -28,6 +28,8 @@ pub struct Upload {
     pub created_at: i64,
     /// Its videos are kept as recorded rather than converted.
     pub as_recorded: bool,
+    /// It is a new version of its photo.
+    pub edited: bool,
 }
 
 impl Upload {
@@ -48,6 +50,7 @@ impl Upload {
             error: r.get("error")?,
             created_at: r.get("created_at")?,
             as_recorded: r.get("as_recorded")?,
+            edited: r.get("edited")?,
         })
     }
 }
@@ -73,8 +76,14 @@ pub struct Declared {
     pub folder: String,
     pub size: u64,
     /// The photo it is a file of: one there is, or an id its sender made for it. Left out, files of one folder whose
-    /// names differ only in their extensions are one photo.
+    /// names differ only in their extensions are one photo, and a sidecar with none of its photo's own files beside it
+    /// is that of the one photo there is by its name.
     pub photo: Option<String>,
+    /// It is a new version of that photo, and is what is shown of it, rather than another file the camera made. One by
+    /// the name of a file the camera made, but other bytes, is that whatever is said here.
+    pub edited: bool,
+    /// What its bytes come to, when its sender has worked it out: a file that is there already is not to be sent.
+    pub sha256: Option<[u8; 32]>,
 }
 
 /// Why a batch could not begin.
@@ -104,8 +113,8 @@ pub enum Recorded {
     Known { photo: String },
     /// The upload ended another way first: cancelled, or its album deleted.
     Ended,
-    /// It is a sidecar, and there is no photo for it to be beside, nor one on its way.
-    Alone,
+    /// It is a sidecar, and there is no one photo for it to be beside, nor one on its way: this many have its name.
+    Alone { photos: usize },
 }
 
 /// [`Db::begin_uploads`], as part of a write.
@@ -156,6 +165,17 @@ pub(super) fn begin_batch(
     // Cameras use the same names again, so only files of one folder belong together by theirs, and two of the
     // very same name do not.
     let mut groups: HashMap<(String, String), (String, HashSet<String>)> = HashMap::new();
+    let group = |file: &Declared| {
+        let name = file.name.to_lowercase();
+        (file.folder.clone(), stem(&name).to_string())
+    };
+    let is_sidecar = |file: &Declared| crate::format::extension(&file.name) == "xmp";
+    let whole: HashSet<(String, String)> = batch
+        .files
+        .iter()
+        .filter(|file| file.photo.is_none() && !is_sidecar(file))
+        .map(group)
+        .collect();
     let created_at = now();
     let mut uploads = Vec::with_capacity(batch.files.len());
     for (i, file) in batch.files.into_iter().enumerate() {
@@ -170,15 +190,28 @@ pub(super) fn begin_batch(
                 id
             }
             None => {
-                let name = file.name.to_lowercase();
-                let group = (file.folder.clone(), stem(&name).to_string());
-                let (photo, names) = groups.entry(group).or_default();
-                if photo.is_empty() || names.contains(&name) {
-                    *photo = crate::id::new();
-                    names.clear();
+                let group = group(&file);
+                let there = match is_sidecar(&file) && !whole.contains(&group) {
+                    true => {
+                        let photos = files::named(w, library, batch.album.as_deref(), &file.name)?;
+                        let one = photos.len() == 1;
+                        photos.into_iter().next().filter(|_| one)
+                    }
+                    false => None,
+                };
+                match there {
+                    Some(photo) => photo,
+                    None => {
+                        let name = file.name.to_lowercase();
+                        let (photo, names) = groups.entry(group).or_default();
+                        if photo.is_empty() || names.contains(&name) {
+                            *photo = crate::id::new();
+                            names.clear();
+                        }
+                        names.insert(name);
+                        photo.clone()
+                    }
                 }
-                names.insert(name);
-                photo.clone()
             }
         };
         let upload = Upload {
@@ -197,11 +230,12 @@ pub(super) fn begin_batch(
             error: None,
             created_at,
             as_recorded: batch.as_recorded,
+            edited: file.edited,
         };
         w.prepare_cached(
             "INSERT INTO uploads (id, library, account, import, photo, album, position, name, folder, \
-               size, as_recorded, created_at) \
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
+               size, as_recorded, edited, created_at) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
         )?
         .execute(params![
             upload.id,
@@ -215,11 +249,66 @@ pub(super) fn begin_batch(
             upload.folder,
             upload.size as i64,
             upload.as_recorded,
+            upload.edited,
             created_at
         ])?;
         uploads.push(upload);
+        let same = match file.sha256 {
+            Some(sha256) => files::same(w, library, &uploads[i].photo, &sha256)?,
+            None => None,
+        };
+        if let Some((file, photo)) = same {
+            let from = std::mem::replace(&mut uploads[i].photo, photo.clone());
+            uploads[i].file = Some(file.clone());
+            is_there(w, &uploads[i], &from, &file)?;
+            // The others of it, declared before this one or after.
+            for upload in uploads.iter_mut().filter(|u| u.photo == from) {
+                upload.photo.clone_from(&photo);
+            }
+            for (group, _) in groups.values_mut().filter(|(group, _)| *group == from) {
+                group.clone_from(&photo);
+            }
+        }
     }
     Ok(Ok(uploads))
+}
+
+/// What `upload` brings, or would, is the library's `file` already, one of the photo it now names: that is listed where
+/// it was going, and what else was to be `from`'s, the photo it named before, joins it.
+fn is_there(w: &mut Write, upload: &Upload, from: &str, file: &str) -> Result<()> {
+    let photo = &upload.photo;
+    if from != photo {
+        let begun = w
+            .prepare_cached("SELECT 1 FROM photos WHERE id = ?1")?
+            .exists([from])?;
+        if begun {
+            photos::absorb(w, &upload.library, from, photo)?;
+        }
+        w.execute(
+            "UPDATE uploads SET photo = ?1 WHERE photo = ?2",
+            [photo, from],
+        )?;
+    }
+    listed_in(w, upload)?;
+    w.execute(
+        "UPDATE uploads SET file = ?1 WHERE id = ?2",
+        [file, &upload.id],
+    )
+    .map(drop)
+}
+
+/// The photo `upload` names is listed in the album it is for, and its import has got this far.
+fn listed_in(w: &mut Write, upload: &Upload) -> Result<()> {
+    let n = w.change(&upload.library)?;
+    if let Some(album) = &upload.album {
+        let photo = [upload.photo.clone()];
+        albums::list(w, &upload.library, album, &photo, Some(upload.position))?;
+    }
+    w.execute(
+        "UPDATE imports SET ended_at = ?1, change = ?2 WHERE id = ?3",
+        params![now(), n, upload.import],
+    )
+    .map(drop)
 }
 
 impl Db {
@@ -300,7 +389,7 @@ impl Db {
     /// job to make its pictures.
     ///
     /// Bytes the library already has as a photo's are that photo, not a second one, and the files that were to join
-    /// this one join it.
+    /// this one join it. Those of a version since replaced are that version come back, as a new one.
     pub async fn record_file(&self, who: i64, id: &str, arrived: Arrived) -> Result<Recorded> {
         let id = id.to_string();
         self.write(move |w| {
@@ -311,10 +400,10 @@ impl Db {
                     Upload::from_row,
                 )
                 .optional()?;
-            let Some(upload) = upload.filter(|u| w.may(who, &u.library).unwrap_or(false)) else {
+            let Some(mut upload) = upload.filter(|u| w.may(who, &u.library).unwrap_or(false)) else {
                 return Ok(Recorded::Ended);
             };
-            let library = &upload.library;
+            let library = &upload.library.clone();
             let there: Option<(String, bool)> = w
                 .query_row(
                     "SELECT library, state = 'processing' FROM photos WHERE id = ?1",
@@ -329,16 +418,7 @@ impl Db {
             let begun = w
                 .prepare_cached("SELECT 1 FROM files WHERE photo = ?1 AND role = 'original'")?
                 .exists([&upload.photo])?;
-            let known: Option<String> = w
-                .query_row(
-                    "SELECT p.id FROM files f JOIN photos p ON p.id = f.photo \
-                     WHERE f.library = ?1 AND f.sha256 = ?2 AND p.trashed_at IS NULL \
-                       AND (p.id = ?3 OR (?4 AND f.role = 'original')) \
-                     ORDER BY p.id <> ?3, f.added_at LIMIT 1",
-                    params![library, arrived.sha256, upload.photo, !begun],
-                    |r| r.get(0),
-                )
-                .optional()?;
+            let known = files::same(w, library, &upload.photo, &arrived.sha256)?;
             let sidecar = arrived.format == Format::Xmp;
             if sidecar && there.is_none() && known.is_none() {
                 let coming = w
@@ -347,35 +427,15 @@ impl Db {
                     )?
                     .exists([&upload.photo, &id])?;
                 if !coming {
-                    return Ok(Recorded::Alone);
+                    let album = upload.album.as_deref();
+                    let photos = files::named(w, library, album, &upload.name)?.len();
+                    return Ok(Recorded::Alone { photos });
                 }
             }
             let n = w.change(library)?;
-            let listed_in = |w: &mut Write, photo: &str| -> Result<()> {
-                if let Some(album) = &upload.album {
-                    let photo = [photo.to_string()];
-                    albums::list(w, library, album, &photo, Some(upload.position))?;
-                }
-                w.execute(
-                    "UPDATE imports SET ended_at = ?1, change = ?2 WHERE id = ?3",
-                    params![now(), n, upload.import],
-                )?;
-                Ok(())
-            };
-            if let Some(photo) = known {
-                if there.is_some() && photo != upload.photo {
-                    photos::absorb(w, library, &upload.photo, &photo)?;
-                }
-                listed_in(w, &photo)?;
-                w.execute(
-                    "UPDATE uploads SET photo = ?1 WHERE photo = ?2",
-                    [&photo, &upload.photo],
-                )?;
-                w.execute(
-                    "UPDATE uploads SET file = (SELECT id FROM files WHERE photo = ?1 AND sha256 = ?2 LIMIT 1) \
-                     WHERE id = ?3",
-                    params![photo, arrived.sha256, id],
-                )?;
+            if let Some((file, photo)) = known {
+                let from = std::mem::replace(&mut upload.photo, photo.clone());
+                is_there(w, &upload, &from, &file)?;
                 return Ok(Recorded::Known { photo });
             }
             // A sidecar shows nothing, so what its photo is is told by the files on their way.
@@ -398,11 +458,16 @@ impl Db {
                     ],
                 )?;
             }
-            // The camera's files stand side by side. A sidecar is written again and again, each a new version of
-            // the last.
-            let replaces = match sidecar {
-                true => files::sidecar(w, &upload.photo)?,
-                false => None,
+            // The camera's files stand side by side, no two by one name. A sidecar is written again and again, each a
+            // new version of the last, as is an edit by the same name.
+            let (role, replaces) = if sidecar {
+                ("sidecar", files::sidecar(w, &upload.photo)?)
+            } else if begun
+                && (upload.edited || files::made_as(w, &upload.photo, &upload.name)?)
+            {
+                ("edit", files::edit(w, &upload.photo, &upload.name)?)
+            } else {
+                ("original", None)
             };
             w.execute(
                 "INSERT INTO files (id, library, photo, role, format, name, folder, bytes, sha256, replaces, \
@@ -411,7 +476,7 @@ impl Db {
                     arrived.id,
                     library,
                     upload.photo,
-                    if sidecar { "sidecar" } else { "original" },
+                    role,
                     arrived.format.name(),
                     upload.name,
                     upload.folder,
@@ -429,7 +494,7 @@ impl Db {
                 "UPDATE uploads SET file = ?1 WHERE id = ?2",
                 [&arrived.id, &id],
             )?;
-            listed_in(w, &upload.photo)?;
+            listed_in(w, &upload)?;
             if there.is_none() {
                 w.tell([Topic::Library(library.clone())]);
             }

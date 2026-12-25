@@ -1,5 +1,7 @@
 //! The files a photo is: each kept as it arrived, and only ever added.
 
+use std::collections::HashSet;
+
 use super::*;
 use crate::format::Format;
 
@@ -84,12 +86,10 @@ impl File {
 pub fn shown(files: &[File]) -> Option<&File> {
     let rank = |f: &&File| {
         let made = matches!(f.role, FileRole::Edit | FileRole::Export);
-        let place = match (made, f.format) {
-            (true, Format::Raw) => 2,
-            (true, _) => 4,
-            (false, Format::Raw) => 1,
-            (false, format) if format.is_video() => 0,
-            (false, _) => 3,
+        let place = match (f.format, made) {
+            (format, made) if format.is_video() => u8::from(made),
+            (Format::Raw, made) => 2 + u8::from(made),
+            (_, made) => 4 + u8::from(made),
         };
         // Of the camera's own the first to come stays, and of the finished ones the last.
         let time = if made { f.added_at } else { -f.added_at };
@@ -120,6 +120,78 @@ pub(super) fn sidecar(c: &Connection, photo: &str) -> Result<Option<String>> {
     )?
     .query_row([photo], |r| r.get(0))
     .optional()
+}
+
+/// The file, and its photo, that one of these bytes for photo `photo` would be again: one of that photo's as they are
+/// now, or, until it has one the camera made, an original of any photo out of the trash.
+pub(super) fn same(
+    c: &Connection,
+    library: &str,
+    photo: &str,
+    sha256: &[u8; 32],
+) -> Result<Option<(String, String)>> {
+    c.prepare_cached(
+        "SELECT f.id, p.id FROM files f JOIN photos p ON p.id = f.photo \
+         WHERE f.library = ?1 AND f.sha256 = ?3 AND p.trashed_at IS NULL \
+           AND (p.id = ?2 AND NOT EXISTS (SELECT 1 FROM files WHERE replaces = f.id) \
+             OR f.role = 'original' \
+               AND NOT EXISTS (SELECT 1 FROM files WHERE photo = ?2 AND role = 'original')) \
+         ORDER BY p.id <> ?2, f.added_at LIMIT 1",
+    )?
+    .query_row(params![library, photo, sha256], |r| {
+        Ok((r.get(0)?, r.get(1)?))
+    })
+    .optional()
+}
+
+/// Whether one of the files the camera made of photo `photo` is called `name`.
+pub(super) fn made_as(c: &Connection, photo: &str, name: &str) -> Result<bool> {
+    c.prepare_cached(
+        "SELECT 1 FROM files WHERE photo = ?1 AND role = 'original' AND name = ?2 COLLATE NOCASE",
+    )?
+    .exists([photo, name])
+}
+
+/// The latest of the versions of photo `photo` that someone edited and called `name`.
+pub(super) fn edit(c: &Connection, photo: &str, name: &str) -> Result<Option<String>> {
+    c.prepare_cached(
+        "SELECT id FROM files f WHERE photo = ?1 AND role = 'edit' AND name = ?2 COLLATE NOCASE \
+         AND NOT EXISTS (SELECT 1 FROM files WHERE replaces = f.id) \
+         ORDER BY added_at DESC, id LIMIT 1",
+    )?
+    .query_row([photo, name], |r| r.get(0))
+    .optional()
+}
+
+/// The photos that a file called `name` may be of, by the names of what the camera made: those among them that `album`
+/// lists, if it lists any, or else all in `library`. Cameras use the same names again, so there may be several.
+pub(super) fn named(
+    c: &Connection,
+    library: &str,
+    album: Option<&str>,
+    name: &str,
+) -> Result<HashSet<String>> {
+    let stem = crate::format::stem(name);
+    let found: Vec<(String, String, bool)> = c
+        .prepare_cached(
+            "SELECT f.name, f.photo, \
+               EXISTS (SELECT 1 FROM album_photos WHERE album = ?4 AND photo = f.photo) \
+             FROM files f JOIN photos p ON p.id = f.photo \
+             WHERE f.library = ?1 AND f.role = 'original' AND p.trashed_at IS NULL \
+               AND f.name >= ?2 COLLATE NOCASE AND f.name < ?3 COLLATE NOCASE",
+        )?
+        // What begins with the name and a dot: `/` is the character after one.
+        .query_map(
+            params![library, format!("{stem}."), format!("{stem}/"), album],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )?
+        .collect::<Result<_>>()?;
+    let (here, elsewhere): (Vec<_>, Vec<_>) = found
+        .into_iter()
+        .filter(|(name, ..)| crate::format::stem(name).eq_ignore_ascii_case(stem))
+        .partition(|(.., here)| *here);
+    let photos = if here.is_empty() { elsewhere } else { here };
+    Ok(photos.into_iter().map(|(_, photo, _)| photo).collect())
 }
 
 impl Db {

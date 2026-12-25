@@ -1245,6 +1245,32 @@ impl Library {
         cx.notify();
     }
 
+    /// Sends `files` as new versions of photo `photo`, looked at in `album`.
+    pub fn new_versions(&mut self, album: &str, photo: &str, files: Files, cx: &mut Context<Self>) {
+        let Some(uploads) = &self.uploads else {
+            return;
+        };
+        let version_of = Some(photo.to_string());
+        uploads.add(
+            album,
+            Files {
+                version_of,
+                ..files
+            },
+        );
+        cx.notify();
+    }
+
+    /// Shows the library's photos on maps, or no longer, and reads the one at
+    /// `href` again for its own.
+    pub fn set_maps(&mut self, on: bool, href: String, cx: &mut Context<Self>) {
+        self.call(
+            cx,
+            move |s| s.client.set_maps(&s.me, on),
+            move |lib, (), cx| lib.read_photo(&href, cx),
+        );
+    }
+
     pub fn uploads(&self) -> Option<&Arc<Uploads>> {
         self.uploads.as_ref()
     }

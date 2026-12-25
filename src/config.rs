@@ -125,6 +125,8 @@ pub struct Config {
     pub worker_token: Option<String>,
     /// Where a worker reaches the worker API.
     pub queue_url: String,
+    /// Where the pieces of maps are fetched from: `<url>/<zoom>/<x>/<y>.png`.
+    pub maps_url: String,
 }
 
 fn var(key: &str) -> Option<String> {
@@ -202,6 +204,10 @@ impl Config {
             bail!("QUEUE_URL must be an http(s) URL");
         }
         let queue_url = queue_url.trim_end_matches('/').to_string();
+        let maps_url = or("MAPS_URL", "https://tile.openstreetmap.org");
+        if !url::Url::parse(&maps_url).is_ok_and(|u| matches!(u.scheme(), "http" | "https")) {
+            bail!("MAPS_URL must be an http(s) URL");
+        }
         let storage = match var("STORAGE") {
             Some(s) => s,
             // A worker touches no store but through the worker API.
@@ -318,6 +324,7 @@ impl Config {
             worker_addr,
             worker_token,
             queue_url,
+            maps_url,
         })
     }
 
@@ -380,6 +387,7 @@ impl Config {
             worker_addr: "127.0.0.1:0".into(),
             worker_token: None,
             queue_url: "http://127.0.0.1:0".into(),
+            maps_url: "http://127.0.0.1:0".into(),
         }
     }
 }

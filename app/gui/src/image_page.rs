@@ -4,12 +4,12 @@
 
 use dither_client::api::{Photo, PhotoDetail, Status, failure};
 use dither_client::effects::{Effect, Look as Drawn, Pattern, Screen, Tweaks};
-use dither_client::upload::{clock, human};
+use dither_client::upload::{Phase, clock, human};
 use koan_kit::app::*;
 use koan_kit::components::sheet::{self, Confirm};
 use koan_kit::components::{
     Button, ButtonKind, CopyText, Cover, CoverArt, EmptyState, FieldState, Form, FormRow,
-    FormSection, InputEvent, Picker, ProgressBar, ProgressRow, Slider, Spinner, Stack, Text,
+    FormSection, InputEvent, Picker, ProgressBar, ProgressRow, Slider, Spinner, Stack, Stars, Text,
     TextArea, form_buttons,
 };
 use koan_kit::theme::{Icon, Look, Space, Tone, TypeRole};
@@ -18,8 +18,10 @@ use crate::albums::art;
 use crate::export::{self, EXPORTS};
 use crate::library::{Library, library};
 use crate::pictures::pictures;
+use crate::sending;
 use crate::share_out::{self, SHARES, outbound};
 use crate::shell::{Route, back, showing, step};
+use crate::{photos, place};
 
 /// How often a picture or video the server is still making is read again
 /// while it shows, besides what the change feed says.
@@ -606,6 +608,83 @@ impl ImagePage {
         )
     }
 
+    /// The files it has as they came, what is being sent for it, and the ways
+    /// to add to them and to take them away.
+    fn files(
+        &self,
+        image: &Photo,
+        detail: Option<&PhotoDetail>,
+        writes: bool,
+        look: &Look,
+        cx: &App,
+    ) -> FormSection {
+        let mut section = FormSection::titled("files");
+        match detail {
+            // Only its album's word for it so far, or kept by an app that did
+            // not read them.
+            None => section = section.row(FormRow::data(image.name.clone())),
+            Some(detail) if detail.files.is_empty() => {
+                section = section.row(FormRow::data(image.name.clone()));
+            }
+            Some(detail) => {
+                let latest: Vec<&str> = detail.latest().map(|f| f.id.as_str()).collect();
+                section = section.rows(detail.files.iter().map(|file| {
+                    let size = human(file.bytes);
+                    let said = if latest.contains(&file.id.as_str()) {
+                        size
+                    } else {
+                        format!("{size} · replaced")
+                    };
+                    FormRow::data(file.name.clone())
+                        .value(said)
+                        .into_any_element()
+                }));
+            }
+        }
+        section = section.rows(sending::versions(&self.id, cx));
+        let mut buttons = Vec::new();
+        if writes {
+            let (album, id) = (self.album.clone(), self.id.clone());
+            buttons.push(
+                Button::new("new-version", ButtonKind::Bordered)
+                    .label("new version…")
+                    .on_click(move |_, _, cx| {
+                        let (album, id) = (album.clone(), id.clone());
+                        photos::files(cx, move |files, cx| {
+                            library(cx)
+                                .update(cx, |lib, cx| lib.new_versions(&album, &id, files, cx));
+                        });
+                    })
+                    .into_any_element(),
+            );
+        }
+        if EXPORTS {
+            let photo = image.clone();
+            buttons.push(
+                Button::new("export", ButtonKind::Bordered)
+                    .label("export files…")
+                    .on_click(move |_, _, cx| export::choose(vec![photo.clone()], cx))
+                    .into_any_element(),
+            );
+        }
+        if !buttons.is_empty() {
+            section = section.row(FormRow::new("").control(form_buttons(buttons, look)));
+        }
+        // One it had already goes with no other word.
+        let known = self.library.read(cx).sending.iter().rev().find_map(|item| {
+            let ended = matches!(item.phase, Phase::Done { .. });
+            let note = item.note.as_ref()?;
+            (ended && item.version_of.as_deref() == Some(self.id.as_str()))
+                .then(|| format!("{}: {note}", item.name))
+        });
+        match known {
+            Some(known) => section.footer(known),
+            None if writes => section
+                .footer("a new version is an edited sidecar or picture. what it replaces is kept"),
+            None => section,
+        }
+    }
+
     fn picture(
         &self,
         image: &Photo,
@@ -678,6 +757,23 @@ impl ImagePage {
         }
         picture.into_any_element()
     }
+}
+
+/// What the files of `image` say of it, when they say anything.
+fn said(image: &Photo) -> Option<FormSection> {
+    let facts = image.details.facts();
+    let stars = image.details.stars();
+    if facts.is_empty() && stars.is_none() {
+        return None;
+    }
+    let mut section = FormSection::titled("details");
+    for (label, value) in facts {
+        section = section.row(line(label, value));
+    }
+    if let Some(stars) = stars {
+        section = section.row(FormRow::new("rating").control(Stars::new("rating", stars * 2, 5)));
+    }
+    Some(section)
 }
 
 fn line(label: &str, value: impl Into<SharedString>) -> FormRow {
@@ -798,7 +894,6 @@ impl Render for ImagePage {
             .space(Space::S)
             .children(pager)
             .child(self.picture(&image, &look, window, cx))
-            .children(effects)
             .child(Text::new(TypeRole::Title).tone(Tone::Ink).child(title))
             .children(
                 status.map(|(text, tone)| Text::new(TypeRole::Control).tone(tone).child(text)),
@@ -813,18 +908,6 @@ impl Render for ImagePage {
         let mut about = FormSection::titled("about").row(line(
             "size",
             format!("{}×{} · {}", image.width, image.height, human(image.bytes)),
-        ));
-        let mut names: Vec<&str> = (detail.iter())
-            .flat_map(|d| d.latest().map(|f| f.name.as_str()))
-            .collect();
-        // Only its album's word for it so far, or kept by an app that did
-        // not read them.
-        if names.is_empty() {
-            names.push(&image.name);
-        }
-        about = about.row(line(
-            if names.len() == 1 { "file" } else { "files" },
-            names.join(", "),
         ));
         if let Some(ms) = image.duration_ms {
             let sound = if image.audio { "with sound" } else { "silent" };
@@ -845,16 +928,6 @@ impl Render for ImagePage {
             ),
             None => FormRow::new("views").control(Spinner::new(look.spaced(12.0))),
         });
-        if EXPORTS {
-            let photo = image.clone();
-            about = about.row(
-                FormRow::new("").control(
-                    Button::new("export", ButtonKind::Bordered)
-                        .label("export files…")
-                        .on_click(move |_, _, cx| export::choose(vec![photo.clone()], cx)),
-                ),
-            );
-        }
         // Each link under its name, so they line up however long they are.
         let link = |name: &'static str, text: &str| {
             FormRow::new(name).stacked().control(CopyText::new(
@@ -895,7 +968,18 @@ impl Render for ImagePage {
                     .footer("markdown; saved when you leave the field"),
             );
         }
-        form = form.section(links).section(about);
+        if let Some(details) = said(&image) {
+            form = form.section(details);
+        }
+        let map = detail.as_ref().and_then(|d| d.map.as_ref());
+        if let Some(place) = place::section(&image, map, writes, &look, window, cx) {
+            form = form.section(place);
+        }
+        form = form
+            .section(self.files(&image, detail.as_ref(), writes, &look, cx))
+            .sections(effects)
+            .section(links)
+            .section(about);
         if writes {
             let (album, cover) = (self.album.clone(), self.id.clone());
             let delete = self.id.clone();

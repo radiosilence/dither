@@ -102,6 +102,7 @@ pub(super) async fn app_with(edit: impl Fn(&mut Config)) -> App {
         db,
         store,
         uploads,
+        maps: Arc::new(crate::maps::Maps::new(&config.state_dir, &config.maps_url).unwrap()),
         views: crate::views::Views::default(),
         stopping,
         config,

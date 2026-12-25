@@ -166,3 +166,47 @@ async fn the_files_of_one_photo_are_one_photo() {
         );
     }
 }
+
+/// The app hashes what it is given first, so an exported folder dropped back sends only what an editor changed.
+#[tokio::test]
+async fn a_file_the_library_has_is_known_and_a_changed_one_is_a_version_of_it() {
+    use sha2::Digest as _;
+    let app = app().await;
+    let first = jpeg(80, 60);
+    let done = app.send_named(None, &[("a.jpg", &first)], true).await;
+    let id = photo_id(&done[0]);
+    let hash = crate::hex::encode(&sha2::Sha256::digest(&first));
+    let declare = json!({ "files": [{ "name": "a.jpg", "size": first.len(), "sha256": hash }] });
+    let begun = app.post("/api/uploads", declare).await.json();
+    assert_eq!(begun["uploads"][0]["known"], true);
+    assert_eq!(begun["uploads"][0]["photo"], id);
+    let odd = json!({ "files": [{ "name": "a.jpg", "size": 9, "sha256": "nonsense" }] });
+    let odd = app.post("/api/uploads", odd).await;
+    assert_eq!(odd.status, StatusCode::BAD_REQUEST);
+
+    let edited = jpeg(60, 80);
+    let declare = json!({ "files": [
+        { "name": "better.jpg", "size": edited.len(), "photo": id, "edited": true },
+    ] });
+    let begun = app.post("/api/uploads", declare).await.json();
+    let upload = &begun["uploads"][0];
+    assert_eq!(upload["known"], false);
+    let upload = upload["id"].as_str().unwrap();
+    app.chunk(upload, &edited, 0, edited.len()).await;
+    let finish = format!("/api/uploads/{upload}/finish");
+    assert_eq!(photo_id(&app.post(&finish, json!({})).await), id);
+    // The page draws itself again until what is shown is made of it.
+    let viewer = format!("/photos/{id}/view");
+    let mut page = app.get(&viewer).await.text();
+    for _ in 0..200 {
+        if !page.contains("data-on-interval") {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        page = app.get(&viewer).await.text();
+    }
+    assert!(!page.contains("data-on-interval"), "{page}");
+    assert!(page.contains("better.jpg") && page.contains("a.jpg"));
+    let photo = app.photo(&id).await.unwrap();
+    assert_eq!((photo.width, photo.height), (60, 80));
+}

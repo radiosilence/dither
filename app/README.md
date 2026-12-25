@@ -9,6 +9,11 @@ photo. Settings can have a video converted on the computer first, with ffmpeg, t
 the copy the server would make to play: a slow server then has less to do, but it
 never has the original, so it is off unless turned on.
 
+A photo's page shows what its files say of it, and where it was taken, with links to
+larger maps and, once *show maps* is pressed, a small one. The server fetches that, so
+the maps' maker hears nothing from the app
+([Maps](../README.md#maps)).
+
 `client` is the API and uploads, with no UI. `gui` is the window,
 built with [koan-kit](https://github.com/radiosilence/koan/tree/main/crates/koan-kit)
 on GPUI. `ios` holds the Xcode project and the share extension.
@@ -61,9 +66,14 @@ files changed in the folder* is on in Settings: an `.xmp` there then always beco
 library's. Exporting an album again adds what is missing, and brings a later `.xmp`
 where the one there is still as it was exported. If another file has a photo's name, the photo's files are all given a
 number, so they still belong together; a JPEG on its own that an editor has written to
-counts as another file, and comes again with a number. To bring an edit back, upload
-the photo's files again: the raw is recognised, and the `.xmp` becomes its latest
-version.
+counts as another file, and comes again with a number.
+
+To bring edits back, drop the folder on its album again. Each file is hashed first, and
+only those the library does not have are sent: a changed `.xmp` or JPEG becomes the
+latest version of the photo its raw is of. An `.xmp` dropped by itself goes to the photo
+of the raw beside it in the folder, or else to the one with its name. A changed picture
+with no raw beside it is a photo of its own, unless it is sent with *new version…* on the
+page of the photo it is of. Earlier versions are kept, and listed on that page.
 
 ## What it keeps
 

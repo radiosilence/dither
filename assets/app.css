@@ -4256,6 +4256,19 @@
     padding-bottom: max(16px, env(safe-area-inset-bottom));
   }
 
+  .map {
+    background-color: var(--surface);
+    width: 100%;
+    max-width: 20rem;
+    display: block;
+  }
+
+  .map-pin {
+    fill: var(--brand);
+    stroke: var(--bg);
+    stroke-width: 2px;
+  }
+
   .views {
     font-size: var(--text-fine);
     line-height: var(--tw-leading, var(--text-fine--line-height));

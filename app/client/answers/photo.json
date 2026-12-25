@@ -16,6 +16,19 @@
       "sha256": "abababababababababababababababababababababababababababababababab"
     }
   ],
+  "map": {
+    "credit": "© OpenStreetMap contributors",
+    "height": 200,
+    "pieces": [
+      {
+        "href": "/maps/16383/10900.png",
+        "left": -32,
+        "top": 40
+      }
+    ],
+    "side": 128,
+    "width": 320
+  },
   "photo": {
     "added_at": 1700000060000,
     "animated": true,

@@ -13,6 +13,7 @@ mod hex;
 mod i18n;
 mod id;
 mod jobs;
+mod maps;
 mod markdown;
 mod media;
 mod metrics;
@@ -142,12 +143,14 @@ async fn serve() -> anyhow::Result<()> {
 
     let (snapshot_stop, snapshot_rx) = watch::channel(false);
     let snapshots = tokio::spawn(snapshot::run(db.clone(), store.clone(), snapshot_rx));
+    let maps = Arc::new(maps::Maps::new(&config.state_dir, &config.maps_url)?);
     {
-        let uploads = uploads.clone();
+        let (uploads, maps) = (uploads.clone(), maps.clone());
         tokio::spawn(async move {
             tokio::time::sleep(Duration::from_secs(300)).await;
             loop {
                 uploads.sweep().await;
+                maps.sweep().await;
                 tokio::time::sleep(Duration::from_secs(3600)).await;
             }
         });
@@ -192,6 +195,7 @@ async fn serve() -> anyhow::Result<()> {
         db: db.clone(),
         store: store.clone(),
         uploads: uploads.clone(),
+        maps,
         views: views::Views::default(),
         stopping,
         config,

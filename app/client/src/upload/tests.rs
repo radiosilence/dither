@@ -14,6 +14,8 @@ struct Upload {
     size: u64,
     photo: String,
     import: Option<String>,
+    album: Option<String>,
+    edited: bool,
     bytes: Vec<u8>,
 }
 
@@ -30,6 +32,8 @@ struct Fake {
     finishes: u32,
     /// The chunk size it names; five bytes when none.
     chunk: u64,
+    /// The photos of the files it has already, by their hashes.
+    has: HashMap<String, String>,
 }
 
 fn proxy_page(stream: &mut std::net::TcpStream) {
@@ -88,12 +92,17 @@ fn serve(fake: Arc<Mutex<Fake>>) -> String {
                 ("POST", "/api/uploads") => {
                     let batch: serde_json::Value = serde_json::from_slice(&body).unwrap();
                     let file = &batch["files"][0];
-                    assert_eq!(batch["album"], "a");
+                    let known = file["sha256"].as_str().and_then(|sum| fake.has.get(sum));
+                    // Left out, it is found by its name.
+                    let photo = known.map_or(file["photo"].as_str().unwrap_or("by name"), |p| p);
+                    let (photo, known) = (photo.to_string(), known.is_some());
                     fake.uploads.push(Upload {
                         name: file["name"].as_str().unwrap().into(),
                         size: file["size"].as_u64().unwrap(),
-                        photo: file["photo"].as_str().unwrap().into(),
+                        photo: photo.clone(),
                         import: batch["import"].as_str().map(str::to_string),
+                        album: batch["album"].as_str().map(str::to_string),
+                        edited: file["edited"] == true,
                         bytes: Vec::new(),
                     });
                     let n = fake.uploads.len() - 1;
@@ -102,9 +111,19 @@ fn serve(fake: Arc<Mutex<Fake>>) -> String {
                         &mut stream,
                         200,
                         serde_json::json!({"import": "n", "uploads": [{"id": format!("u{n}"),
+                            "photo": photo, "known": known,
                             "url": format!("/api/uploads/u{n}"),
                             "finish": format!("/api/uploads/u{n}/finish")}], "chunk": chunk}),
                     );
+                }
+                ("POST", "/api/photos/known") => {
+                    let asked: serde_json::Value = serde_json::from_slice(&body).unwrap();
+                    let asked = asked["sha256"].as_array().unwrap();
+                    let known: HashMap<&str, &String> = asked
+                        .iter()
+                        .filter_map(|sum| Some((sum.as_str()?, fake.has.get(sum.as_str()?)?)))
+                        .collect();
+                    answer(&mut stream, 200, serde_json::json!({ "known": known }));
                 }
                 ("PUT", p) => {
                     let n = id(p);
@@ -171,7 +190,7 @@ fn serve(fake: Arc<Mutex<Fake>>) -> String {
 
 fn me(picture_bytes: u64) -> Me {
     serde_json::from_value(serde_json::json!({
-        "links": {"uploads": "/api/uploads"},
+        "links": {"uploads": "/api/uploads", "known": "/api/photos/known"},
         "limits": {"picture_bytes": picture_bytes, "pixels": 1_000_000, "chunk": 5}
     }))
     .unwrap()
@@ -239,6 +258,7 @@ fn files_arrive_whole_in_the_order_picked_through_lost_answers() {
     assert_ne!(fake.uploads[0].photo, fake.uploads[1].photo);
     assert_eq!(fake.uploads[0].import, None);
     assert_eq!(fake.uploads[1].import.as_deref(), Some("n"));
+    assert_eq!(fake.uploads[0].album.as_deref(), Some("a"));
     assert_eq!(fake.uploads[0].bytes, png);
     assert_eq!(fake.uploads[1].bytes, gif);
     // 23 bytes in fives and 9 in fives; the lost answers cost nothing more.
@@ -334,8 +354,8 @@ fn an_owned_copy_goes_once_sent_or_cancelled_and_anyone_elses_stays() {
     );
     let owned = |paths| Files {
         paths,
-        as_recorded: None,
         owned: true,
+        ..Files::default()
     };
     uploads.add("a", owned(vec![sent.clone()]));
     uploads.add("a", vec![theirs.clone()]);
@@ -381,6 +401,108 @@ fn a_raw_its_jpeg_and_their_sidecars_are_one_photo() {
     // Two of the very same name are two photos.
     let ids = of(&["/a/1.jpg", "/a/1.jpg"]);
     assert_ne!(ids[0], ids[1]);
+}
+
+/// Every file of `files` by name, sent to a server that has those of `has`: what it was told of each, in order, and how
+/// each ended.
+fn sent_with(has: &[&str], files: &[&str], version_of: Option<&str>) -> (Vec<Upload>, Vec<Item>) {
+    let dir = tempfile::tempdir().unwrap();
+    // Each file holds its own name.
+    let write = |name: &&str| {
+        let p = dir.path().join(name);
+        std::fs::write(&p, name).unwrap();
+        p
+    };
+    let paths: Vec<PathBuf> = files.iter().map(write).collect();
+    let has = has.iter().map(|name| {
+        let sum = hash(&write(name), &Stop::new()).unwrap().unwrap();
+        (sum, format!("photo of {name}"))
+    });
+    let fake = Arc::new(Mutex::new(Fake {
+        has: has.collect(),
+        ..Fake::default()
+    }));
+    let client = Client::new(&serve(fake.clone()), Some("token".into())).unwrap();
+    let (tx, rx) = mpsc::channel();
+    let tx = Mutex::new(tx);
+    let uploads = Uploads::new(
+        client,
+        me(64),
+        Encoding::default(),
+        dir.path().join("scratch"),
+        move || {
+            let _ = tx.lock().unwrap().send(());
+        },
+    );
+    let files = Files {
+        version_of: version_of.map(Into::into),
+        ..paths.into()
+    };
+    uploads.add("a", files);
+    let items = settle(&uploads, &rx);
+    drop(uploads);
+    let told = std::mem::take(&mut fake.lock().unwrap().uploads);
+    (told, items)
+}
+
+#[test]
+fn an_exported_folder_dropped_back_sends_what_changed_in_it() {
+    let (told, items) = sent_with(&["1.raf"], &["1.jpg", "1.xmp", "2.jpg", "1.raf"], None);
+    let names: Vec<&str> = told.iter().map(|u| u.name.as_str()).collect();
+    assert_eq!(names, ["1.raf", "1.jpg", "1.xmp", "2.jpg"]);
+    assert!(told[0].bytes.is_empty(), "there already");
+    for u in &told[1..3] {
+        assert_eq!(u.photo, "photo of 1.raf");
+        assert_eq!(u.bytes, u.name.as_bytes());
+    }
+    assert_eq!(told[3].photo.len(), 10, "one of its own");
+    // The items stay in the order they were picked in.
+    assert_eq!(items[3].name, "1.raf");
+    assert_eq!(items[3].note.as_deref(), Some("in the library already"));
+    assert!(items.iter().all(|i| matches!(i.phase, Phase::Done { .. })));
+}
+
+#[test]
+fn what_follows_one_the_library_has_joins_its_photo_whatever_came_before_it() {
+    let (told, _) = sent_with(&["1.jpg"], &["1.raf", "1.jpg", "1.xmp"], None);
+    let names: Vec<&str> = told.iter().map(|u| u.name.as_str()).collect();
+    assert_eq!(names, ["1.raf", "1.jpg", "1.xmp"]);
+    assert_eq!(told[2].photo, "photo of 1.jpg");
+}
+
+#[test]
+fn a_sidecar_alone_is_that_of_the_raw_beside_it_or_of_its_name() {
+    let (told, _) = sent_with(&["1.raf"], &["1.xmp"], None);
+    assert_eq!(told[0].photo, "photo of 1.raf");
+    let (told, _) = sent_with(&[], &["1.xmp"], None);
+    assert_eq!(told[0].photo, "by name");
+}
+
+#[test]
+fn a_new_version_goes_to_its_photo_and_no_album() {
+    let (told, _) = sent_with(&[], &["better.jpg", "better.xmp"], Some("p"));
+    assert!(told.iter().all(|u| u.photo == "p" && u.album.is_none()));
+    assert_eq!([told[0].edited, told[1].edited], [true, false]);
+}
+
+#[test]
+fn a_folder_stands_for_what_dither_takes_in_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let write = |name: &str| {
+        let p = dir.path().join(name);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(&p, b"x").unwrap();
+        p
+    };
+    let taken = ["export/2/b.jpg", "export/a.RAF", "export/a.xmp"].map(write);
+    for left in ["export/notes.txt", "export/.a.jpg", "export/.thumbs/a.jpg"] {
+        write(left);
+    }
+    // One picked by itself is for the server to judge.
+    let picked = write("odd.bin");
+    let gone = dir.path().join("gone.jpg");
+    let within = within(vec![dir.path().join("export"), picked.clone(), gone]);
+    assert_eq!(within, [&taken[..], &[picked]].concat());
 }
 
 #[test]

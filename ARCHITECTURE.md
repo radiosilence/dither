@@ -26,7 +26,14 @@ matter are:
 replaces, and an original replaces none. Two files of an upload are of one photo when
 they are from the same folder and their names differ only in the extension. A file
 whose SHA-256 the library has already is not kept again, and what was to join it joins
-the photo it is a file of.
+the photo it is a file of (`db::files::same`). A client that hashes first is told so
+as it declares the file, and sends nothing. A version since replaced can come again,
+as the newest.
+
+A file is an edit when its sender says so, or when it has the name of a file the camera
+made of that photo and other bytes. A sidecar with none of its photo's files beside it
+is matched by name (`db::files::named`), and only where one photo has the name, since
+cameras count from one again.
 
 **What a file says is read once and stays** in `photos.said`. A caption or an effect
 set later is a row of `edits`, and the photo's own columns hold the outcome, which is
@@ -103,6 +110,15 @@ What a photo's files say of it is read by `details`, which finds the TIFF direct
 every format carries somewhere and seeks out the few values it wants. A sidecar's word
 comes before the original's. Nothing in it can fail: it is written for files from
 strangers, so what makes no sense is left out.
+
+### Maps
+
+`maps` lays a small map out from OpenStreetMap's pieces: whole-number offsets, so none
+of them show a line between them, in an SVG on a page and by position in the app. The
+server fetches the pieces, two at a time, and serves them from its state directory at
+`/maps/{x}/{y}.png` to the libraries that have maps, so no browser or app asks
+OpenStreetMap for anything. A piece's address says roughly where a photo was taken, so
+it is left out of the log.
 
 ### Link previews
 

@@ -24,6 +24,7 @@ pub struct Inner {
     /// account; `None` once there was one then.
     pub setup: Option<koan_auth::setup::SetupCode>,
     pub uploads: Arc<Uploads>,
+    pub maps: Arc<crate::maps::Maps>,
     /// Cameras that upload by themselves, where this server answers them.
     pub cameras: Option<crate::cameras::Cameras>,
     /// Wrong codes typed to pair a camera, per account.

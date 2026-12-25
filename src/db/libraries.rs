@@ -94,6 +94,35 @@ impl Db {
         .await
     }
 
+    /// Whether `library`'s photos are shown on maps, if `who` is in it.
+    pub async fn maps(&self, who: i64, library: &str) -> Result<bool> {
+        let library = library.to_string();
+        self.run(move |c| {
+            c.prepare_cached(&format!(
+                "SELECT 1 FROM libraries WHERE id = ?2 AND maps AND id IN ({READS})"
+            ))?
+            .exists(params![who, library])
+        })
+        .await
+    }
+
+    /// Show `library`'s photos on maps, or no longer. False when that is not `who`'s to say.
+    pub async fn set_maps(&self, who: i64, library: &str, on: bool) -> Result<bool> {
+        let library = library.to_string();
+        self.write(move |w| {
+            if !w.may(who, &library)? {
+                return Ok(false);
+            }
+            w.change(&library)?;
+            w.execute(
+                "UPDATE libraries SET maps = ?1 WHERE id = ?2",
+                params![on, library],
+            )?;
+            Ok(true)
+        })
+        .await
+    }
+
     /// Albums, photos and the bytes kept, in all, for the metrics.
     pub async fn totals(&self) -> Result<(u64, u64, u64)> {
         self.run(|c| {

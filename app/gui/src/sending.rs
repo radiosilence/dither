@@ -35,6 +35,18 @@ pub fn rows(album: Option<&str>, cx: &App) -> Vec<AnyElement> {
         .collect()
 }
 
+/// The rows for the new versions of photo `photo`.
+pub fn versions(photo: &str, cx: &App) -> Vec<AnyElement> {
+    let items: Vec<Item> = library(cx)
+        .read(cx)
+        .sending
+        .iter()
+        .filter(|item| item.version_of.as_deref() == Some(photo))
+        .cloned()
+        .collect();
+    items.into_iter().filter_map(|item| row(item, cx)).collect()
+}
+
 fn row(item: Item, cx: &App) -> Option<AnyElement> {
     let lib = library(cx);
     let id = item.id;

@@ -244,6 +244,7 @@ impl Db {
                     folder,
                     size,
                     photo,
+                    ..Declared::default()
                 }],
                 ..Batch::default()
             };
