@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.30.1
+
+### Internal
+
+- **Frame.io's Camera to Cloud, received.** `crates/c2c` stands in for it, for cameras that upload by themselves. Nothing uses it yet.
+- **A release no longer waits for the Mac app.** The server's image and package are published as soon as its own checks pass, and the app is added to the release once Apple has notarised it.
+
 ## 0.30.0
 
 ### Added
