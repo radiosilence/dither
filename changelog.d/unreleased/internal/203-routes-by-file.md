@@ -1,0 +1,1 @@
+- **The web app's files are named for their addresses.** What answers at a typed address is in the file of `src/web/routes/` named for it, the folder says who may ask, and `sdo` writes the router from them.

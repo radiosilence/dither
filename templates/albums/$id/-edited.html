@@ -158,7 +158,7 @@
         .action(kit::Button::quiet(__p("Button: dismiss a dialog", "cancel")).closes("mover"))
         .action(
             kit::Button::primary(__p("Button: move images to another album", "move"))
-                .post(mover::Move::at())
+                .post(crate::web::routes::_signed_in::_writer::images::Move::at())
                 .sends("mover-body"),
         )
 }}

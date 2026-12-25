@@ -20,24 +20,24 @@ use koan_auth::accounts::AccountError;
 use koan_auth::password::Refused;
 use koan_kit_web as kit;
 
-use super::SignedIn;
 use crate::auth::cookie::{SESSION_COOKIE, session_id, set_cookie};
 use crate::auth::session::{SESSION_TTL, Session};
 use crate::error::{AppError, AppResult};
 use crate::web::AppState;
 use crate::web::layout::{Draw, Frame, Helpers as _, Name};
+use crate::web::routes::__root::SignedIn;
 
 /// The signals the password fields are bound to: the page's own, never sent,
 /// so a changed password's answer can empty them.
-pub(in crate::web) const CURRENT: &str = "_current";
-pub(in crate::web) const PASSWORD: &str = "_password";
-pub(in crate::web) const CONFIRM: &str = "_confirm";
+pub const CURRENT: &str = "_current";
+pub const PASSWORD: &str = "_password";
+pub const CONFIRM: &str = "_confirm";
 
 #[get("/account")]
-pub(in crate::web) struct Account {}
+pub struct Account {}
 
-#[view("account/page.html")]
-pub(in crate::web) struct AccountPage {
+#[view("_signed-in/account/page.html")]
+pub struct AccountPage {
     frame: Frame,
     role: Role,
     outcome: Html,
@@ -58,7 +58,7 @@ enum Outcome {
 }
 
 #[derive(Template)]
-#[template(path = "account/outcome.html")]
+#[template(path = "_signed-in/account/-outcome.html")]
 struct Result {
     outcome: Outcome,
 }
@@ -85,7 +85,7 @@ impl Page for Account {
 }
 
 #[post("/account/password")]
-pub(in crate::web) struct NewPassword {
+pub struct NewPassword {
     current: String,
     password: String,
     confirm: String,
@@ -117,7 +117,7 @@ fn answer(outcome: Outcome, secret: Option<&str>) -> AppResult<Response> {
     Ok(response)
 }
 
-pub(in crate::web) async fn change_password(
+pub async fn change_password(
     State(state): State<AppState>,
     Extension(session): Extension<Session>,
     headers: HeaderMap,

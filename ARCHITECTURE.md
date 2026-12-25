@@ -172,15 +172,14 @@ what an action patches by itself goes through
 [askama_datastar](https://github.com/radiosilence/askama-datastar).
 
 ```
-src/web/mod.rs              the route table, and nothing else
+src/web/mod.rs              the routes that are not types, and what is around them all
+src/web/routes/             what answers at each typed address, in the file named for it
+src/web/routes.rs           the router of those, which `sdo` writes from the files
 src/web/paths.rs            the addresses that are not types, as functions of ids
 src/web/state.rs            the state every handler shares
 src/web/layers.rs           counting, preview logging, marked writes, hardening, app-host only
 src/web/client.rs           the host asked for, the client's address, link preview fetchers
 src/web/layout.rs           what every page's layout needs, and the templates' helpers
-src/web/page.rs             the pages
-src/web/page/<page>.rs      one module per signed-in page
-src/web/page/album/         the album page's grid, actions, viewer and move dialog
 src/web/sign.rs             signing in, setting up and joining
 src/web/public/             the public pages, the files, and a video as the player draws it
 src/web/api.rs              the uploader's JSON
@@ -191,24 +190,32 @@ templates/<page>/page.html          each page
 templates/<page>/<part>.html        its parts, and what its actions answer with
 ```
 
-A page's module and its templates carry the name the header and the title give
-it: Albums is `page/albums.rs` and `templates/albums/`. What belongs to a page
-lives with it: the album page's viewer is `page/album/viewer.rs` and
-`templates/album/viewer/`.
+A page's file is named for its address, and its templates are in a folder of the
+same name: Albums is `routes/index.rs` and `templates/index/`, and an album is
+`routes/albums/$id.rs` and `templates/albums/$id/`. A file whose name begins
+with `-` is part of the page whose folder it is in. The names are TanStack
+Router's, by askamastar's convention.
 
-### The route table
+### The router
 
-`web::router` declares every route in one place:
+`sdo` writes `routes.rs` from the files (`mise run dev` as they change,
+`sdo routes` once, listing every address with its file), and CI refuses one that
+is not what they say. A folder whose name begins with `_` is in no address: its
+own file has the `layer` that goes around every route in it, so where a file is
+says who may ask for it.
 
-- **Pages**: Albums (`/`) and an album (`/albums/{id}`) read the session
-  themselves, since `/` is the public domain's front page too and an album's
-  address is what its owner copies; Account and Accounts are behind the session
-  layer.
-- **Actions**: everything a page posts to or reads in place, each a handler
-  in its page's module; the uploader's and the app's JSON under `/api`.
-- **Public**: the album and image pages, the files, `robots.txt`.
+| Folder | Who may ask |
+|---|---|
+| `routes/` | Albums (`/`) and an album read the session themselves, since `/` is the public domain's front page too and an album's address is what its owner copies |
+| `_signed-in/` | An account, on the app's host, whose writes are marked as the app's own |
+| `_signed-in/_writer/` | The same, but not a read-only account |
+| `_signed-in/_writer/_admin/` | An admin |
 
-The address of a page or an action is a type in its page's module
+`web::router` adds the routes that are not types: what the script posts and the
+JSON under `/api`, behind the same layers, by the same functions; signing in;
+and the public album and image pages, the files and `robots.txt`.
+
+The address of a page or an action is a type in its page's file
 (`#[get("/albums/{id}")] struct Album`), which links, forms, buttons and the
 handler are all written with, and from which the router reads the path. The
 others (files, public pages, sign-in, JSON) are constants in `paths`, each
@@ -234,8 +241,8 @@ One drawing of it answers a browser loading the address, a link followed in
 place, and an open page that has missed something. Links load in place by themselves;
 one that leads to anything but a page (sign out, the broadcast studio) says
 `rel="external"`. What a page needs of its request is an extractor, and its
-refusal is the answer: `albums::Home` sends someone not signed in to do so, and
-`album::Editor` sends anyone but an album's owner to the page it shares.
+refusal is the answer: `index::Home` sends someone not signed in to do so, and
+`albums::id::Editor` sends anyone but an album's owner to the page it shares.
 
 What can change on an open page is a `Topic` (`src/topics.rs`). Each write to
 the database adds the topics it changed as it makes the change, and `Db::exec`
@@ -335,7 +342,7 @@ deriving `Template`, each with a file under `templates/`. A view embeds another 
 markup, and escapes every other value. Nothing builds
 markup with `format!`, the one `Html::trusted` is `markdown::html`, a
 sanitiser with its tests, and no template uses `|safe`. A share snippet is a
-template too (`album/viewer/share.html`, `.md`, `.bbcode`), so a caption in
+template too (`images/$id/-share.html`, `.md`, `.bbcode`), so a caption in
 an `alt` is escaped as an attribute and in Markdown as link text.
 
 Datastar expressions are constants. A value that differs per element goes in

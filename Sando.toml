@@ -19,3 +19,7 @@ build = "mise run web:css"
 dev = "mise run web:css"
 # Every file that a class can be in, and the version of the kit.
 on = ["styles/**", "templates/**", "src/**", "browser/**", "Cargo.lock"]
+
+# The files of the pages, from which `src/web/routes.rs` is written.
+[routes]
+dir = "src/web/routes"

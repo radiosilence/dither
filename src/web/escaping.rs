@@ -14,12 +14,13 @@ use axum::http::{Request, StatusCode, header};
 use serde_json::json;
 
 use super::fixture::{App, app, jpeg, made};
-use super::page::account::Account;
-use super::page::accounts::Accounts;
-use super::page::album::actions::Cover;
-use super::page::album::{Album, mover, viewer};
-use super::page::albums::Albums;
 use super::paths;
+use super::routes::_signed_in::_writer::_admin::accounts::Accounts;
+use super::routes::_signed_in::_writer::albums::id::{Cover, mover};
+use super::routes::_signed_in::_writer::images::{Move, id as viewer};
+use super::routes::_signed_in::account::Account;
+use super::routes::albums::id::Album;
+use super::routes::index::Albums;
 use crate::auth::cookie::SESSION_COOKIE;
 
 /// Text shaped like markup, with every character escaping changes.
@@ -205,7 +206,7 @@ async fn markup_from_people_is_escaped_once_everywhere() {
     );
     let moved = app
         .submit(
-            &mover::Move::at().to_string(),
+            &Move::at().to_string(),
             &[("ids", image.as_str()), ("to", ""), ("title", HOSTILE)],
             Some(&owner),
         )

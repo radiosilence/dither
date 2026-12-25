@@ -19,7 +19,7 @@ use koan_auth::password::Refused;
 use koan_kit_web as kit;
 
 use super::layout::Helpers as _;
-use super::page::albums::Albums;
+use super::routes::index::Albums;
 use super::{AppState, paths};
 use crate::auth::cookie::{SESSION_COOKIE, clear_cookie, session_id, set_cookie};
 use crate::auth::session::SESSION_TTL;

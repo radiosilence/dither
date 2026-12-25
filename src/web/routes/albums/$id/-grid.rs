@@ -8,20 +8,21 @@ use askamastar::{Address as _, Changes, Live, Part, view};
 use axum::response::Result;
 use koan_kit_web as kit;
 
-use super::{Album, Editor, owned, viewer};
+use super::{Album, Editor, owned};
 use crate::db::{Image, Status};
 use crate::error::AppError;
 use crate::jobs::Failure;
 use crate::topics::Topic;
 use crate::web::layout::wash_url;
 use crate::web::paths;
+use crate::web::routes::_signed_in::_writer::images::id as viewer;
 
 /// Images on the page as it opens, and how many more each time their end is
 /// near.
-pub(super) const STEP: u32 = 120;
+pub const STEP: u32 = 120;
 
-#[view("album/grid.html")]
-pub(super) struct Grid {
+#[view("albums/$id/-grid.html")]
+pub struct Grid {
     album: String,
     shown: u32,
     tiles: Vec<Live<Tile>>,
@@ -67,7 +68,7 @@ impl Part for Grid {
     }
 }
 
-#[view("album/tile.html")]
+#[view("albums/$id/-tile.html")]
 struct Tile {
     id: String,
     is_cover: bool,
@@ -130,7 +131,7 @@ impl Part for Tile {
 }
 
 /// How far along the making of an image is.
-#[view("album/progress.html")]
+#[view("albums/$id/-progress.html")]
 struct Progress {
     id: String,
     /// In thousandths.

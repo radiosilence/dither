@@ -25,52 +25,52 @@ use koan_auth::Role;
 use koan_auth::accounts::AccountError;
 use koan_kit_web as kit;
 
-use super::SignedIn;
 use crate::auth::session::Session;
 use crate::error::{AppError, AppResult};
 use crate::web::AppState;
 use crate::web::layout::{Draw, Frame, Helpers as _, Name, human};
 use crate::web::paths;
+use crate::web::routes::__root::SignedIn;
 
 /// The signal the new account's name is bound to: the page's own, never sent,
 /// so a made account's answer can empty it.
-pub(in crate::web) const NEW_USER: &str = "_newuser";
+pub const NEW_USER: &str = "_newuser";
 
 #[get("/accounts")]
-pub(in crate::web) struct Accounts {}
+pub struct Accounts {}
 
 /// Making an account.
 #[post("/accounts")]
-pub(in crate::web) struct Create {
+pub struct Create {
     newuser: String,
     newrole: Role,
 }
 
 /// A new invite link for an account.
 #[post("/accounts/{id}/invite")]
-pub(in crate::web) struct Invite {
+pub struct Invite {
     id: i64,
 }
 
 /// Resetting an account's password.
 #[post("/accounts/{id}/reset")]
-pub(in crate::web) struct Reset {
+pub struct Reset {
     id: i64,
 }
 
 #[post("/accounts/{id}/role")]
-pub(in crate::web) struct SetRole {
+pub struct SetRole {
     id: i64,
     role: Role,
 }
 
 #[post("/accounts/{id}/delete")]
-pub(in crate::web) struct Delete {
+pub struct Delete {
     id: i64,
 }
 
-#[view("accounts/page.html")]
-pub(in crate::web) struct AccountsPage {
+#[view("_signed-in/_writer/_admin/accounts/page.html")]
+pub struct AccountsPage {
     frame: Frame,
     outcome: Html,
     list: Html,
@@ -78,7 +78,7 @@ pub(in crate::web) struct AccountsPage {
 
 /// The accounts, each with what can be done to it.
 #[derive(Template)]
-#[template(path = "accounts/list.html")]
+#[template(path = "_signed-in/_writer/_admin/accounts/-list.html")]
 struct List {
     accounts: Vec<Row>,
 }
@@ -95,7 +95,7 @@ struct Row {
 
 /// The roles to choose from, worded by the template that asks: the words
 /// are the template's, so a translator reaches them.
-pub(in crate::web) fn roles(
+pub fn roles(
     user: impl Into<kit::Text<'static>>,
     readonly: impl Into<kit::Text<'static>>,
     admin: impl Into<kit::Text<'static>>,
@@ -130,14 +130,17 @@ enum Shown {
 }
 
 #[derive(Template)]
-#[template(path = "accounts/outcome.html")]
+#[template(path = "_signed-in/_writer/_admin/accounts/-outcome.html")]
 struct Outcome {
     shown: Shown,
 }
 
 /// A [`Problem`] in words, for the page's question.
 #[derive(Template)]
-#[template(path = "accounts/refused.html", escape = "none")]
+#[template(
+    path = "_signed-in/_writer/_admin/accounts/-refused.html",
+    escape = "none"
+)]
 struct Refused {
     problem: Problem,
 }
@@ -218,7 +221,7 @@ async fn invited(state: &AppState, id: i64, reset: bool) -> AppResult<Shown> {
     }
 }
 
-pub(in crate::web) async fn create(
+pub async fn create(
     State(state): State<AppState>,
     Extension(session): Extension<Session>,
     Create { newuser, newrole }: Create,
@@ -243,14 +246,11 @@ pub(in crate::web) async fn create(
     Ok(askama_datastar::events(events))
 }
 
-pub(in crate::web) async fn invite(
-    State(state): State<AppState>,
-    Invite { id }: Invite,
-) -> AppResult<Response> {
+pub async fn invite(State(state): State<AppState>, Invite { id }: Invite) -> AppResult<Response> {
     Ok(answer(invited(&state, id, false).await?, None))
 }
 
-pub(in crate::web) async fn reset(
+pub async fn reset(
     State(state): State<AppState>,
     Extension(session): Extension<Session>,
     Reset { id }: Reset,
@@ -267,7 +267,7 @@ pub(in crate::web) async fn reset(
     Ok(answer(invited(&state, id, true).await?, None))
 }
 
-pub(in crate::web) async fn set_role(
+pub async fn set_role(
     State(state): State<AppState>,
     Extension(session): Extension<Session>,
     SetRole { id, role }: SetRole,
@@ -283,7 +283,7 @@ pub(in crate::web) async fn set_role(
     Ok(answer(shown, Some(list(&state, &session).await?)))
 }
 
-pub(in crate::web) async fn delete(
+pub async fn delete(
     State(state): State<AppState>,
     Extension(session): Extension<Session>,
     Delete { id }: Delete,

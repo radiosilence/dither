@@ -33,7 +33,8 @@ use crate::auth::session::Session;
 use crate::db::{AlbumEdit, Image, Status, TEXT_MAX, TITLE_MAX, cut};
 use crate::error::{AppError, AppResult};
 use crate::views::{Stats, Totals};
-use crate::web::page::album::{owned, viewer};
+use crate::web::routes::_signed_in::_writer::images::id as viewer;
+use crate::web::routes::albums::id::owned;
 use crate::web::{AppState, paths};
 
 use super::answers::{

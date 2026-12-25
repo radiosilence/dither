@@ -1,4 +1,4 @@
-{% import "accounts/problems.html" as problems %}
+{% import "_signed-in/_writer/_admin/accounts/-problems.html" as problems %}
 <div id="outcome">{% match shown %}{% when Shown::Nothing %}{% when Shown::Invite with { username, link, reset } %}
       {%-
           let field = kit::CopyField::new(__("invite link"), link, __("copy link"))

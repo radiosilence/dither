@@ -19,7 +19,7 @@
           kit::Input::password("current")
               .autocomplete("current-password")
               .required()
-              .bind(crate::web::page::account::CURRENT),
+              .bind(crate::web::routes::_signed_in::account::CURRENT),
       )
   }}
   {{
@@ -29,7 +29,7 @@
               .autocomplete("new-password")
               .attr("minlength", "8")
               .required()
-              .bind(crate::web::page::account::PASSWORD),
+              .bind(crate::web::routes::_signed_in::account::PASSWORD),
       )
   }}
   {{
@@ -39,7 +39,7 @@
               .autocomplete("new-password")
               .attr("minlength", "8")
               .required()
-              .bind(crate::web::page::account::CONFIRM),
+              .bind(crate::web::routes::_signed_in::account::CONFIRM),
       )
   }}
   {{ kit::Button::primary(__("change password")).submit() }}

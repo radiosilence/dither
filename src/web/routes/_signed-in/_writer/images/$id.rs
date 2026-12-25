@@ -7,40 +7,48 @@
 //! as an HTML attribute, or as Markdown's link text.
 
 use askama::Template;
-use askamastar::{Action, get, view};
-use axum::Extension;
+use askamastar::{Action, get, post, view};
 use axum::body::Body;
-use axum::extract::State;
-use axum::http::header;
+use axum::extract::rejection::JsonRejection;
+use axum::extract::{Path, State};
+use axum::http::{StatusCode, header};
 use axum::response::{IntoResponse, Response};
+use axum::{Extension, Json};
 use koan_kit_web as kit;
 
-use super::actions::{Cover, DeleteImage};
-use super::{ViewCounts, mover, view_counts};
 use crate::auth::session::Session;
-use crate::db::{Place, Status};
+use crate::db::{Place, Status, TEXT_MAX, cut};
 use crate::error::{AppError, AppResult};
 use crate::jobs::Failure;
 use crate::media::{DISPLAY_MAX, fit};
 use crate::store;
 use crate::web::layout::{Draw, Helpers as _, human, wash_url};
 use crate::web::public::clip::{Clip, clip};
+use crate::web::routes::_signed_in::_writer::albums::id::{Cover, mover};
+use crate::web::routes::_signed_in::_writer::images::{Failed, delete_images, tell};
+use crate::web::routes::albums::id::{ViewCounts, view_counts};
 use crate::web::{AppState, paths};
 
 /// An image in the viewer.
 #[get("/images/{id}/view")]
-pub(in crate::web) struct Open {
+pub struct Open {
     id: String,
 }
 
 /// The TIFF an image was uploaded as.
 #[get("/images/{id}/tiff")]
-pub(in crate::web) struct Tiff {
+pub struct Tiff {
     id: String,
 }
 
-#[view("album/viewer/body.html")]
-pub(in crate::web) struct Viewer {
+/// Deleting one image, from the viewer.
+#[post("/images/{id}/delete")]
+pub struct DeleteImage {
+    id: String,
+}
+
+#[view("_signed-in/_writer/images/$id/view.html")]
+pub struct Viewer {
     id: String,
     wash: Option<String>,
     album: String,
@@ -124,7 +132,7 @@ pub(crate) struct Links {
 }
 
 /// An image's share links, on the public address `public`.
-pub(in crate::web) fn links(public: &str, image: &crate::db::Image) -> Links {
+pub fn links(public: &str, image: &crate::db::Image) -> Links {
     let direct = paths::absolute(public, &paths::original(&image.id, image.kind.ext()));
     let alt = crate::markdown::line(&image.caption);
     let page = paths::absolute(public, &paths::image_page(&image.id));
@@ -166,7 +174,7 @@ pub(in crate::web) fn links(public: &str, image: &crate::db::Image) -> Links {
 
 /// An image or video as HTML for another site's page.
 #[derive(Template)]
-#[template(path = "album/viewer/share.html")]
+#[template(path = "_signed-in/_writer/images/$id/-share.html")]
 struct ShareHtml<'a> {
     src: &'a str,
     alt: &'a str,
@@ -176,7 +184,7 @@ struct ShareHtml<'a> {
 
 /// An image as Markdown, linked to `link` when it is a video's poster.
 #[derive(Template)]
-#[template(path = "album/viewer/share.md", escape = "none")]
+#[template(path = "_signed-in/_writer/images/$id/-share.md", escape = "none")]
 struct ShareMarkdown<'a> {
     src: &'a str,
     alt: &'a str,
@@ -200,7 +208,7 @@ impl ShareMarkdown<'_> {
 
 /// An image as forum BBCode, linked to `link` when it is a video's poster.
 #[derive(Template)]
-#[template(path = "album/viewer/share.bbcode", escape = "none")]
+#[template(path = "_signed-in/_writer/images/$id/-share.bbcode", escape = "none")]
 struct ShareBbcode<'a> {
     src: &'a str,
     link: Option<&'a str>,
@@ -214,11 +222,7 @@ fn text(view: &impl Template) -> String {
 }
 
 /// Image `id` in the viewer, if `session`'s.
-pub(in crate::web) async fn viewer(
-    state: &AppState,
-    session: &Session,
-    id: &str,
-) -> AppResult<Viewer> {
+pub async fn viewer(state: &AppState, session: &Session, id: &str) -> AppResult<Viewer> {
     if !crate::id::valid(id) {
         return Err(AppError::NotFound);
     }
@@ -278,7 +282,7 @@ pub(in crate::web) async fn viewer(
 }
 
 /// The viewer's body, morphed into its dialog.
-pub(in crate::web) async fn view(
+pub async fn view(
     State(state): State<AppState>,
     Extension(session): Extension<Session>,
     Open { id }: Open,
@@ -287,7 +291,7 @@ pub(in crate::web) async fn view(
 }
 
 /// The TIFF, its metadata still in it, for the album's owner alone whether or not the album is private.
-pub(in crate::web) async fn tiff(
+pub async fn tiff(
     State(state): State<AppState>,
     Extension(session): Extension<Session>,
     Tiff { id }: Tiff,
@@ -319,6 +323,91 @@ pub(in crate::web) async fn tiff(
         ),
     ];
     Ok((headers, body).into_response())
+}
+
+#[derive(serde::Deserialize)]
+pub struct Effect {
+    effect: dither_effects::Effect,
+    dot_size: Option<u8>,
+    tweaks: Option<dither_effects::Tweaks>,
+}
+
+pub async fn effect(
+    State(state): State<AppState>,
+    Extension(session): Extension<Session>,
+    Path(id): Path<String>,
+    body: Result<Json<Effect>, JsonRejection>,
+) -> AppResult<StatusCode> {
+    // An unknown name is the caller's mistake to read about.
+    let Json(body) = body.map_err(|e| AppError::BadRequest(e.body_text()))?;
+    if body
+        .dot_size
+        .is_some_and(|size| !dither_effects::DOT_SIZES.contains(&size))
+    {
+        return Err(AppError::BadRequest(
+            "dot size must be between 2 and 16".into(),
+        ));
+    }
+    if body.tweaks.is_some_and(|t| !t.valid()) {
+        return Err(AppError::BadRequest(
+            "strength runs from 0 to 100, and brightness, contrast and colour from -100 to 100"
+                .into(),
+        ));
+    }
+    if state
+        .db
+        .set_effect(
+            &session.username,
+            &id,
+            body.effect,
+            body.dot_size,
+            body.tweaks,
+        )
+        .await?
+    {
+        Ok(StatusCode::NO_CONTENT)
+    } else {
+        Err(AppError::NotFound)
+    }
+}
+
+#[derive(serde::Deserialize)]
+pub struct Caption {
+    caption: String,
+}
+
+/// Saved as it is typed, and as the viewer moves on.
+pub async fn caption(
+    State(state): State<AppState>,
+    Extension(session): Extension<Session>,
+    Path(id): Path<String>,
+    Json(body): Json<Caption>,
+) -> AppResult<StatusCode> {
+    if state
+        .db
+        .set_caption(&session.username, &id, &cut(&body.caption, TEXT_MAX))
+        .await?
+    {
+        Ok(StatusCode::NO_CONTENT)
+    } else {
+        Err(AppError::NotFound)
+    }
+}
+
+/// What tells the page that image `id` was deleted, so a viewer still showing it moves on.
+#[derive(Template)]
+#[template(path = "_signed-in/_writer/images/$id/-deleted.html")]
+struct Deleted {
+    id: String,
+}
+
+pub async fn delete_image(
+    State(state): State<AppState>,
+    Extension(session): Extension<Session>,
+    DeleteImage { id }: DeleteImage,
+) -> Result<Response, Failed> {
+    delete_images(&state, &session, vec![id.clone()]).await?;
+    Ok(askama_datastar::events([tell(&Deleted { id }).into()]))
 }
 
 #[cfg(test)]

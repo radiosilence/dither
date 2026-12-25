@@ -1,10 +1,9 @@
 //! HTTP: the app behind sign-in, the public pages and image files, and the
 //! JSON the uploader speaks.
 //!
-//! [`router`] declares every route, in one place. The app's pages are modules
-//! of [`page`], named as the header and the title name them, and an action is
-//! a handler in its page's module; the address of either is a type there, which
-//! the router reads its path from. Every other path is formatted by [`paths`].
+//! A page's address, and an action's, is a type in the file of [`routes`] named
+//! for it, and `sdo` writes the router of those. [`router`] puts beside it every
+//! other route, whose path is formatted by [`paths`].
 //!
 //! One router serves both hosts. While the public pages share the app's
 //! hostname that is the whole story; once they have a domain of their own,
@@ -18,9 +17,9 @@ pub mod client;
 mod layers;
 pub mod layout;
 pub mod live;
-mod page;
 pub mod paths;
 pub mod public;
+mod routes;
 mod sign;
 mod state;
 pub mod work;
@@ -51,29 +50,19 @@ fn app_policy() -> Csp {
 }
 
 pub fn router(state: AppState) -> Router {
-    use page::{account, accounts, album, albums};
+    use routes::_signed_in::{self, _writer as writer};
+    use writer::_admin::accounts::Accounts;
 
     let mut stopping = state.stopping.clone();
     let stopping = async move { drop(stopping.wait_for(|stopping| *stopping).await) };
 
-    // Behind sign-in: the pages and their actions. Albums and an album are
-    // outside the session layer, below, since each reads the session itself.
-    let actions = Router::new()
-        .handle(albums::create)
-        // An album
-        .route(paths::ALBUM_META, post(album::actions::meta))
-        .route(paths::ALBUM_ORDER, post(album::actions::order))
-        .handle(album::actions::cover)
-        .handle(album::actions::cover_chosen)
-        .handle(album::actions::delete)
-        .handle(album::mover::mover)
-        .handle(album::viewer::view)
-        .handle(album::viewer::tiff)
-        .route(paths::EFFECT, post(album::actions::effect))
-        .route(paths::CAPTION, post(album::actions::caption))
-        .handle(album::mover::move_images)
-        .handle(album::actions::delete_image)
-        .handle(album::actions::delete_chosen)
+    // What the script posts, and the JSON, are not typed routes: they are
+    // behind the same layers as those are.
+    let writer = Router::new()
+        .route(paths::ALBUM_META, post(writer::albums::id::meta))
+        .route(paths::ALBUM_ORDER, post(writer::albums::id::order))
+        .route(paths::EFFECT, post(writer::images::id::effect))
+        .route(paths::CAPTION, post(writer::images::id::caption))
         // The uploader's JSON
         .route(paths::API_UPLOADS, post(api::begin))
         .route(
@@ -102,45 +91,24 @@ pub fn router(state: AppState) -> Router {
         .route(paths::API_IMAGES_MOVE, post(api::library::move_images))
         .route(paths::API_IMAGES_DELETE, post(api::library::delete_images))
         .route(paths::API_CHANGES, get(api::changes::changes));
-    // Accounts: the admins' page and its actions.
     let admin = Router::new()
         .route(paths::API_BROADCAST, get(live::details).post(live::change))
         .route(paths::BROADCAST, get(live::studio).post(live::change))
-        .page::<accounts::Accounts>()
-        .handle(accounts::create)
-        .handle(accounts::invite)
-        .handle(accounts::reset)
-        .handle(accounts::set_role)
-        .handle(accounts::delete)
         .route(
             "/users",
-            get(|| async { Redirect::permanent(&accounts::Accounts::at().to_string()) }),
-        )
-        .layer(middleware::from_fn(crate::auth::extract::require_admin));
-    // Account: its own password is a readonly account's one write, and
-    // signing an app out is another.
+            get(|| async { Redirect::permanent(&Accounts::at().to_string()) }),
+        );
+    // Signing an app out is a read-only account's to do.
     let own = Router::new()
-        .page::<account::Account>()
-        .handle(account::change_password)
         .route(
             paths::API_SESSION,
             axum::routing::delete(api::session::sign_out),
         )
         .route(paths::API_SESSION_RENEW, post(api::session::renew));
-    let protected = Router::new()
-        .merge(actions)
-        .merge(admin)
-        .layer(middleware::from_fn(crate::auth::extract::require_writer))
-        .merge(own)
-        .layer(middleware::from_fn(layers::marked_writes))
-        .layer(middleware::from_fn_with_state(
-            state.clone(),
-            crate::auth::extract::require_session,
-        ));
+    let writer = writer::layer(writer.merge(writer::_admin::layer(admin)));
+    let signed_in = _signed_in::layer(own.merge(writer), &state);
     let app_only = Router::new()
         .route(paths::RELAY_AUTH, post(live::authorize))
-        .page::<album::Album>()
-        .merge(protected)
         .route(paths::LOGIN, get(sign::login_form).post(sign::login))
         .route(paths::API_SESSION, post(api::session::sign_in))
         .route(paths::SETUP, get(sign::setup_form).post(sign::setup))
@@ -151,7 +119,8 @@ pub fn router(state: AppState) -> Router {
             layers::app_host_only,
         ));
     Router::new()
-        .page::<albums::Albums>()
+        .merge(routes::router(&state))
+        .merge(signed_in)
         .merge(app_only)
         .route(
             paths::HEART,
