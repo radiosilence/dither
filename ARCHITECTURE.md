@@ -221,6 +221,18 @@ account's role is read on every request. Sign-in allows an address ten tries a
 minute and an account sixty failures a minute, the latter not applied to networks
 the account signed in from in the last week.
 
+## Cameras over Wi-Fi
+
+`crates/c2c` stands in for Frame.io's Camera to Cloud, which some cameras upload to by themselves. It has four parts: a name server that answers for `api.frame.io` and refuses every other name, a root certificate for the camera and the one certificate it signs, the TLS listener, and Frame.io's published API for devices. It knows nothing of dïther: who a camera belongs to and what becomes of a file are its `Host`'s to say.
+
+**The root's key is never written down.** It signs the server's certificate and is forgotten, so a camera that trusts the root trusts nothing but this one server. The root is limited to names under `frame.io`; another copy of it, without the limit, is for a camera that does not understand one.
+
+**A camera has one key**, kept here as its SHA-256. Frame.io replaces a camera's tokens at every renewal, and a camera that misses the answer has to be paired again, which over a phone's connection would be often. The key only lets files in, and stops working when the camera is unpaired.
+
+**A file is acknowledged once the host has it.** Parts arrive in any order and are kept on disk, so a restart loses none. The last part's answer waits for the file to be taken, and a failure there has the camera send that part again. Taking a file is a task of its own, so a camera that hangs up does not stop it half way, and the note that it was taken means that a part sent again is not a second file.
+
+**Its port is open to anyone**, since a camera away from home comes from any address. Connections are counted by address and in all, one that says nothing for a minute is closed, and an address has five codes in use at most. A code pairs one camera once. What the host is told of a request it does not know has any key taken out.
+
 ## Picture effects
 
 An effect is an edit of a still photo: its name, a dot size and a JSON object of adjustments. The filters are one crate, `app/effects`, which the app links, the server's build compiles to WebAssembly for the browser, and the server itself uses only for the names and limits it checks. The server and its workers never run a filter, and direct files and link previews retain their original colours.
