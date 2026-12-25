@@ -259,13 +259,15 @@ async fn serve() -> anyhow::Result<()> {
     // then the database is copied a last time, so nothing acknowledged is
     // lost with the pod.
     state.views.flush(&state.db, true).await;
-    if let Some(cameras) = &state.cameras {
-        let stopped = tokio::time::timeout(Duration::from_secs(30), cameras.stop());
-        if stopped.await.is_err() {
+    let limit = Duration::from_secs(30);
+    let cameras = async {
+        if let Some(cameras) = &state.cameras
+            && tokio::time::timeout(limit, cameras.stop()).await.is_err()
+        {
             tracing::warn!("a camera's file is still being taken");
         }
-    }
-    uploads.drain(Duration::from_secs(30)).await;
+    };
+    tokio::join!(cameras, uploads.drain(limit));
     let _ = snapshot_stop.send(true);
     let _ = snapshots.await;
     tracing::info!("stopped");

@@ -14,6 +14,7 @@ use std::net::{IpAddr, Ipv4Addr};
 use std::os::unix::fs::OpenOptionsExt as _;
 use std::path::Path;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use anyhow::Context as _;
@@ -67,8 +68,10 @@ struct Host {
     uploads: Arc<Uploads>,
     /// The last first.
     steps: parking_lot::Mutex<VecDeque<Seen>>,
-    /// Whether the server is stopping. Held to read while a file is taken.
-    stopping: tokio::sync::RwLock<bool>,
+    /// Whether the server is stopping, so that no more files are taken.
+    stopping: AtomicBool,
+    /// Held to read while a file is taken.
+    taking: tokio::sync::RwLock<()>,
 }
 
 /// All of them PEM.
@@ -121,6 +124,7 @@ impl Cameras {
             uploads,
             steps: Default::default(),
             stopping: Default::default(),
+            taking: Default::default(),
         };
         Ok(Self {
             receiver: Arc::new(Receiver::new(host, dir.join("incoming"))?),
@@ -173,10 +177,12 @@ impl Cameras {
         });
     }
 
-    /// Take no more files, once those being taken are in: what a camera is told has arrived has to be in the last copy
+    /// Take no more files, and wait for those being taken: what a camera is told has arrived has to be in the last copy
     /// of the database. It sends the others again.
     pub async fn stop(&self) {
-        *self.receiver.host().stopping.write().await = true;
+        let host = self.receiver.host();
+        host.stopping.store(true, Ordering::SeqCst);
+        drop(host.taking.write().await);
     }
 
     /// The root for a camera's memory card. The `unlimited` one is for a camera that refuses the other, which can
@@ -246,8 +252,8 @@ impl c2c::Host for Host {
     }
 
     async fn take(&self, camera: &Paired, file: &File, path: &Path) -> Result<(), Error> {
-        let stopping = self.stopping.read().await;
-        if *stopping {
+        let _taking = self.taking.read().await;
+        if self.stopping.load(Ordering::SeqCst) {
             return Err("the server is stopping".into());
         }
         let (folder, name) = named(file);
