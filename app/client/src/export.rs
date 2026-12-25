@@ -3,8 +3,8 @@
 //! Every file of a photo goes, in its latest version: a raw, the JPEG beside
 //! it and the sidecar with its adjustments. Files of one photo keep names
 //! that differ only in their extensions, since that is how editors know they
-//! belong together: where a name is taken by something else, the whole photo
-//! is numbered (`DSCF0001 2.RAF`, `DSCF0001 2.xmp`).
+//! belong together: where something else has the name, whatever its extension,
+//! the whole photo is numbered (`DSCF0001 2.RAF`, `DSCF0001 2.xmp`).
 //!
 //! Nothing in the folder is ever replaced. A file that is there already is
 //! left, and so is a sidecar that an editor has since written to beside its
@@ -66,7 +66,10 @@ pub fn export(
         client,
         folder,
         stop,
-        names: Mutex::default(),
+        before: (std::fs::read_dir(folder).into_iter().flatten().flatten())
+            .map(|entry| stem(&entry.file_name().to_string_lossy()))
+            .collect(),
+        given: Mutex::default(),
         state: Mutex::new((
             Progress {
                 photos: photos.len(),
@@ -118,9 +121,10 @@ struct Run<'a, P> {
     client: &'a Client,
     folder: &'a Path,
     stop: &'a Stop,
-    /// The names this export has given out, in lower case, as a Mac's disk
-    /// compares them.
-    names: Mutex<HashSet<String>>,
+    /// The names in the folder as the export began, and those it has given
+    /// to photos, as [`stem`] has them.
+    before: HashSet<String>,
+    given: Mutex<HashSet<String>>,
     state: Mutex<(Progress, Exported)>,
     progress: &'a P,
 }
@@ -203,10 +207,11 @@ impl<P: Fn(Progress) + Sync> Run<'_, P> {
     /// Where each of a photo's files goes, and what is there.
     fn place(&self, files: &[PhotoFile]) -> Vec<(PathBuf, There)> {
         let plain = plain(files);
-        let mut names = lock(&self.names);
+        let mut given = lock(&self.given);
         for n in 1.. {
             let named: Vec<String> = plain.iter().map(|name| numbered(name, n)).collect();
-            if named.iter().any(|n| names.contains(&n.to_lowercase())) {
+            let stems: Vec<String> = named.iter().map(|name| stem(name)).collect();
+            if stems.iter().any(|stem| given.contains(stem)) {
                 continue;
             }
             let placed: Vec<(PathBuf, There)> = (named.iter().zip(files))
@@ -216,14 +221,15 @@ impl<P: Fn(Progress) + Sync> Run<'_, P> {
                     (to, there)
                 })
                 .collect();
-            let mut originals = (placed.iter().zip(files)).filter(|(_, f)| f.role != "sidecar");
-            // A sidecar that differs is this photo's own when the photo is
-            // there beside it, and another's when it is not.
-            let beside = originals.clone().any(|((_, t), _)| *t == There::Same);
-            let taken = originals.any(|((_, t), _)| *t == There::Other)
-                || !beside && placed.iter().any(|(_, t)| *t == There::Other);
+            // What has the name is this photo, exported before, when a file
+            // of it is among them: then only a sidecar may have changed.
+            let mut files = placed.iter().zip(files);
+            let taken = match placed.iter().any(|(_, there)| *there == There::Same) {
+                true => files.any(|((_, t), f)| *t == There::Other && f.role != "sidecar"),
+                false => stems.iter().any(|stem| self.before.contains(stem)),
+            };
             if !taken {
-                names.extend(named.iter().map(|n| n.to_lowercase()));
+                given.extend(stems);
                 return placed;
             }
         }
@@ -308,24 +314,35 @@ fn plain(files: &[PhotoFile]) -> Vec<String> {
         .collect()
 }
 
-/// `name` as the `n`th of that name: the number goes before what follows the
-/// photo's own name, which for `DSCF0001.RAF.xmp` is both extensions.
-fn numbered(name: &str, n: usize) -> String {
-    if n == 1 {
-        return name.into();
-    }
+/// Where what follows a photo's own name begins in `name`, which for
+/// `DSCF0001.RAF.xmp` is both extensions.
+fn extensions(name: &str) -> usize {
     let known = |name: &str| {
         let extension = name.rsplit_once('.').map(|(_, e)| e.to_lowercase());
         extension.is_some_and(|e| EXTENSIONS.contains(&e.as_str()))
     };
-    let at = match name.rfind('.') {
+    match name.rfind('.') {
         Some(last) if name[last..].eq_ignore_ascii_case(".xmp") && known(&name[..last]) => {
             name[..last].rfind('.').unwrap_or(last)
         }
         Some(last) => last,
         None => name.len(),
-    };
-    format!("{} {n}{}", &name[..at], &name[at..])
+    }
+}
+
+/// The name a photo's files share, in lower case, as a Mac's disk compares
+/// them.
+fn stem(name: &str) -> String {
+    name[..extensions(name)].to_lowercase()
+}
+
+/// `name` as the `n`th of that name.
+fn numbered(name: &str, n: usize) -> String {
+    if n == 1 {
+        return name.into();
+    }
+    let (stem, extensions) = name.split_at(extensions(name));
+    format!("{stem} {n}{extensions}")
 }
 
 #[cfg(test)]

@@ -167,23 +167,34 @@ fn photos_of_the_same_name_are_numbered_whole() {
         let done = export(&library.client, photo, to.path(), &Stop::new(), |_| {});
         assert_eq!((done.photos, done.failed), (1, vec![]));
     }
-    // A disk that tells capitals apart has room for the first as it is.
-    let apart = !to.path().join("DSCF0001.raf").exists();
-    let held = held(to.path());
-    let named = |name: &str, contents: &str| held.contains(&(name.into(), contents.into()));
-    assert!(named("dscf0001.raf", "someone else's"), "{held:?}");
-    let [first, second] = if apart { ["", " 2"] } else { [" 2", " 3"] };
-    assert!(named(&format!("DSCF0001{first}.RAF"), "one"), "{held:?}");
-    assert!(
-        named(&format!("DSCF0001{first}.RAF.xmp"), "edit of one"),
-        "{held:?}"
+    let files = [
+        ("DSCF0001 2.RAF", "one"),
+        ("DSCF0001 2.RAF.xmp", "edit of one"),
+        ("DSCF0001 3.RAF", "two"),
+        ("DSCF0001 3.xmp", "edit of two"),
+        ("dscf0001.raf", "someone else's"),
+    ];
+    assert_eq!(held(to.path()), pairs(&files));
+}
+
+/// Side by side under one name, an editor would take them for one photo.
+#[test]
+fn a_jpeg_is_not_put_beside_another_photos_raw() {
+    let to = tempfile::tempdir().unwrap();
+    let library = library(&[
+        &[("original", "DSCF0001.RAF", "a raw")],
+        &[("original", "DSCF0001.JPG", "another camera's")],
+    ]);
+    let done = library.export(to.path());
+    assert_eq!((done.photos, done.failed), (2, vec![]));
+    let names: HashSet<String> = held(to.path()).iter().map(|(name, _)| stem(name)).collect();
+    assert_eq!(
+        names,
+        HashSet::from(["dscf0001".into(), "dscf0001 2".into()])
     );
-    assert!(named(&format!("DSCF0001{second}.RAF"), "two"), "{held:?}");
-    assert!(
-        named(&format!("DSCF0001{second}.xmp"), "edit of two"),
-        "{held:?}"
-    );
-    assert_eq!(held.len(), 5);
+    // Again, each is known for its own.
+    let done = library.export(to.path());
+    assert_eq!((done.photos, held(to.path()).len()), (2, 2));
 }
 
 #[test]
