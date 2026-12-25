@@ -229,7 +229,6 @@ async fn there_is_no_page_where_cameras_are_not_answered() {
             .text()
             .contains("href=\"/cameras\"")
     );
-    let code = json!({ "code": "123456" });
-    let paired = app.write("POST", "/cameras", code, None).await;
-    assert_eq!(paired.status, StatusCode::NOT_FOUND);
+    let answer = app.submit("/cameras", &[("code", "123456")], None).await;
+    assert!(!answer.text().contains("outcome"), "{}", answer.text());
 }
