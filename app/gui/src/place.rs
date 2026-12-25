@@ -56,13 +56,13 @@ pub fn section(
             links(menu, place)
         })
         .child(
-            Button::new("open-in-maps", ButtonKind::Bordered)
+            Button::new("open-in-maps", ButtonKind::Text)
                 .icon(Icon::OpenExternal)
                 .label("open in…"),
         );
     let on = map.is_some();
     let href = photo.href.clone();
-    let shown = Button::new("show-maps", ButtonKind::Bordered)
+    let shown = Button::new("show-maps", ButtonKind::Text)
         .label(if on { "hide maps" } else { "show maps" })
         .help("maps come from OpenStreetMap, which learns roughly where your photos were taken")
         .on_click(move |_, _, cx| {

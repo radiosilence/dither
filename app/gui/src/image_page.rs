@@ -34,8 +34,8 @@ const POLL: std::time::Duration = std::time::Duration::from_secs(5);
 const STAND_IN: f32 = 256.0;
 
 /// The side, in points, of an effect's preview over its button: as wide as the
-/// longest name's button, so the columns line up.
-const PREVIEW: f32 = 108.0;
+/// longest name's button, so the columns line up, and three to the panel.
+const PREVIEW: f32 = 106.0;
 
 /// The panel's width beside the picture, in points, and the narrowest window
 /// that has room for both.
@@ -130,7 +130,10 @@ impl RenderOnce for Effects {
         let effects = |page: &mut ImagePage, cx: &mut Context<ImagePage>| {
             page.effects(&self.image, &look, window, cx)
         };
-        div().w_full().children(self.page.update(cx, effects))
+        div()
+            .w_full()
+            .pt(look.space(Space::S))
+            .children(self.page.update(cx, effects))
     }
 }
 
@@ -433,7 +436,8 @@ impl ImagePage {
                         div()
                             .flex()
                             .flex_wrap()
-                            .gap(look.space(Space::S))
+                            .gap_x(look.space(Space::Xs))
+                            .gap_y(look.space(Space::S))
                             .children(buttons),
                     ),
             );
