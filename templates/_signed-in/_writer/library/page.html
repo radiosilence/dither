@@ -16,6 +16,7 @@
 </div>
 <div id="tools" class="toolbar compact">
   <span class="flex-1"></span>
+  {% if cameras %}{{ kit::Button::quiet(__("cameras")).href(Cameras::at()) }}{% endif %}
   {{ kit::Button::quiet(__("trash")).icon(kit::icon::TRASH).href(Trash::at()) }}
   {{
       kit::Button::quiet(__p("Button: start choosing photos", "select"))

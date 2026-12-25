@@ -15,6 +15,9 @@ const PORT = 8080;
 const METRICS_PORT = 9464;
 /** The worker API's port: inside the cluster only, never through the ingress. */
 const WORK_PORT = 8081;
+/** Where cameras are answered in the pod, which may not listen below 1024. */
+const CAMERA_PORT = 8443;
+const CAMERA_DNS_PORT = 5353;
 const WORKER = `${NAME}-worker`;
 /** The uid the image runs as. */
 const UID = 65532;
@@ -96,6 +99,17 @@ export type DitherArgs = {
   /** The web container's resources. It decodes nothing, so needs little beyond its cache. */
   limits?: { cpu: string; memory: string };
   requests?: { cpu: string; memory: string };
+  /**
+   * Answers cameras that upload to Frame.io by themselves, in its place. Each
+   * is told to ask `address`, the node's public IPv4 address, for names, and
+   * is sent back to it for `api.frame.io`. dither's name server takes port 53
+   * of that address, over UDP and TCP, which the node's firewall has to let
+   * in; the node's other addresses keep any resolver they have.
+   * TLS on the node's port 443 for `api.frame.io` has to be passed on as it is
+   * to the Service `dither-cameras`, with a PROXY protocol header (version 2)
+   * before it: only dither has the certificate that cameras are given.
+   */
+  cameras?: { address: pulumi.Input<string> };
   /**
    * What workers present to the worker API: give each `createDitherWorker`
    * the same. Without a worker, uploads queue and nothing is made of them.
@@ -197,7 +211,29 @@ export function environment(args: DitherArgs) {
     ...(args.maxVideoSeconds ? [{ name: "MAX_VIDEO_SECONDS", value: String(args.maxVideoSeconds) }] : []),
     // Reached by workers on any node, with the token.
     { name: "WORKER_ADDR", value: `0.0.0.0:${WORK_PORT}` },
+    ...(args.cameras
+      ? [
+          { name: "CAMERA_IP", value: args.cameras.address },
+          { name: "CAMERA_ADDR", value: `0.0.0.0:${CAMERA_PORT}` },
+          { name: "CAMERA_DNS_ADDR", value: `0.0.0.0:${CAMERA_DNS_PORT}` },
+          { name: "CAMERA_PROXY_PROTOCOL", value: "on" },
+        ]
+      : []),
     { name: "RUST_LOG", value: "info" },
+  ];
+}
+
+/**
+ * The ports cameras reach. The name server's are of the one address: without a
+ * `hostIP`, Cilium also answers the node's loopback, and takes port 53 there
+ * from the resolver the node itself uses. Exported for its test.
+ */
+export function cameraPorts(address: pulumi.Input<string>) {
+  const dns = { containerPort: CAMERA_DNS_PORT, hostPort: 53, hostIP: address };
+  return [
+    { name: "cameras", containerPort: CAMERA_PORT },
+    { name: "dns", protocol: "UDP", ...dns },
+    { name: "dns-tcp", protocol: "TCP", ...dns },
   ];
 }
 
@@ -313,6 +349,7 @@ export function createDither(provider: k8s.Provider, namespace: pulumi.Input<str
                   { name: "http", containerPort: PORT },
                   { name: "metrics", containerPort: METRICS_PORT },
                   { name: "work", containerPort: WORK_PORT },
+                  ...(args.cameras ? cameraPorts(args.cameras.address) : []),
                 ],
                 env: [
                   ...environment(args),
@@ -379,6 +416,17 @@ export function createDither(provider: k8s.Provider, namespace: pulumi.Input<str
     },
     options,
   );
+
+  if (args.cameras) {
+    new k8s.core.v1.Service(
+      `${NAME}-cameras`,
+      {
+        metadata: { name: `${NAME}-cameras`, namespace },
+        spec: { selector: labels, ports: [{ name: "https", port: 443, targetPort: CAMERA_PORT }] },
+      },
+      options,
+    );
+  }
 
   const hosts = [...new Set([args.hostname, args.publicHostname ?? args.hostname])];
   return {

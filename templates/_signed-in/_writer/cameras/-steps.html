@@ -1,0 +1,42 @@
+<div id="steps">
+  {% if steps.is_empty() %}
+    {{
+        kit::Empty::new(__("No camera has asked for this server yet."))
+            .detail(
+                __(
+                    "The first thing one does is ask the DNS server above where Frame.io is. If that never shows here, check the camera's network settings.",
+                ),
+            )
+            .compact()
+    }}
+  {% else %}
+    <ul class="rows tight compact">
+      {% for s in steps %}
+        <li>
+          <span class="grow wrap-anywhere">
+            {%- match &s.stage -%}
+              {%- when Stage::Asked -%}{{ __("It asked where Frame.io is, and was sent here.") }}
+              {%- when Stage::Trusted -%}{{ __("It accepted the certificate.") }}
+              {%- when Stage::Code -%}{{ __("It got a pairing code to show.") }}
+              {%- when Stage::Paired -%}{{ __("It is paired.") }}
+              {%- when Stage::Refused with (why) -%}
+                {{
+                    __(
+                        "It hung up when it was shown the certificate. Check its date and time and load the certificate again.",
+                    )
+                }}
+                {{
+                    kit::Button::link(__("Or try this one, which some cameras need"))
+                        .href(paths::CAMERA_ROOT_UNLIMITED)
+                        .attr("rel", "external")
+                        .attr("download", "ca.crt")
+                }}
+                <span class="text-fine text-muted">{{ why }}</span>
+            {%- endmatch -%}
+          </span>
+          <span class="text-fine text-muted">{{ kit::Time::millis(s.at).relative() }}</span>
+        </li>
+      {% endfor %}
+    </ul>
+  {% endif %}
+</div>

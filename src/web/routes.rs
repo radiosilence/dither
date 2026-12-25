@@ -57,6 +57,13 @@ pub mod _signed_in {
         }
 
         #[path = "_writer"]
+        pub mod cameras {
+            #[path = "cameras.rs"]
+            mod __file;
+            pub use __file::*;
+        }
+
+        #[path = "_writer"]
         pub mod library {
             #[path = "library.rs"]
             mod __file;
@@ -155,6 +162,9 @@ pub fn router(state: &__root::Context) -> ::axum::Router<__root::Context> {
                 .handle(_signed_in::_writer::albums::id::remove_chosen)  // POST /albums/{id}/remove
                 .handle(_signed_in::_writer::albums::id::remove_one)     // POST /albums/{id}/remove/{photo}
                 .handle(_signed_in::_writer::albums::id::shares::share_album)  // POST /albums/{id}/shares
+                .page::<_signed_in::_writer::cameras::Cameras>()         // GET  /cameras
+                .handle(_signed_in::_writer::cameras::pair)              // POST /cameras
+                .handle(_signed_in::_writer::cameras::unpair)            // POST /cameras/{id}/unpair
                 .page::<_signed_in::_writer::library::Library>()         // GET  /library
                 .handle(_signed_in::_writer::photos::move_photos)        // POST /photos/move
                 .handle(_signed_in::_writer::photos::mover::mover)       // GET  /photos/mover

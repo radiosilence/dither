@@ -1,6 +1,7 @@
 //! Everything read from the environment, once, at boot. A missing or
 //! malformed value fails startup rather than the request that first needs it.
 
+use std::net::Ipv4Addr;
 use std::path::PathBuf;
 
 use anyhow::{Context, Result, bail};
@@ -55,7 +56,24 @@ pub struct Workers {
     pub videos: usize,
 }
 
+/// Cameras that upload by themselves, taken in Frame.io's place.
+#[derive(Debug, Clone)]
+pub struct Cameras {
+    /// The IPv4 address cameras reach this server at: what they are given as their name server, and what it tells
+    /// them Frame.io's address is.
+    pub ip: Ipv4Addr,
+    /// Where the name server listens, over UDP and TCP.
+    pub dns_addr: String,
+    /// Where cameras are answered over TLS, as `api.frame.io`.
+    pub addr: String,
+    /// That address is reached through a proxy, which passes TLS on as it is and says where each connection is from in
+    /// the PROXY protocol's second version.
+    pub proxied: bool,
+}
+
 pub struct Config {
+    /// Set when `CAMERA_IP` is.
+    pub cameras: Option<Cameras>,
     pub live: Option<crate::web::live::Relay>,
     pub bind_addr: String,
     /// `/metrics`, on a port of its own so the scraper is let in without
@@ -212,7 +230,25 @@ impl Config {
         if address_header.is_some() && trusted_proxies.is_empty() {
             bail!("ADDRESS_HEADER is read only from TRUSTED_PROXIES, so it needs them");
         }
+        let cameras = var("CAMERA_IP")
+            .map(|ip| {
+                anyhow::Ok(Cameras {
+                    ip: ip
+                        .trim()
+                        .parse()
+                        .context("CAMERA_IP must be an IPv4 address")?,
+                    dns_addr: or("CAMERA_DNS_ADDR", "0.0.0.0:53"),
+                    addr: or("CAMERA_ADDR", "0.0.0.0:443"),
+                    proxied: match or("CAMERA_PROXY_PROTOCOL", "off").as_str() {
+                        "on" => true,
+                        "off" => false,
+                        other => bail!("CAMERA_PROXY_PROTOCOL must be on or off, not {other}"),
+                    },
+                })
+            })
+            .transpose()?;
         Ok(Self {
+            cameras,
             bind_addr,
             metrics_addr: var("METRICS_ADDR"),
             live: match (var("LIVE_INGEST_URL"), var("LIVE_PLAYER_URL")) {
@@ -312,6 +348,7 @@ impl Config {
     #[cfg(test)]
     pub fn test(state_dir: PathBuf) -> Self {
         Self {
+            cameras: None,
             bind_addr: "127.0.0.1:0".into(),
             metrics_addr: None,
             live: None,

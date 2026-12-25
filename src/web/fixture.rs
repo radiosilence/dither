@@ -87,7 +87,13 @@ pub(super) async fn app_with(edit: impl Fn(&mut Config)) -> App {
     .await
     .expect("the test's worker connects");
     let (stop, stopping) = tokio::sync::watch::channel(false);
+    let cameras = config.cameras.as_ref().map(|cameras| {
+        let (db, uploads) = (db.clone(), uploads.clone());
+        crate::cameras::Cameras::open(cameras.ip, &config.state_dir, db, uploads).unwrap()
+    });
     let state = AppState::new(Inner {
+        cameras,
+        camera_codes: koan_auth::limit::FailureLimiter::new(5),
         verifier: koan_auth::password::Verifier::new(),
         reactions: koan_auth::limit::RateLimiter::new(60, 20),
         sign_ins: koan_auth::limit::RateLimiter::default(),

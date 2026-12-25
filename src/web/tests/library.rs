@@ -52,7 +52,14 @@ async fn ids_from_another_library_find_nothing() {
     let begun = json!({ "files": [{ "name": "a.jpg", "size": 9 }] });
     let begun = app.post("/api/uploads", begun).await.json();
     let upload = begun["uploads"][0]["id"].as_str().unwrap();
-    let before = app.state.db.change(app.dev.id, &app.dev.library).await;
+    let (dev, db) = (&app.dev, &app.state.db);
+    assert!(
+        db.pair_camera(dev.id, &dev.library, [1; 32], "X-H2")
+            .await
+            .unwrap()
+    );
+    let camera = db.camera_by_key([1; 32]).await.unwrap().unwrap().0.id;
+    let before = db.change(dev.id, &dev.library).await;
     let bob = app.session("bob").await;
     let ids = json!({ "ids": [id] });
     for (method, uri, body) in [
@@ -104,6 +111,7 @@ async fn ids_from_another_library_find_nothing() {
         ),
         ("POST", format!("/photos/{id}/again"), json!({})),
         ("POST", format!("/photos/{id}/shares"), json!({})),
+        ("POST", format!("/cameras/{camera}/unpair"), json!({})),
     ] {
         let reply = app.write(method, &uri, body, Some(&bob)).await;
         let text = reply.text();

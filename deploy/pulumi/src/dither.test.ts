@@ -1,6 +1,6 @@
 import * as pulumi from "@pulumi/pulumi";
 import { describe, expect, it } from "vitest";
-import { egress, environment, workerEnvironment } from "./dither.ts";
+import { cameraPorts, egress, environment, workerEnvironment } from "./dither.ts";
 
 const base = {
   hostname: "dither.example",
@@ -61,6 +61,19 @@ describe("environment", () => {
 
   it("serves the worker API to workers on other nodes", () => {
     expect(env(base).WORKER_ADDR).toBe("0.0.0.0:8081");
+  });
+
+  it("answers cameras only when given the address they reach", () => {
+    expect(Object.keys(env(base)).some((k) => k.startsWith("CAMERA"))).toBe(false);
+    const e = env({ ...base, cameras: { address: "192.0.2.1" } });
+    expect(e.CAMERA_IP).toBe("192.0.2.1");
+    expect(e.CAMERA_PROXY_PROTOCOL).toBe("on");
+  });
+
+  it("leaves port 53 of the node's other addresses to its own resolver", () => {
+    const published = cameraPorts("192.0.2.1").filter((port) => "hostPort" in port);
+    expect(published).toHaveLength(2);
+    for (const port of published) expect(port).toMatchObject({ hostPort: 53, hostIP: "192.0.2.1" });
   });
 
   it("gives the worker the disk's floor, which ffmpeg's files may not breach", () => {

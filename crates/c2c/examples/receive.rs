@@ -87,8 +87,11 @@ fn words(step: &Step) -> String {
             answered: true,
         } => format!("asked where {name} is, and was sent here"),
         Step::Asked { name, .. } => format!("asked where {name} is, and was told nothing"),
-        Step::Refused { why } => format!("DID NOT CONNECT: {why}"),
-        Step::Trusted => "accepted the certificate".into(),
+        Step::Refused { why, .. } => format!("DID NOT CONNECT: {why}"),
+        Step::Trusted { named: true } => "accepted the certificate".into(),
+        Step::Trusted { .. } => {
+            "accepted the certificate, without saying which name it came for".into()
+        }
         Step::Code { code, client } => {
             format!("shows the code {code} (it calls itself {client:?})")
         }
@@ -210,7 +213,7 @@ async fn main() -> anyhow::Result<()> {
     say(&format!("ready: the camera's DNS server is {at}"));
     tokio::select! {
         ended = names => ended.context("the name server stopped"),
-        ended = tls::serve(receiver, listener, &certificate, &key) => {
+        ended = tls::serve(receiver, listener, false, &certificate, &key) => {
             ended.map_err(anyhow::Error::from_boxed).context("the server stopped")
         }
         _ = tokio::signal::ctrl_c() => Ok(()),

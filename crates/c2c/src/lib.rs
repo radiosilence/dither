@@ -97,7 +97,8 @@ pub enum Wanted {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Waiting {
     pub key: Digest,
-    /// What the camera calls itself, which stays the same from one pairing to the next.
+    /// What the camera calls itself, which stays the same from one pairing to the next and is no other camera's:
+    /// Frame.io asks its makers for something like a serial number.
     pub client: String,
     /// Its firmware's version, if it said.
     pub version: String,
@@ -108,10 +109,12 @@ pub struct Waiting {
 pub enum Step {
     /// It asked the name server for a name.
     Asked { name: String, answered: bool },
-    /// It ended the connection rather than trust the certificate, or could not agree on how to speak.
-    Refused { why: String },
-    /// It accepted the certificate.
-    Trusted,
+    /// It ended the connection once it was shown the certificate. Whether it said that it came for [`NAME`]: anything
+    /// may connect to an open port, and little else says so.
+    Refused { why: String, named: bool },
+    /// It accepted the certificate. A proxy that sorts connections by the name they come for needs a camera that is
+    /// `named`.
+    Trusted { named: bool },
     /// It asked for a code to show.
     Code { code: String, client: String },
     /// It has its key.

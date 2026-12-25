@@ -151,6 +151,12 @@ pub fn absolute(base: &str, path: &str) -> String {
     format!("{base}{path}")
 }
 
+/// The root certificates for a camera's memory card.
+pub const CAMERA_ROOTS: &str = "/cameras/root/{which}";
+pub const CAMERA_ROOT: &str = "/cameras/root/ca.crt";
+/// The one that can vouch for any name, for a camera that refuses the other.
+pub const CAMERA_ROOT_UNLIMITED: &str = "/cameras/root/unlimited.crt";
+
 // Signing in and out, and joining.
 
 pub const LOGIN: &str = "/login";

@@ -60,6 +60,7 @@ impl Shell {
 pub(super) enum Name {
     Library,
     Trash,
+    Cameras,
     Albums,
     Album,
     Account,

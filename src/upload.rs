@@ -22,7 +22,7 @@
 //! the run already going or reads how it ended.
 
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -287,9 +287,32 @@ impl Uploads {
         Ok(received)
     }
 
+    /// Take a whole file that is on this disk already, at `path`, which it is moved from. Nobody is looking on, unlike
+    /// with [`finish`](Self::finish), so it does not wait for the photo's pictures, and a video is kept even while no
+    /// worker is there to convert it.
+    pub async fn adopt(self: &Arc<Self>, upload: Upload, path: &Path) -> Outcome {
+        let adopted = async {
+            tokio::fs::rename(path, self.file(&upload.id)).await?;
+            self.db
+                .set_received(upload.account, &upload.id, upload.size)
+                .await?;
+            anyhow::Ok(())
+        };
+        if let Err(e) = adopted.await {
+            tracing::error!(upload = %upload.id, error = %e, "taking a file over failed");
+            return Outcome::Failed("the file could not be saved; try again".into());
+        }
+        self.run(upload, false).await
+    }
+
     /// Process a complete upload, or join the run already going, or read how
     /// it ended.
     pub async fn finish(self: &Arc<Self>, upload: Upload) -> Outcome {
+        self.run(upload, true).await
+    }
+
+    /// [`finish`](Self::finish), if somebody `watches`, or [`adopt`](Self::adopt).
+    async fn run(self: &Arc<Self>, upload: Upload, watches: bool) -> Outcome {
         if upload.file.is_some() {
             return Outcome::Done(upload.photo);
         }
@@ -309,7 +332,7 @@ impl Uploads {
                         // A panic still ends the run: left in `running`, the
                         // upload could never be finished again, and every
                         // shutdown would wait out the drain for it.
-                        let outcome = std::panic::AssertUnwindSafe(this.process(upload))
+                        let outcome = std::panic::AssertUnwindSafe(this.process(upload, watches))
                             .catch_unwind()
                             .await
                             .unwrap_or_else(|_| {
@@ -353,7 +376,7 @@ impl Uploads {
         Outcome::Failed("the upload is incomplete; send it again".into())
     }
 
-    async fn process(&self, upload: Upload) -> Outcome {
+    async fn process(&self, upload: Upload, watches: bool) -> Outcome {
         // Read again: a run that finished first, or a cancel, may have ended
         // it since this request read it.
         match self.db.upload(upload.account, &upload.id).await {
@@ -385,7 +408,11 @@ impl Uploads {
             Ok(format) => format,
             Err(why) => return self.reject(&upload, why.into()).await,
         };
-        if let Err(why) = self.takes(format, &head, upload.size) {
+        let videos = match watches {
+            true => self.max_video_bytes(),
+            false => self.max_video_bytes,
+        };
+        if let Err(why) = self.takes(format, &head, upload.size, videos) {
             return self.reject(&upload, why).await;
         }
         // The file goes to the store as it is, where whichever worker takes
@@ -421,7 +448,9 @@ impl Uploads {
                 let _ = tokio::fs::remove_file(&path).await;
                 tracing::info!(file = %id, %photo, bytes, format = format.name(), "kept");
                 self.jobs.wake();
-                self.made(&upload, format, &photo, ends).await;
+                if watches {
+                    self.made(&upload, format, &photo, ends).await;
+                }
                 Outcome::Done(photo)
             }
             // The library has it: nothing more is kept, and nothing made.
@@ -455,13 +484,20 @@ impl Uploads {
         }
     }
 
-    /// Whether a file of `format`, `size` bytes long and beginning with
-    /// `head`, is one this server takes, or why not.
-    fn takes(&self, format: Format, head: &[u8], size: u64) -> Result<(), String> {
+    /// Whether a file called `name` may be one that [`adopt`](Self::adopt) takes, or why not, before any of it is
+    /// sent.
+    pub fn may_adopt(&self, name: &str, size: u64) -> Result<(), String> {
+        let format = Format::expected(name).ok_or("dïther doesn't take this kind of file")?;
+        self.fits(format, size, self.max_video_bytes)
+    }
+
+    /// Whether a file of `format`, `size` bytes long, is within the limits, where the largest video is `videos`, if
+    /// any is taken.
+    fn fits(&self, format: Format, size: u64, videos: Option<u64>) -> Result<(), String> {
         let human = crate::web::human;
         let (max, what) = match format {
             Format::Xmp => (SIDECAR, "a sidecar"),
-            _ if format.is_video() => match self.max_video_bytes() {
+            _ if format.is_video() => match videos {
                 Some(max) => (max, "a video"),
                 None => return Err("this server doesn't take videos".into()),
             },
@@ -474,6 +510,19 @@ impl Uploads {
                 human(max)
             ));
         }
+        Ok(())
+    }
+
+    /// Whether a file of `format`, `size` bytes long and beginning with
+    /// `head`, is one this server takes, or why not.
+    fn takes(
+        &self,
+        format: Format,
+        head: &[u8],
+        size: u64,
+        videos: Option<u64>,
+    ) -> Result<(), String> {
+        self.fits(format, size, videos)?;
         // What a raw's or a HEIC's picture takes is found out by the worker
         // that gets at it.
         if format.source().is_none() {
@@ -489,8 +538,8 @@ impl Uploads {
         if cost > self.budget_bytes {
             return Err(format!(
                 "the image needs about {} of memory to process, and this server allows {}",
-                human(cost),
-                human(self.budget_bytes)
+                crate::web::human(cost),
+                crate::web::human(self.budget_bytes)
             ));
         }
         Ok(())

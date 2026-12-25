@@ -12,6 +12,7 @@ use crate::error::AppError;
 use crate::topics::Topic;
 use crate::web::layout::{Frame, Helpers as _, Name};
 use crate::web::routes::__root::Who;
+use crate::web::routes::_signed_in::_writer::cameras::Cameras;
 use crate::web::routes::_signed_in::_writer::photos::_tile::{Among, Tile};
 use crate::web::routes::_signed_in::_writer::photos::{Dialogs, TrashChosen, mover};
 use crate::web::routes::_signed_in::_writer::trash::Trash;
@@ -32,6 +33,8 @@ pub struct Library {
 pub struct LibraryPage {
     frame: Frame,
     takes_videos: bool,
+    /// The server answers cameras that send photos by themselves.
+    cameras: bool,
     days: Live<Days>,
     usage: Live<Usage>,
     dialogs: Dialogs,
@@ -110,6 +113,7 @@ impl Page for Library {
         Ok(LibraryPage {
             frame: Frame::new(state, session, Name::Library),
             takes_videos: state.uploads.max_video_bytes().is_some(),
+            cameras: state.cameras.is_some(),
             days: Days::live(self.shown, cx).await?,
             usage: Usage::live((), cx).await?,
             dialogs: Dialogs { of: String::new() },

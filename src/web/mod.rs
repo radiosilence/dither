@@ -69,6 +69,7 @@ pub fn router(state: AppState) -> Router {
         // Their copies, and the files they came as
         .route(paths::COPY, get(files::library_copy))
         .route(paths::FILE, get(files::library_file))
+        .route(paths::CAMERA_ROOTS, get(writer::cameras::root))
         // The uploader's JSON
         .route(paths::API_UPLOADS, post(api::begin))
         .route(

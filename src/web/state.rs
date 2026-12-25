@@ -24,6 +24,10 @@ pub struct Inner {
     /// account; `None` once there was one then.
     pub setup: Option<koan_auth::setup::SetupCode>,
     pub uploads: Arc<Uploads>,
+    /// Cameras that upload by themselves, where this server answers them.
+    pub cameras: Option<crate::cameras::Cameras>,
+    /// Wrong codes typed to pair a camera, per account.
+    pub camera_codes: koan_auth::limit::FailureLimiter<i64>,
     /// What the public routes served, counted anonymously.
     pub views: crate::views::Views,
     /// Becomes true when the server begins to stop: the streams of open pages
