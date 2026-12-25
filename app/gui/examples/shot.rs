@@ -11,7 +11,7 @@ use std::time::Duration;
 use dither_gui::shell::{Route, Shell};
 use gpui::{MouseMoveEvent, PlatformInput, ScrollDelta, ScrollEvent, point};
 use koan_kit::app::AppContext;
-use koan_kit::raw::{HeadlessAppContext, px, size};
+use koan_kit::raw::{TestAppContext, TestBackgroundExecutorExt as _, px, size};
 use koan_kit::theme;
 
 /// The window's size in points, unless `DITHER_APP_SHOT_SIZE` (`390x844`,
@@ -38,12 +38,11 @@ fn main() -> Result<(), Box<dyn Error>> {
         .ok()
         .and_then(|r| Route::named(&r));
 
-    let text_system = koan_kit::raw::platform::current_platform(true).text_system();
-    let mut cx = HeadlessAppContext::with_platform(
-        text_system,
-        std::sync::Arc::new(theme::icons::Assets),
-        koan_kit::raw::platform::current_headless_renderer,
-    );
+    let mut cx = TestAppContext::builder()
+        .with_text_system(koan_kit::raw::platform::current_platform(true).text_system())
+        .with_assets(std::sync::Arc::new(theme::icons::Assets))
+        .with_renderer_factory(koan_kit::raw::platform::current_headless_renderer)
+        .build();
     cx.update(|cx| {
         theme::init(cx);
         dither_gui::install(cx);
@@ -60,7 +59,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     let mut shots = Vec::new();
     for dark in [true, false] {
         let route = route.clone();
-        let window = cx.open_window(size(px(width), px(height)), move |window, cx| {
+        let window = cx.open_headless_window(size(px(width), px(height)), move |window, cx| {
             let shell = cx.new(|cx| Shell::new(window, cx));
             if let Some(route) = route {
                 shell.update(cx, |shell, cx| shell.show(route, cx));
@@ -70,13 +69,13 @@ fn main() -> Result<(), Box<dyn Error>> {
         cx.update_window(window.into(), |_, window, cx| {
             theme::pin_appearance(Some(dark), window, cx)
         })?;
-        cx.allow_parking();
+        cx.executor().allow_parking();
         for _ in 0..3 {
-            cx.run_until_parked();
+            cx.run_until_parked_with_frame();
             std::thread::sleep(Duration::from_millis(400));
             cx.update_window(window.into(), |_, window, _| window.refresh())?;
         }
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
         if let Some(by) = scroll {
             let position = point(px(width / 2.0), px(height / 2.0));
             let moved = PlatformInput::MouseMove(MouseMoveEvent {
@@ -92,7 +91,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                 cx.update_window(window.into(), |_, window, cx| {
                     window.dispatch_event(event, cx);
                 })?;
-                cx.run_until_parked();
+                cx.run_until_parked_with_frame();
             }
             // Past the frost's fade, and the wash's dissolve into the picture now leading.
             // The picture is read, then coloured, then dissolved to, each once the last is drawn.
@@ -100,7 +99,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                 std::thread::sleep(Duration::from_millis(500));
                 cx.advance_clock(Duration::from_millis(500));
                 cx.update_window(window.into(), |_, window, _| window.refresh())?;
-                cx.run_until_parked();
+                cx.run_until_parked_with_frame();
             }
         }
         shots.push(koan_kit::rgba(cx.capture_screenshot(window.into())?));

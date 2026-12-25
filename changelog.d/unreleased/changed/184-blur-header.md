@@ -1,0 +1,1 @@
+- **The app's bar is clear at the top of a page.** Its blur comes in as the page scrolls, where it was always at full strength and drew what was just below the bar into it.

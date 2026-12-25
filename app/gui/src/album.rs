@@ -546,7 +546,10 @@ impl AlbumPage {
                         }))
                         .item(MenuEntry::new("copy link").icon(Icon::Copy).on_click(
                             move |_, _, cx| {
-                                cx.write_to_clipboard(ClipboardItem::new_string(link.clone()))
+                                cx.write_clipboard(
+                                    ClipboardKind::Standard,
+                                    ClipboardItem::new_string(link.clone()),
+                                )
                             },
                         ));
                     if !writes {

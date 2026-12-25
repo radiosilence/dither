@@ -17,8 +17,8 @@ use std::time::Duration;
 use koan_kit::app::*;
 use koan_kit::components::sheet::{self, Layer};
 use koan_kit::components::{
-    Banner, Clear, DropTarget as _, Elastic, Frost, PageStack, Refresh, Stacked, Toolbar,
-    ToolbarButton, ToolbarTitle, bar_inset, bar_probe, draws_decorations, landed, moves_window,
+    Banner, BlurHeader, Clear, DropTarget as _, Elastic, PageBehind, PageStack, Refresh, Stacked,
+    Toolbar, ToolbarButton, ToolbarTitle, bar_inset, draws_decorations, landed, moves_window,
     page_shown, system_insets, window_buttons,
 };
 use koan_kit::theme::wash::{Wash, WindowWash};
@@ -374,10 +374,7 @@ impl Shell {
             window,
             cx,
         );
-        let mut toolbar = Toolbar::new()
-            .flush()
-            .under_window_buttons(true)
-            .principal(strip);
+        let mut toolbar = Toolbar::new().under_window_buttons(true).principal(strip);
         if signed_in && self.history.len() > 1 {
             toolbar = toolbar.leading(
                 ToolbarButton::new("back", Icon::Back, "back")
@@ -476,7 +473,9 @@ impl Render for Shell {
         let under = (library.signed_in() && self.stack.shows_under())
             .then(|| self.history.iter().rev().nth(1))
             .flatten()
-            .map(|(_, showing)| view(showing, self).into_any_element());
+            .map(|(route, showing)| {
+                PageBehind::new(key(route), view(showing, self)).into_any_element()
+            });
         let writes = library.signed_in() && library.writes();
         let problem = library
             .signed_in()
@@ -541,26 +540,13 @@ impl Render for Shell {
                             .wrap(self.stack.draw(page, under, &look), window, cx),
                     ),
             )
-            // The bar over the page, which scrolls under it: frosted while it
-            // does, up under the status bar, with the banners below it.
+            // Over the page, which scrolls under it, up under the status bar,
+            // with the banners below it.
             .child(
-                div()
-                    .id("bar")
-                    .absolute()
-                    .top_0()
-                    .left_0()
-                    .right_0()
-                    .flex()
-                    .flex_col()
-                    .occlude()
-                    .pt(insets.top)
-                    .pl(insets.left)
-                    .pr(insets.right)
-                    .child(Frost::bar())
-                    .child(bar_probe())
-                    .child(self.toolbar(window, cx))
-                    .children(problem)
-                    .children(notice),
+                BlurHeader::new("bar")
+                    .toolbar(self.toolbar(window, cx))
+                    .notices(div().children(problem).children(notice))
+                    .clear_of(insets),
             )
             .children(sheet::presented(window, cx).map(|s| sheet::layered(Layer::Sheet, s)))
             .children(sheet::overlay(window, cx).map(|q| sheet::layered(Layer::Question, q)))
