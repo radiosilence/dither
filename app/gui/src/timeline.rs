@@ -58,6 +58,8 @@ pub struct PhotosPage {
     grid: Option<TileGrid>,
     /// The rows in sight, as the list last told.
     shown: Range<usize>,
+    /// Where the photos after those read are, as last laid out.
+    next: Option<String>,
     /// Picking: the photos picked, in the order they were.
     picking: Option<Vec<String>>,
     _watch: Vec<Subscription>,
@@ -67,7 +69,13 @@ impl PhotosPage {
     pub fn new(cx: &mut Context<Self>) -> Self {
         let library = library(cx);
         let watch = vec![
-            cx.observe(&library, |_, _, cx| cx.notify()),
+            cx.observe(&library, |page: &mut Self, library, cx| {
+                // Signed out: nothing is left of what was picked.
+                if library.read(cx).timeline.is_none() {
+                    page.picking = None;
+                }
+                cx.notify();
+            }),
             cx.observe(&pictures(cx), |_, _, cx| cx.notify()),
         ];
         let list = RowListState::new();
@@ -86,6 +94,7 @@ impl PhotosPage {
             lines: Vec::new(),
             grid: None,
             shown: 0..0,
+            next: None,
             picking: None,
             _watch: watch,
         }
@@ -110,11 +119,17 @@ impl PhotosPage {
         if shown == self.shown {
             return;
         }
-        if shown.end + AHEAD >= self.lines.len() {
+        self.shown = shown;
+        self.read_ahead(cx);
+        cx.defer(follow_picture);
+    }
+
+    /// Asks for the next of the library once the end of what is read of it is
+    /// near.
+    fn read_ahead(&self, cx: &mut App) {
+        if self.shown.end + AHEAD >= self.lines.len() {
             self.library.update(cx, |lib, cx| lib.read_on(cx));
         }
-        self.shown = shown;
-        cx.defer(follow_picture);
     }
 
     fn photos<'a>(&self, cx: &'a App) -> &'a [Photo] {
@@ -134,7 +149,7 @@ impl PhotosPage {
     }
 
     /// Lays the photos out again where they, or the room for them, changed.
-    fn lay_out(&mut self, look: &Look, window: &Window, cx: &App) -> TileGrid {
+    fn lay_out(&mut self, look: &Look, window: &Window, cx: &mut Context<Self>) {
         let grid = photo_grid(look, window);
         let lines = lines(self.photos(cx), grid.columns);
         if self.lines != lines {
@@ -145,7 +160,17 @@ impl PhotosPage {
         }
         self.grid = Some(grid);
         self.list.at_text_scale(look.scale.text);
-        grid
+        // More to read, learnt of while the end of the rest was in sight: no
+        // scroll is coming to ask for it.
+        let timeline = self.library.read(cx).timeline.as_ref();
+        let next = timeline.and_then(|t| t.next.clone());
+        if self.next != next {
+            self.next = next;
+            let page = cx.weak_entity();
+            cx.defer(move |cx| {
+                page.update(cx, |page, cx| page.read_ahead(cx)).ok();
+            });
+        }
     }
 
     fn header(&self, look: &Look, cx: &mut Context<Self>) -> AnyElement {
@@ -268,16 +293,6 @@ impl PhotosPage {
                     let mut menu = menu.item(
                         MenuEntry::new("open").on_click(move |_, _, cx| go(route.clone(), cx)),
                     );
-                    if let Some(link) = photo.links.as_ref().map(|l| l.page.clone()) {
-                        menu = menu.item(MenuEntry::new("copy link").icon(Icon::Copy).on_click(
-                            move |_, _, cx| {
-                                cx.write_clipboard(
-                                    ClipboardKind::Standard,
-                                    ClipboardItem::new_string(link.clone()),
-                                )
-                            },
-                        ));
-                    }
                     if EXPORTS {
                         let photo = photo.clone();
                         menu = menu.item(

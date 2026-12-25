@@ -23,7 +23,7 @@ const ALBUMS: [(&str, &str, &str, usize, bool); 5] = [
     (
         "w1xn5c",
         "gig at the windmill",
-        "brixton, from the back",
+        "brixton, from the back. four bands and one of them had brought their own fog, so most of these are of a shape that may be a drummer. the last one is the taxi queue, which was the best lit thing all night, and somebody has already asked for a copy of it",
         4,
         false,
     ),
@@ -116,7 +116,11 @@ pub fn fill(lib: &mut Library) {
             };
             lib.photos.insert(image.id.clone(), detail);
         }
-        timeline.extend(photos.iter().cloned());
+        // A list of the library's names no links.
+        timeline.extend(photos.iter().map(|photo| Photo {
+            links: None,
+            ..photo.clone()
+        }));
         lib.details.insert(
             id.into(),
             AlbumDetail {

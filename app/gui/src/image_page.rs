@@ -153,7 +153,9 @@ impl ImagePage {
         read_photo(&library, album.as_deref(), &id, cx);
         if album.is_none() {
             library.update(cx, |lib, cx| {
-                let photos = lib.photos_of(None).unwrap_or_default();
+                let Some(photos) = lib.photos_of(None) else {
+                    return lib.read_timeline(cx);
+                };
                 let at = photos.iter().position(|p| p.id == id);
                 if at.is_some_and(|at| at + AHEAD >= photos.len()) {
                     lib.read_on(cx);

@@ -95,6 +95,9 @@ pub struct Library {
     /// The timeline is being read, and whether it is to be read once more
     /// after: a burst of changes reads it twice rather than once for each.
     timeline_read: Option<bool>,
+    /// A page has asked for the timeline, so it is read again on every change,
+    /// a first read that came to nothing included.
+    timeline_asked: bool,
     /// Where the timeline's next photos are being read from.
     timeline_next: Option<String>,
     /// Each photo as last read, by id.
@@ -160,6 +163,7 @@ impl Library {
             confirmed: false,
             timeline: None,
             timeline_read: None,
+            timeline_asked: false,
             timeline_next: None,
             photos: HashMap::new(),
             progress: HashMap::new(),
@@ -495,6 +499,7 @@ impl Library {
         self.details.clear();
         self.timeline = None;
         self.timeline_read = None;
+        self.timeline_asked = false;
         self.timeline_next = None;
         self.photos.clear();
         self.problem = problem;
@@ -709,7 +714,7 @@ impl Library {
         for href in albums {
             self.fetch_album(&href, cx);
         }
-        if self.timeline.is_some() {
+        if self.timeline_asked {
             self.read_timeline(cx);
         }
         let photos: Vec<String> = self.photos.values().map(|d| d.photo.href.clone()).collect();
@@ -899,8 +904,10 @@ impl Library {
         );
     }
 
-    /// Reads the whole library's photos, as many of them as are held.
+    /// Reads the whole library's photos, as many of them as are held, and
+    /// again on every change while the app runs.
     pub fn read_timeline(&mut self, cx: &mut Context<Self>) {
+        self.timeline_asked = true;
         if let Some(again) = &mut self.timeline_read {
             *again = true;
             return;
@@ -912,8 +919,12 @@ impl Library {
             cx,
             move |s| s.client.photos(&s.me, least),
             move |lib, timeline, cx| {
-                let again = lib.timeline_read.take() == Some(true);
-                if lib.current(mark, cx) {
+                let mut again = lib.timeline_read.take() == Some(true);
+                // Read on meanwhile, it holds photos that this answer lacks.
+                let held = lib.timeline.as_ref().map_or(0, |t| t.photos.len());
+                if held > least.max(timeline.photos.len()) {
+                    again = true;
+                } else if lib.current(mark, cx) {
                     lib.timeline_next = None;
                     lib.keep(timeline.clone(), |cache, photos| cache.keep_photos(&photos));
                     lib.timeline = Some(timeline);
@@ -922,14 +933,7 @@ impl Library {
                     lib.read_timeline(cx);
                 }
             },
-            |cx| {
-                if let Some(shared) = cx.try_global::<Shared>() {
-                    shared
-                        .0
-                        .clone()
-                        .update(cx, |lib, _| lib.timeline_read = None);
-                }
-            },
+            |cx| library(cx).update(cx, |lib, _| lib.timeline_read = None),
         );
     }
 
@@ -943,7 +947,7 @@ impl Library {
         }
         self.timeline_next = Some(next.clone());
         let asked = next.clone();
-        self.call(
+        self.call_or(
             cx,
             move |s| s.client.more_photos(&next),
             move |lib, more, _| {
@@ -955,6 +959,8 @@ impl Library {
                     timeline.next = more.next;
                 }
             },
+            // To be asked for again.
+            |cx| library(cx).update(cx, |lib, _| lib.timeline_next = None),
         );
     }
 

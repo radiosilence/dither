@@ -237,10 +237,13 @@ impl AlbumPage {
         let album = &detail.album;
         let mut header = PageHeader::data(title(album));
         if !album.description.trim().is_empty() {
+            let words = Text::new(TypeRole::Body).tone(Tone::Ink);
+            // As wide as the page at most, so a long one wraps.
             header = header.detail(
-                Text::new(TypeRole::Body)
-                    .tone(Tone::Ink)
-                    .child(album.description.clone()),
+                div()
+                    .w_full()
+                    .min_w_0()
+                    .child(words.child(album.description.clone())),
             );
         }
         header = header.body(self.shared(detail, writes, &Look::of(window, cx)));

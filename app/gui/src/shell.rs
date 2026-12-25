@@ -220,9 +220,9 @@ impl Shell {
                 let session = library.read(cx).session.clone();
                 pictures(cx).update(cx, |p, _| p.set_session(session));
                 // Signed out: the next session starts at its albums.
-                if !signed_in && shell.history.len() > 1 {
-                    shell.history.truncate(1);
-                    shell.history[0] = (Route::Albums, Showing::Albums);
+                if !signed_in && (shell.history.len() > 1 || shell.route() != Route::Albums) {
+                    shell.history = vec![(Route::Albums, Showing::Albums)];
+                    shell.stack = PageStack::new();
                 }
                 shell.follow_picture(cx);
                 cx.notify();
