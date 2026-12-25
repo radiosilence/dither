@@ -9,9 +9,9 @@ photo. Settings can have a video converted on the computer first, with ffmpeg, t
 the copy the server would make to play: a slow server then has less to do, but it
 never has the original, so it is off unless turned on.
 
-A photo's page shows what its files say of it, and where it was taken, with links to
-larger maps and, once *show maps* is pressed, a small one. The server fetches that, so
-the maps' maker hears nothing from the app
+A photo's page shows what its files say of it, and where it was taken: on a small map,
+until *hide maps* is pressed, and by links to larger ones. The server fetches the map,
+so its maker hears nothing from the app
 ([Maps](../README.md#maps)).
 
 `client` is the API and uploads, with no UI. `gui` is the window,

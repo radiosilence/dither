@@ -181,6 +181,7 @@
       }}
     </div>
     {% if !video && !animated && self.shows() %}
+      {% filter kit::wrap(kit::Disclosure::new(__("picture effect")).id("effects")) %}
       <div
         class="effects compact"
         data-effects="{{ crate::web::paths::effect(id) }}"
@@ -188,8 +189,7 @@
         data-error="{{ __("Could not save the effect. Try again.") }}"
         data-done="{{ __("effect saved") }}"
       >
-        <fieldset>
-          <legend>{{ __("picture effect") }}</legend>
+        <fieldset aria-label="{{ __("picture effect") }}">
           <div class="preset"><canvas data-shows="original"></canvas>{{ kit::Button::bordered(__("original")).data("preset", "original") }}</div>
         </fieldset>
         <fieldset>
@@ -292,6 +292,7 @@
           <span class="text-fine text-muted" role="status">{{ __("Only shared pages change. Downloads keep the original.") }}</span>
         </div>
       </div>
+      {% endfilter %}
     {% endif %}
     {{ views }}
     {% if converted %}{{ kit::Notice::warn(__("Converted: this video couldn't be kept as recorded.")) }}{% endif %}

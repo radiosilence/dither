@@ -41,6 +41,12 @@
     {%- if map.is_some() %}
       {{
           kit::Button::quiet(__p("Button: show photos on maps no longer", "hide maps"))
+              .attr(
+                  "title",
+                  __(
+                      "Maps come from OpenStreetMap, which learns roughly where your photos were taken.",
+                  ),
+              )
               .post(HideMaps::at(id))
       }}
     {%- else %}

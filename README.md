@@ -159,12 +159,11 @@ place) is shown with what the camera wrote.
 
 ### Maps
 
-A photo that says where it was taken shows its coordinates, with links to larger maps.
-*show maps* on its page adds a small map, for everyone in the library and for every
-photo in it, until *hide maps*. The pieces are OpenStreetMap's, fetched by the server
-and kept for a week under `STATE_DIR`: OpenStreetMap learns roughly where the library's
-photos were taken, though not by whom. Nothing is fetched for a library without maps,
-and links show none. `MAPS_URL` names another server of the same tiles.
+The page of a photo that says where it was taken has a small map, its coordinates and
+links to larger maps. The map's pieces are OpenStreetMap's, fetched by the server when
+someone opens the photo and kept for a week under `STATE_DIR`: OpenStreetMap learns
+roughly where the photo was taken, though not by whom. *hide maps* stops that for
+everyone in the library and every photo in it, until *show maps*. Links show no map. `MAPS_URL` names another server of the same tiles.
 
 Deleting a photo puts it in the trash, which is emptied of what has been there for
 thirty days. Deleting an album deletes no photo.

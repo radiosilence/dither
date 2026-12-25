@@ -65,7 +65,7 @@ else.
 - **Maps.** A photo's `map` says how to draw a small one with the place in the middle:
   square `pieces` of `side` points, each at `left` and `top` on a map of `width` by
   `height`, and the `credit` to show with it. It is `null` when the photo's files say no
-  place, or the library has no maps, which `/api/library/maps` turns on and off.
+  place, or the library's maps are hidden, which `/api/library/maps` says.
 - **Trash.** `purge` deletes for good, and only what is in the trash already. The
   trash is emptied of what has been in it for thirty days.
 - **Albums.** Adding photos `from` another album moves them. Deleting an album leaves

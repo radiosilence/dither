@@ -8,9 +8,9 @@ use dither_client::upload::{Phase, clock, human};
 use koan_kit::app::*;
 use koan_kit::components::sheet::{self, Confirm};
 use koan_kit::components::{
-    Button, ButtonKind, CopyText, Cover, CoverArt, EmptyState, FieldState, Form, FormRow,
-    FormSection, InputEvent, Picker, ProgressBar, ProgressRow, Slider, Spinner, Stack, Stars, Text,
-    TextArea, form_buttons,
+    Button, ButtonKind, CopyText, Cover, CoverArt, Disclosure, EmptyState, FieldState, Form,
+    FormRow, FormSection, InputEvent, Picker, ProgressBar, ProgressRow, Slider, Spinner, Stack,
+    Stars, Text, TextArea, form_buttons,
 };
 use koan_kit::theme::{Icon, Look, Space, Tone, TypeRole};
 
@@ -97,6 +97,24 @@ pub struct ImagePage {
     /// away once the deletion is read back, rather than its absence.
     leaving: Option<(Photo, Option<PhotoDetail>)>,
     _watch: Vec<Subscription>,
+}
+
+/// The effects to choose from, each with the picture drawn in it: that is only
+/// done for those in sight, so they are laid out as they are drawn.
+#[derive(IntoElement)]
+struct Effects {
+    page: Entity<ImagePage>,
+    image: Photo,
+}
+
+impl RenderOnce for Effects {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let look = Look::of(window, cx);
+        let effects = |page: &mut ImagePage, cx: &mut Context<ImagePage>| {
+            page.effects(&self.image, &look, window, cx)
+        };
+        div().w_full().children(self.page.update(cx, effects))
+    }
 }
 
 impl ImagePage {
@@ -885,11 +903,6 @@ impl Render for ImagePage {
         });
         let share = self.share(&image, &look, cx);
         let pager = self.pager(cx);
-        let effects = if writes {
-            self.effects(&image, &look, window, cx)
-        } else {
-            None
-        };
         let head = Stack::column()
             .space(Space::S)
             .children(pager)
@@ -971,6 +984,14 @@ impl Render for ImagePage {
         if let Some(details) = said(&image) {
             form = form.section(details);
         }
+        let effects = (writes && image.set_effect.is_some() && image.thumb.is_some()).then(|| {
+            Disclosure::new("effects", "picture effect")
+                .child(Effects {
+                    page: cx.entity(),
+                    image: image.clone(),
+                })
+                .into_any_element()
+        });
         let map = detail.as_ref().and_then(|d| d.map.as_ref());
         if let Some(place) = place::section(&image, map, writes, &look, window, cx) {
             form = form.section(place);

@@ -1,6 +1,6 @@
-//! Where a photo was taken: on a small map, once someone in the library has
-//! asked for those, and by links to larger ones. Asking, and asking no more,
-//! answer with it drawn again.
+//! Where a photo was taken: on a small map, unless someone in the library has
+//! hidden those, and by links to larger ones. Hiding them, and showing them
+//! again, answer with it drawn again.
 
 use askamastar::{post, view};
 use axum::Extension;

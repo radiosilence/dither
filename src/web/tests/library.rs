@@ -38,10 +38,10 @@ async fn a_photo_needs_no_album_and_no_one_else_sees_it() {
     }
 }
 
-/// Whoever draws the maps learns roughly where the photos were taken, so nothing is asked of them until someone in the
-/// library says to.
+/// Whoever draws the maps learns roughly where the photos were taken, so nothing is asked of them once someone in the
+/// library has hidden those, nor for a photo that nobody opens.
 #[tokio::test]
-async fn a_photo_is_on_a_map_once_its_library_asks_for_those() {
+async fn a_photo_is_on_a_map_unless_its_library_hides_those() {
     let piece = |State(asked): State<Arc<AtomicUsize>>| async move {
         asked.fetch_add(1, Ordering::Relaxed);
         b"\x89PNG\r\n\x1a\nmap".to_vec()
@@ -62,21 +62,10 @@ async fn a_photo_is_on_a_map_once_its_library_asks_for_those() {
     let piece = paths::map_piece(&crate::maps::pieces(place)[0]);
 
     let viewer = app.get(&format!("/photos/{id}/view")).await.text();
-    assert!(viewer.contains("show maps") && !viewer.contains("<svg class=\"map\""));
+    assert!(viewer.contains(&piece) && viewer.contains("OpenStreetMap contributors"));
     assert!(viewer.contains("https://www.openstreetmap.org/?mlat=51.507222"));
     let elsewhere = app.get(&format!("/photos/{nowhere}/view")).await.text();
-    assert!(!elsewhere.contains("show maps"), "{elsewhere}");
-    assert_eq!(app.get(&piece).await.status, StatusCode::NOT_FOUND);
-    let read = app.get(&format!("/api/photos/{id}")).await.json();
-    assert!(read["map"].is_null());
-
-    let shown = app.post(&format!("/photos/{id}/map"), json!({})).await;
-    assert_eq!(shown.status, StatusCode::OK);
-    let shown = shown.text();
-    assert!(
-        shown.contains(&piece) && shown.contains("OpenStreetMap contributors"),
-        "{shown}"
-    );
+    assert!(!elsewhere.contains("hide maps"), "{elsewhere}");
     assert_eq!(asked.load(Ordering::Relaxed), 0, "until a browser asks");
     let drawn = app.get(&piece).await;
     assert_eq!(drawn.status, StatusCode::OK);
@@ -84,16 +73,24 @@ async fn a_photo_is_on_a_map_once_its_library_asks_for_those() {
     assert!(drawn.header("cache-control").starts_with("private,"));
     let read = app.get(&format!("/api/photos/{id}")).await.json();
     assert_eq!(read["map"]["pieces"][0]["href"], piece);
-    // Another library has its own say, and nobody else any.
-    let bob = app.session("bob").await;
-    let theirs = app.get_as(&piece, &bob).await;
-    assert_eq!(theirs.status, StatusCode::NOT_FOUND);
     assert_ne!(app.get_anonymous(&piece).await.status, StatusCode::OK);
 
-    let off = json!({ "on": false });
-    let off = app.write("PUT", paths::API_MAPS, off, None).await;
-    assert_eq!(off.status, StatusCode::NO_CONTENT);
+    let hidden = app
+        .post(&format!("/photos/{id}/map/hide"), json!({}))
+        .await
+        .text();
+    assert!(hidden.contains("show maps") && !hidden.contains(&piece));
     assert_eq!(app.get(&piece).await.status, StatusCode::NOT_FOUND);
+    let read = app.get(&format!("/api/photos/{id}")).await.json();
+    assert!(read["map"].is_null());
+    // Another library has its own say.
+    let bob = app.session("bob").await;
+    assert_eq!(app.get_as(&piece, &bob).await.status, StatusCode::OK);
+
+    let on = json!({ "on": true });
+    let on = app.write("PUT", paths::API_MAPS, on, None).await;
+    assert_eq!(on.status, StatusCode::NO_CONTENT);
+    assert_eq!(app.get(&piece).await.status, StatusCode::OK);
     assert_eq!(asked.load(Ordering::Relaxed), 1);
 }
 

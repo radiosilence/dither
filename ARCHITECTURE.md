@@ -116,7 +116,7 @@ strangers, so what makes no sense is left out.
 `maps` lays a small map out from OpenStreetMap's pieces: whole-number offsets, so none
 of them show a line between them, in an SVG on a page and by position in the app. The
 server fetches the pieces, two at a time, and serves them from its state directory at
-`/maps/{x}/{y}.png` to the libraries that have maps, so no browser or app asks
+`/maps/{x}/{y}.png` to the libraries that have not hidden maps, so no browser or app asks
 OpenStreetMap for anything. A piece's address says roughly where a photo was taken, so
 it is left out of the log.
 
