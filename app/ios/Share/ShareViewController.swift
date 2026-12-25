@@ -11,8 +11,7 @@ import UniformTypeIdentifiers
 /// and opens its compose screen on the share, where the person titles,
 /// captions and curates it and posts (`app/gui/src/shared.rs`). Where the
 /// app cannot be opened it says to open it, and a running app is told with
-/// a Darwin notification. Files are copied as they are; the app converts
-/// what the server will not take (a HEIC through ImageIO).
+/// a Darwin notification. Files are copied and sent as they are.
 final class ShareViewController: UIViewController {
     static let group = "group.cc.blit.dither"
 

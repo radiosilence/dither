@@ -285,7 +285,7 @@ Node. Each change adds a [changelog fragment](changelog.d/README.md).
 
 Source builds require `rustup target add wasm32-unknown-unknown` for the shared Rust filters.
 
-Open a still picture on the web and choose an effect to preview it. Each keeps to what its machine or process could show:
+Open a still picture on the web, desktop or iOS and choose an effect to preview it. Each keeps to what its machine or process could show:
 
 | Effect | Drawn with |
 | --- | --- |

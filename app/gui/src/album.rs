@@ -2,7 +2,7 @@
 //! link, privacy, title and description; uploads into it; and picking
 //! several to move or delete.
 
-use dither_client::api::{AlbumDetail, AlbumEdit, Image, Status};
+use dither_client::api::{AlbumDetail, AlbumEdit, Photo, Status};
 use dither_client::upload::{clock, human};
 use koan_kit::app::*;
 use koan_kit::components::sheet::{self, Confirm};
@@ -51,7 +51,7 @@ impl Moving {
 /// or how many.
 struct MovingPreview {
     label: SharedString,
-    thumb: String,
+    thumb: Option<String>,
     at: Point<Pixels>,
 }
 
@@ -60,7 +60,7 @@ impl Render for MovingPreview {
         let look = Look::of(window, cx);
         let side = RowMetrics::nav_art(&look);
         let chip = DragChip::new(self.label.clone())
-            .sleeve(art(Some(&self.thumb), side, true, window, cx).cover);
+            .sleeve(art(self.thumb.as_deref(), side, true, window, cx).cover);
         div().pl(self.at.x).pt(self.at.y).child(chip)
     }
 }
@@ -120,8 +120,8 @@ impl AlbumPage {
     /// scrolls; `None` at its top, and while that picture is being made.
     pub fn leading(&self, cx: &App) -> Option<String> {
         let detail = self.library.read(cx).details.get(&self.id)?;
-        let image = detail.images.get(self.leading?)?;
-        (!image.thumb.is_empty()).then(|| image.thumb.clone())
+        let image = detail.photos.get(self.leading?)?;
+        image.thumb.clone()
     }
 
     /// Pictures dragged onto `onto`, put there in the album's order.
@@ -131,7 +131,7 @@ impl AlbumPage {
             .read(cx)
             .details
             .get(&moving.album)
-            .map(|d| d.images.iter().map(|i| i.id.clone()).collect::<Vec<_>>())
+            .map(|d| d.photos.iter().map(|i| i.id.clone()).collect::<Vec<_>>())
         else {
             return;
         };
@@ -217,9 +217,9 @@ impl AlbumPage {
                     .on_click(move |_, _, cx| go(Route::Compose(name.clone()), cx)),
             );
         }
-        if !album.private {
+        if let Some(share) = album.share.clone() {
             if crate::share_out::SHARES {
-                let link = album.share.clone();
+                let link = share.clone();
                 header = header.action(
                     Button::new("share", ButtonKind::Prominent)
                         .icon(Icon::Share)
@@ -227,16 +227,13 @@ impl AlbumPage {
                         .on_click(move |_, _, cx| crate::share_out::link(&link, cx)),
                 );
             }
-            header = header.action(CopyButton::new(
-                "copy-link",
-                "copy link",
-                album.share.clone(),
-            ));
+            header = header.action(CopyButton::new("copy-link", "copy link", share));
         }
         if !writes {
             return header;
         }
-        if let Some(accepts) = album.accepts_hearts.filter(|_| !album.private) {
+        if !album.private {
+            let accepts = album.accepts_hearts;
             let id = self.id.clone();
             header = header.action(
                 Toggle::new(
@@ -353,11 +350,8 @@ impl AlbumPage {
                                         title: "delete this album?".into(),
                                         verb: "delete".into(),
                                         destructive: true,
-                                        lines: vec![
-                                            "the album and every picture in it, and their links"
-                                                .into(),
-                                        ],
-                                        note: Some("this can't be undone".into()),
+                                        lines: vec!["the album and its links".into()],
+                                        note: Some("its pictures stay in your library".into()),
                                     },
                                     window,
                                     cx,
@@ -416,7 +410,7 @@ impl AlbumPage {
 
     fn image_tile(
         &self,
-        image: &Image,
+        image: &Photo,
         grid: &TileGrid,
         writes: bool,
         look: &Look,
@@ -446,7 +440,7 @@ impl AlbumPage {
         // The worker makes the thumbnail: until it has, there is none to
         // ask for.
         let sleeve = match image.status {
-            Status::Ready => art(Some(&image.thumb), grid.side, true, window, cx).sleeve(),
+            Status::Ready => art(image.thumb.as_deref(), grid.side, true, window, cx).sleeve(),
             Status::Failed => TileSleeve::Missing,
             _ => TileSleeve::Loading,
         };
@@ -520,7 +514,7 @@ impl AlbumPage {
         } else {
             element
         };
-        let page_link = image.share.page.clone();
+        let page_link = image.links.as_ref().map(|l| l.page.clone());
         let entity = cx.entity().downgrade();
         element
             .koan_context_menu(
@@ -531,20 +525,20 @@ impl AlbumPage {
                     let (open, cover, first, last, del) =
                         (id.clone(), id.clone(), id.clone(), id.clone(), id.clone());
                     let (album, link) = (album.clone(), page_link.clone());
-                    let mut menu = menu
-                        .item(MenuEntry::new("open").on_click({
-                            let album = album.clone();
-                            move |_, _, cx| {
-                                go(
-                                    Route::Image {
-                                        album: album.clone(),
-                                        image: open.clone(),
-                                    },
-                                    cx,
-                                )
-                            }
-                        }))
-                        .item(MenuEntry::new("copy link").icon(Icon::Copy).on_click(
+                    let mut menu = menu.item(MenuEntry::new("open").on_click({
+                        let album = album.clone();
+                        move |_, _, cx| {
+                            go(
+                                Route::Image {
+                                    album: album.clone(),
+                                    image: open.clone(),
+                                },
+                                cx,
+                            )
+                        }
+                    }));
+                    if let Some(link) = link {
+                        menu = menu.item(MenuEntry::new("copy link").icon(Icon::Copy).on_click(
                             move |_, _, cx| {
                                 cx.write_clipboard(
                                     ClipboardKind::Standard,
@@ -552,6 +546,7 @@ impl AlbumPage {
                                 )
                             },
                         ));
+                    }
                     if !writes {
                         return menu;
                     }
@@ -559,7 +554,7 @@ impl AlbumPage {
                         .read(cx)
                         .details
                         .get(&album)
-                        .map(|d| d.images.iter().map(|i| i.id.clone()).collect())
+                        .map(|d| d.photos.iter().map(|i| i.id.clone()).collect())
                         .unwrap_or_default();
                     let (a1, a2, a3) = (album.clone(), album.clone(), album.clone());
                     let (o1, o2) = (order.clone(), order);
@@ -628,11 +623,13 @@ impl AlbumPage {
             .unwrap_or_default();
         let entity = cx.entity().downgrade();
         let to_move = picked.clone();
+        let from = self.id.clone();
         bar = bar.element(
             div()
                 .id("move-to")
                 .koan_menu_on_press("move-to-menu", window, cx, move |menu, _, _| {
                     let new = to_move.clone();
+                    let here = from.clone();
                     let done = entity.clone();
                     let mut menu = menu.item(MenuEntry::new("a new album…").on_click(
                         move |_, window, cx| {
@@ -653,11 +650,12 @@ impl AlbumPage {
                                 window,
                                 cx,
                                 {
-                                    let ids = new.clone();
+                                    let (here, ids) = (here.clone(), new.clone());
                                     move |title, cx| {
-                                        let (ids, done) = (ids.clone(), picked_out(&done));
+                                        let (here, ids) = (here.clone(), ids.clone());
+                                        let done = picked_out(&done);
                                         library(cx).update(cx, |lib, cx| {
-                                            lib.move_images(ids, None, title, cx, done)
+                                            lib.move_photos(here, ids, None, title, cx, done)
                                         });
                                     }
                                 },
@@ -669,11 +667,12 @@ impl AlbumPage {
                     }
                     for (id, name) in &others {
                         let (id, ids, done) = (id.clone(), to_move.clone(), entity.clone());
+                        let here = from.clone();
                         menu = menu.item(MenuEntry::new(name.clone()).on_click(move |_, _, cx| {
-                            let (id, ids) = (id.clone(), ids.clone());
+                            let (here, id, ids) = (here.clone(), id.clone(), ids.clone());
                             let done = picked_out(&done);
                             library(cx).update(cx, |lib, cx| {
-                                lib.move_images(ids, Some(id), String::new(), cx, done)
+                                lib.move_photos(here, ids, Some(id), String::new(), cx, done)
                             });
                         }));
                     }
@@ -689,14 +688,14 @@ impl AlbumPage {
                     title: format!("delete {}?", count(ids.len() as u64)).into(),
                     verb: "delete".into(),
                     destructive: true,
-                    lines: vec!["they and their links go from the server".into()],
-                    note: Some("this can't be undone".into()),
+                    lines: vec!["they go to the trash, and their links stop".into()],
+                    note: Some("they can be put back from the web for 30 days".into()),
                 },
                 window,
                 cx,
                 move |cx| {
                     let (ids, done) = (ids.clone(), picked_out(&done));
-                    library(cx).update(cx, |lib, cx| lib.delete_images(ids, cx, done, |_| {}));
+                    library(cx).update(cx, |lib, cx| lib.trash_photos(ids, cx, done, |_| {}));
                 },
             );
         });
@@ -784,7 +783,7 @@ impl Render for AlbumPage {
                 grid,
                 tiles,
             ));
-        } else if detail.images.is_empty() {
+        } else if detail.photos.is_empty() {
             collection = collection.empty(
                 EmptyState::new(Icon::Album, "nothing in it yet")
                     .detail("drop pictures or videos on the window, or upload them"),
@@ -795,12 +794,12 @@ impl Render for AlbumPage {
                 .grid(&look)
                 .unwrap_or_else(|| TileGrid::for_width(look.spaced(900.0), &look.scale));
             let tiles: Vec<AnyElement> = detail
-                .images
+                .photos
                 .iter()
                 .map(|image| self.image_tile(image, &grid, writes, &look, window, cx))
                 .collect();
             collection = collection.section(CollectionSection::tiles(
-                SectionHeading::new("pictures").count(detail.images.len().to_string()),
+                SectionHeading::new("pictures").count(detail.photos.len().to_string()),
                 grid,
                 tiles,
             ));

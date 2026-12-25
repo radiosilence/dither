@@ -2,8 +2,10 @@
 //!
 //! Each file is prepared ([`crate::encode`]) and declared to the server one
 //! at a time, in the order it was picked, since the server places a file
-//! where it was declared. Prepared files are then sent by three senders in
-//! chunks of the size the server names; a chunk that fails for a reason
+//! where it was declared. Files of one folder that differ only in what
+//! follows the last dot of their names are one photo's, so a raw, its JPEG
+//! and their `.xmp` arrive as one. Prepared files are then sent by three
+//! senders in chunks of the size the server names; a chunk that fails for a reason
 //! worth trying again (the network, 408, 429, a 5xx other than 507) is sent
 //! again after a wait that doubles from a second, six times, and the server
 //! is asked where it got to first, so nothing is sent twice. Finishing a
@@ -13,14 +15,14 @@
 //! `changed` callback says when to read it again. Nothing here blocks the
 //! caller: the work is on the uploader's own threads.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Condvar, Mutex, MutexGuard};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock};
 use std::time::Duration;
 
 use crate::Stop;
-use crate::api::{Album, Begun, Client, Declared, Error, Finished, Me, Sent};
+use crate::api::{Begun, Client, Declared, Error, Finished, Into as To, Me, Sent};
 use crate::config::Encoding;
 use crate::encode::{self, Container, Sniffed, Tools};
 
@@ -42,10 +44,10 @@ pub enum Phase {
     Sending,
     /// All sent; the server is checking it.
     Finishing,
-    /// On the server, as the image with this id (which may still be
-    /// processing there).
+    /// On the server, as a file of the photo with this id (which may still
+    /// be processing there).
     Done {
-        image: String,
+        photo: String,
     },
     /// Given up on, and why. It can be tried again.
     Failed(String),
@@ -84,9 +86,8 @@ pub struct Item {
 #[derive(Debug, Default, Clone)]
 pub struct Files {
     pub paths: Vec<PathBuf>,
-    /// Whether videos are kept as recorded, when that was settled as they
-    /// were chosen: the iOS picker hands over originals or Photos' copies by
-    /// it. `None` takes the setting as it is when they are added.
+    /// Whether videos are shown as recorded, when that was settled as they
+    /// were chosen. `None` takes the setting as it is when they are added.
     pub as_recorded: Option<bool>,
     /// The files are copies made to be sent, which the uploader deletes once
     /// each is sent, cancelled or put away.
@@ -100,6 +101,33 @@ impl From<Vec<PathBuf>> for Files {
             ..Files::default()
         }
     }
+}
+
+/// The photo each of `paths` is a file of, by an id made here: files of one
+/// folder whose names differ only after the last dot share one. A second file
+/// of the very same name is another photo's.
+fn photos(paths: &[PathBuf]) -> Vec<String> {
+    let mut groups: HashMap<PathBuf, (String, HashSet<String>)> = HashMap::new();
+    paths
+        .iter()
+        .map(|path| {
+            let lower = |p: Option<&std::ffi::OsStr>| {
+                p.map(|p| p.to_string_lossy().to_lowercase())
+                    .unwrap_or_default()
+            };
+            let name = lower(path.file_name());
+            // As the server reads them: the `.xmp` of `a.raf` is `a.xmp` or
+            // `a.raf.xmp`.
+            let stem = Path::new(name.strip_suffix(".xmp").unwrap_or(&name));
+            let stem = lower(stem.file_stem());
+            let (photo, names) = groups.entry(path.with_file_name(stem)).or_default();
+            if photo.is_empty() || !names.insert(name.clone()) {
+                *photo = (0..10).map(|_| fastrand::alphanumeric()).collect();
+                *names = HashSet::from([name]);
+            }
+            photo.clone()
+        })
+        .collect()
 }
 
 /// Deletes an owned file, and its folder when that leaves it empty: the
@@ -133,7 +161,11 @@ struct Job {
     path: PathBuf,
     /// `path` is the uploader's to delete (`Files::owned`).
     owned: bool,
-    uploads: String,
+    album: String,
+    /// The photo it is a file of.
+    photo: String,
+    /// The import it came with, once the first of it is declared.
+    import: Arc<OnceLock<String>>,
     as_recorded: bool,
     prepared: Option<Arc<Prepared>>,
     begun: Option<Begun>,
@@ -273,18 +305,20 @@ impl Uploads {
         self.shared.lock().items.clone()
     }
 
-    /// Send `files` to `album`, in this order. The items' ids, in the same
-    /// order, for following how each goes.
-    pub fn add(&self, album: &Album, files: impl Into<Files>) -> Vec<u64> {
+    /// Send `files` to the album `album`, in this order, as one import. The
+    /// items' ids, in the same order, for following how each goes.
+    pub fn add(&self, album: &str, files: impl Into<Files>) -> Vec<u64> {
         let files = files.into();
         if files.paths.is_empty() {
             return Vec::new();
         }
         let mut ids = Vec::with_capacity(files.paths.len());
+        let photos = photos(&files.paths);
+        let import = Arc::new(OnceLock::new());
         {
             let mut state = self.shared.lock();
             let as_recorded = files.as_recorded.unwrap_or(state.encoding.keep_as_recorded);
-            for path in files.paths {
+            for (path, photo) in files.paths.into_iter().zip(photos) {
                 let id = state.next;
                 state.next += 1;
                 ids.push(id);
@@ -294,7 +328,7 @@ impl Uploads {
                     .unwrap_or_else(|| "file".into());
                 state.items.push(Item {
                     id,
-                    album: album.id.clone(),
+                    album: album.to_string(),
                     name,
                     sent: 0,
                     size: 0,
@@ -306,7 +340,9 @@ impl Uploads {
                     Job {
                         path,
                         owned: files.owned,
-                        uploads: album.uploads.clone(),
+                        album: album.to_string(),
+                        photo,
+                        import: import.clone(),
                         as_recorded,
                         prepared: None,
                         begun: None,
@@ -477,14 +513,16 @@ fn with_retries<T>(
 /// Prepares and declares files, one at a time, in the order added.
 fn preparer(shared: &Shared) {
     while let Some(id) = shared.next(|s| &mut s.prepare) {
-        let (path, uploads, as_recorded, stop, kept) = {
+        let (path, album, photo, import, as_recorded, stop, kept) = {
             let state = shared.lock();
             let Some(job) = state.jobs.get(&id) else {
                 continue;
             };
             (
                 job.path.clone(),
-                job.uploads.clone(),
+                job.album.clone(),
+                job.photo.clone(),
+                job.import.clone(),
                 job.as_recorded,
                 job.stop.clone(),
                 job.prepared.clone().filter(|p| p.path.is_file()),
@@ -514,12 +552,21 @@ fn preparer(shared: &Shared) {
             name: prepared.name.clone(),
             size: prepared.size,
             mime: prepared.mime.clone(),
+            photo,
+        };
+        let to = To {
+            album: Some(album),
+            import: import.get().cloned(),
+            as_recorded,
         };
         // The session as it is now: a conversion can outlast the one it
         // started under, and a sign-in since replaces it.
-        let client = shared.lock().client.clone();
+        let (client, me) = {
+            let state = shared.lock();
+            (state.client.clone(), state.me.clone())
+        };
         let begun = with_retries(&stop, || {
-            client.begin(&uploads, std::slice::from_ref(&declared), as_recorded)
+            client.begin(&me, &to, std::slice::from_ref(&declared))
         });
         let begun = match begun {
             None => continue,
@@ -532,7 +579,10 @@ fn preparer(shared: &Shared) {
                 continue;
             }
             Some(Ok(batch)) => match batch.uploads.into_iter().next() {
-                Some(begun) => (begun, batch.chunk),
+                Some(begun) => {
+                    let _ = import.set(batch.import);
+                    (begun, batch.chunk)
+                }
                 None => {
                     shared.update(id, |i| {
                         i.phase = Phase::Failed("the server declared nothing".into())
@@ -608,9 +658,9 @@ fn tools(shared: &Shared) -> Result<Tools, String> {
     found
 }
 
-/// `path` as it is to be sent: converted here when that is asked for and
-/// can be done, otherwise as it is. Refused here, in the server's words,
-/// when the server would refuse it.
+/// `path` as it is to be sent: a video converted here when that is asked
+/// for and can be done, anything else as it is. Refused here, in the server's
+/// words, when the server would refuse it.
 fn prepare(
     shared: &Shared,
     id: u64,
@@ -660,29 +710,12 @@ fn prepare(
         }
     };
     match sniffed {
-        // Always, whatever the settings say: the server refuses them.
-        Sniffed::Heif => {
-            shared.update(id, |i| i.phase = Phase::Converting(0.0));
-            let to = made("jpg")?;
-            let tools = tools(shared).ok();
-            let mut prepared = Prepared {
-                path: to.clone(),
-                made_here: true,
-                name: renamed(&name, "jpg"),
-                mime: "image/jpeg".into(),
-                size: 0,
-            };
-            encode::heif_to_jpeg(path, &to, tools.as_ref())?;
-            prepared.size = std::fs::metadata(&to).map_err(|e| e.to_string())?.len();
-            shared.update(id, |i| i.note = Some("made a JPEG here".into()));
-            limit(prepared, limits.picture_bytes)
-        }
         Sniffed::Video(container) => {
             let Some(max) = limits.video_bytes else {
                 return Err("this server doesn't take videos".into());
             };
             if as_recorded {
-                return limit(as_is(Some("kept as recorded".into())), max);
+                return limit(as_is(Some("shown as recorded".into())), max);
             }
             // A phone runs no ffmpeg; Photos made it H.264 if it was to be.
             if !encoding.convert_videos || cfg!(target_os = "ios") {
@@ -753,9 +786,10 @@ fn prepare(
                 }
             }
         }
-        Sniffed::Picture => limit(as_is(None), limits.picture_bytes),
-        // The server's refusal says why.
-        Sniffed::Other => Ok(as_is(None)),
+        // What is none of these the server knows by its bytes or refuses.
+        Sniffed::Picture | Sniffed::Heif | Sniffed::Other => {
+            limit(as_is(None), limits.picture_bytes)
+        }
     }
 }
 
@@ -790,7 +824,7 @@ fn sender(shared: &Shared) {
         };
         shared.update(id, |i| i.phase = Phase::Sending);
         match send(shared, id, &client, &prepared, &begun, chunk, &stop) {
-            Ok(image) => {
+            Ok(photo) => {
                 // Its made file is no longer needed, nor an owned copy: both
                 // go before it is said to be done, so done means gone.
                 if let Some(job) = shared.lock().jobs.get_mut(&id) {
@@ -801,7 +835,7 @@ fn sender(shared: &Shared) {
                 }
                 shared.update(id, |i| {
                     i.sent = i.size;
-                    i.phase = Phase::Done { image };
+                    i.phase = Phase::Done { photo };
                 });
             }
             Err(None) => {}
@@ -810,8 +844,8 @@ fn sender(shared: &Shared) {
     }
 }
 
-/// Send `prepared` from where the server has got to, and finish it: the
-/// image's id, or why not (`None` when stopped).
+/// Send `prepared` from where the server has got to, and finish it: its
+/// photo's id, or why not (`None` when stopped).
 fn send(
     shared: &Shared,
     id: u64,
@@ -839,7 +873,7 @@ fn send(
         let result = if at >= size {
             shared.update(id, |i| i.phase = Phase::Finishing);
             match client.finish(&begun.finish) {
-                Ok(Finished::Image(id)) => return Ok(id),
+                Ok(Finished::Photo(id)) => return Ok(id),
                 // The server says it has every byte and still cannot
                 // finish: sent again after a while, as long as a refusal.
                 Ok(Finished::Incomplete { received }) if received >= size => Err(Error::Refused {

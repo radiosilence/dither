@@ -301,7 +301,7 @@ handler are all written with, and from which the router reads the path. The
 others (files, public pages, sign-in, JSON) are constants in `paths`, each
 beside the function that fills it, and a test checks the two agree. Nothing
 else formats an address: the script reads the ones it posts to from the page
-(`data-uploads`, the album a page is of, the button that opens the sheet of albums),
+(`data-uploads-api`, the album a page is of, the button that opens the sheet of albums),
 and the uploader's JSON names each upload's own (`url`, `finish`).
 
 ### Pages
@@ -423,7 +423,7 @@ deriving `Template`, each with a file under `templates/`. A view embeds another 
 markup, and escapes every other value. Nothing builds
 markup with `format!`, the one `Html::trusted` is `markdown::html`, a
 sanitiser with its tests, and no template uses `|safe`. A share snippet is a
-template too (`photo/snippet.html`, `.md`, `.bbcode`), so a caption in
+template too (`photo/share.html`, `.md`, `.bbcode`), so a caption in
 an `alt` is escaped as an attribute and in Markdown as link text.
 
 Datastar expressions are constants. A value that differs per element goes in

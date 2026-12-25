@@ -87,9 +87,9 @@ impl Render for SettingsPage {
     }
 }
 
-/// What this device does to what it sends. A phone runs no ffmpeg: there,
-/// Photos hands over its compatible copies unless videos are kept as
-/// recorded (`photos`).
+/// What this device does to what it sends: nothing, unless it is asked to
+/// convert. A phone runs no ffmpeg, so there Photos hands over its
+/// compatible copies (`photos`).
 fn encoding_section(
     encoding: &dither_client::config::Encoding,
     tools: Option<&Result<dither_client::encode::Tools, String>>,
@@ -99,18 +99,26 @@ fn encoding_section(
     // and pushed the box off a narrow window.
     let as_recorded = Toggle::new(
         "keep-as-recorded",
-        "keep videos as recorded",
+        "show videos as recorded",
         encoding.keep_as_recorded,
     )
     .on_change(|on, _, cx| set(cx, |e| e.keep_as_recorded = *on));
     if cfg!(target_os = "ios") {
         let _ = tools;
-        return FormSection::titled("videos").row(as_recorded).footer(
-            "photos hands over a heic photo as a jpeg and a video as h.264, which the server only checks. \
-             kept as recorded, the originals are sent and the server keeps a video as it is when it \
-             can, telling you when it had to convert one. a heic is made a jpeg here, since the server \
-             doesn't take them",
-        );
+        let compatible = Toggle::new(
+            "send-compatible",
+            "send smaller copies instead of originals",
+            encoding.convert_videos,
+        )
+        .on_change(|on, _, cx| set(cx, |e| e.convert_videos = *on));
+        return FormSection::titled("sending")
+            .row(compatible)
+            .row(as_recorded)
+            .footer(
+                "originals are sent and kept as they are. smaller copies are jpeg and h.264, made by \
+                 photos, and the original stays on this phone. the server converts a copy of each \
+                 video to play; shown as recorded, it plays the original where a browser can",
+            );
     }
     let tools = match tools {
         None => "looking for ffmpeg…".to_string(),
@@ -121,7 +129,7 @@ fn encoding_section(
         .row(
             Toggle::new(
                 "convert-videos",
-                "convert videos on this computer before sending",
+                "send converted videos instead of originals",
                 encoding.convert_videos,
             )
             .on_change(|on, _, cx| set(cx, |e| e.convert_videos = *on)),
@@ -129,10 +137,8 @@ fn encoding_section(
         .row(as_recorded)
         .row(FormRow::new("ffmpeg").value(tools))
         .footer(
-            "converting here makes a video what the server would make of it, so the server only checks \
-             it; one it can already play is sent as it is. otherwise videos are sent as they are and the \
-             server converts them. kept as recorded, a video is sent untouched and the server keeps it \
-             so when it can, telling you when it had to convert it. heic and avif are always made jpegs \
-             here, since the server doesn't take them",
+            "originals are sent and kept as they are, and the server converts a copy of each video to \
+             play. converting here saves the server the work, but the original stays on this computer. \
+             shown as recorded, it plays the original where a browser can",
         )
 }

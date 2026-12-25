@@ -6,9 +6,9 @@
 //!   with a bearer token.
 //! - [`upload`]: files sent as the browser sends them, in chunks that resume
 //!   where the server got to, three at a time, each batch in the order picked.
-//! - [`encode`]: what is done to a file here before it is sent, so the
-//!   server's worker has less to do: a video converted to what dither would
-//!   convert it to, and a HEIC photo, which dither refuses, made a JPEG.
+//! - [`encode`]: a video converted here before it is sent, where that is
+//!   asked for, to what dither would convert it to, so the server's worker
+//!   has less to do. Every other file is sent as it is.
 //! - [`changes`]: the server's change feed, so the app redraws when something
 //!   moves rather than asking on a timer.
 //! - [`cache`]: what the app last read, kept between launches so it opens
@@ -21,8 +21,6 @@ pub mod changes;
 pub mod config;
 pub use dither_effects as effects;
 pub mod encode;
-#[cfg(target_os = "ios")]
-mod imageio;
 pub mod upload;
 
 pub use api::{Client, Error};

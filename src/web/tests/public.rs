@@ -6,7 +6,7 @@ use crate::db::Target;
 #[tokio::test]
 async fn a_photo_is_shared_as_a_file_a_page_and_in_its_album() {
     let app = app().await;
-    let (album, done) = app.upload(&[&jpeg(3000, 2000)]).await;
+    let (album, done) = app.upload(&[&jpeg(3000, 2000), &jpeg(40, 30)]).await;
     let id = photo_id(&done[0]);
     let photo = app.photo(&id).await.unwrap();
     let link = app.link(&id).await;
@@ -77,7 +77,7 @@ async fn a_photo_is_shared_as_a_file_a_page_and_in_its_album() {
     assert!(html.contains(&srcset), "{html}");
     assert!(html.contains("<meta property=\"og:title\" content=\"trip\">"));
     let page = app.get(&to.page(&photo)).await.text();
-    let back = format!("href=\"/a/{link}\"");
+    let back = format!("href=\"{}\"", paths::shared_album_at(&link, &id));
     assert!(page.contains(&back), "{page}");
 }
 

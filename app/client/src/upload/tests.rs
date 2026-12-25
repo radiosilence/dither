@@ -12,6 +12,8 @@ use super::*;
 struct Upload {
     name: String,
     size: u64,
+    photo: String,
+    import: Option<String>,
     bytes: Vec<u8>,
 }
 
@@ -83,12 +85,15 @@ fn serve(fake: Arc<Mutex<Fake>>) -> String {
             let mut fake = fake.lock().unwrap();
             let id = |p: &str| -> usize { p.trim_start_matches("/api/uploads/u").parse().unwrap() };
             match (method.as_str(), path.as_str()) {
-                ("POST", "/api/albums/a/uploads") => {
+                ("POST", "/api/uploads") => {
                     let batch: serde_json::Value = serde_json::from_slice(&body).unwrap();
                     let file = &batch["files"][0];
+                    assert_eq!(batch["album"], "a");
                     fake.uploads.push(Upload {
                         name: file["name"].as_str().unwrap().into(),
                         size: file["size"].as_u64().unwrap(),
+                        photo: file["photo"].as_str().unwrap().into(),
+                        import: batch["import"].as_str().map(str::to_string),
                         bytes: Vec::new(),
                     });
                     let n = fake.uploads.len() - 1;
@@ -96,7 +101,7 @@ fn serve(fake: Arc<Mutex<Fake>>) -> String {
                     answer(
                         &mut stream,
                         200,
-                        serde_json::json!({"uploads": [{"id": format!("u{n}"),
+                        serde_json::json!({"import": "n", "uploads": [{"id": format!("u{n}"),
                             "url": format!("/api/uploads/u{n}"),
                             "finish": format!("/api/uploads/u{n}/finish")}], "chunk": chunk}),
                     );
@@ -153,7 +158,7 @@ fn serve(fake: Arc<Mutex<Fake>>) -> String {
                         answer(
                             &mut stream,
                             200,
-                            serde_json::json!({"image": {"id": format!("img{n}")}}),
+                            serde_json::json!({"photo": {"id": upload.photo}}),
                         );
                     }
                 }
@@ -166,14 +171,10 @@ fn serve(fake: Arc<Mutex<Fake>>) -> String {
 
 fn me(picture_bytes: u64) -> Me {
     serde_json::from_value(serde_json::json!({
+        "links": {"uploads": "/api/uploads"},
         "limits": {"picture_bytes": picture_bytes, "pixels": 1_000_000, "chunk": 5}
     }))
     .unwrap()
-}
-
-fn album() -> Album {
-    serde_json::from_value(serde_json::json!({"id": "a", "uploads": "/api/albums/a/uploads"}))
-        .unwrap()
 }
 
 /// Wait until every item has ended.
@@ -221,21 +222,11 @@ fn files_arrive_whole_in_the_order_picked_through_lost_answers() {
             let _ = tx.lock().unwrap().send(());
         },
     );
-    uploads.add(&album(), paths);
+    uploads.add("a", paths);
     let items = settle(&uploads, &rx);
 
-    assert_eq!(
-        items[0].phase,
-        Phase::Done {
-            image: "img0".into()
-        }
-    );
-    assert_eq!(
-        items[1].phase,
-        Phase::Done {
-            image: "img1".into()
-        }
-    );
+    assert!(matches!(items[0].phase, Phase::Done { .. }));
+    assert!(matches!(items[1].phase, Phase::Done { .. }));
     // Over the picture limit: refused here, never declared.
     assert_eq!(
         items[2].phase,
@@ -244,6 +235,10 @@ fn files_arrive_whole_in_the_order_picked_through_lost_answers() {
     let fake = fake.lock().unwrap();
     let names: Vec<&str> = fake.uploads.iter().map(|u| u.name.as_str()).collect();
     assert_eq!(names, ["a.png", "b.gif"]);
+    // Two photos of one import.
+    assert_ne!(fake.uploads[0].photo, fake.uploads[1].photo);
+    assert_eq!(fake.uploads[0].import, None);
+    assert_eq!(fake.uploads[1].import.as_deref(), Some("n"));
     assert_eq!(fake.uploads[0].bytes, png);
     assert_eq!(fake.uploads[1].bytes, gif);
     // 23 bytes in fives and 9 in fives; the lost answers cost nothing more.
@@ -275,7 +270,7 @@ fn send_one(fake: Fake) -> (Item, Arc<Mutex<Fake>>) {
             let _ = tx.lock().unwrap().send(());
         },
     );
-    uploads.add(&album(), vec![p]);
+    uploads.add("a", vec![p]);
     let item = settle(&uploads, &rx).remove(0);
     (item, fake)
 }
@@ -286,13 +281,14 @@ fn a_proxy_page_at_the_finish_is_finished_again() {
         proxy_pages: 2,
         ..Default::default()
     });
+    let fake = fake.lock().unwrap();
     assert_eq!(
         item.phase,
         Phase::Done {
-            image: "img0".into()
+            photo: fake.uploads[0].photo.clone()
         }
     );
-    assert_eq!(fake.lock().unwrap().finishes, 3);
+    assert_eq!(fake.finishes, 3);
 }
 
 #[test]
@@ -341,8 +337,8 @@ fn an_owned_copy_goes_once_sent_or_cancelled_and_anyone_elses_stays() {
         as_recorded: None,
         owned: true,
     };
-    uploads.add(&album(), owned(vec![sent.clone()]));
-    uploads.add(&album(), vec![theirs.clone()]);
+    uploads.add("a", owned(vec![sent.clone()]));
+    uploads.add("a", vec![theirs.clone()]);
     let items = settle(&uploads, &rx);
     assert!(items.iter().all(|i| matches!(i.phase, Phase::Done { .. })));
     // The copy and the folder made for it, and nothing that wasn't ours.
@@ -358,9 +354,29 @@ fn an_owned_copy_goes_once_sent_or_cancelled_and_anyone_elses_stays() {
         dir.path().join("s"),
         || {},
     );
-    uploads.add(&album(), owned(vec![cancelled.clone()]));
+    uploads.add("a", owned(vec![cancelled.clone()]));
     uploads.cancel(uploads.items()[0].id);
     assert!(!cancelled.exists());
+}
+
+#[test]
+fn a_raw_its_jpeg_and_their_sidecars_are_one_photo() {
+    let of = |names: &[&str]| photos(&names.iter().map(PathBuf::from).collect::<Vec<_>>());
+    let ids = of(&[
+        "/a/DSCF1.RAF",
+        "/a/DSCF1.jpg",
+        "/a/dscf1.xmp",
+        "/a/DSCF1.RAF.xmp",
+        "/a/DSCF2.RAF",
+        "/b/DSCF1.RAF",
+    ]);
+    assert!(ids[0].len() == 10 && ids[0].bytes().all(|b| b.is_ascii_alphanumeric()));
+    assert!(ids[..4].iter().all(|id| *id == ids[0]), "{ids:?}");
+    assert_ne!(ids[4], ids[0]);
+    assert_ne!(ids[5], ids[0]);
+    // Two of the very same name are two photos.
+    let ids = of(&["/a/1.jpg", "/a/1.jpg"]);
+    assert_ne!(ids[0], ids[1]);
 }
 
 #[test]
@@ -377,7 +393,7 @@ fn a_cancelled_file_stays_cancelled() {
         dir.path().join("s"),
         || {},
     );
-    uploads.add(&album(), vec![p]);
+    uploads.add("a", vec![p]);
     let id = uploads.items()[0].id;
     uploads.cancel(id);
     assert_eq!(uploads.items()[0].phase, Phase::Cancelled);
@@ -417,6 +433,7 @@ fn send_video(clip: &Path, convert_videos: bool) -> (Item, Upload) {
     }));
     let client = Client::new(&serve(fake.clone()), Some("token".into())).unwrap();
     let me: Me = serde_json::from_value(serde_json::json!({
+        "links": {"uploads": "/api/uploads"},
         "limits": {"picture_bytes": 1 << 20, "pixels": 1_000_000,
                    "video_bytes": 1 << 30, "video_seconds": 60, "chunk": 1 << 20}
     }))
@@ -436,7 +453,7 @@ fn send_video(clip: &Path, convert_videos: bool) -> (Item, Upload) {
             let _ = tx.lock().unwrap().send(());
         },
     );
-    uploads.add(&album(), vec![clip.to_path_buf()]);
+    uploads.add("a", vec![clip.to_path_buf()]);
     let item = settle(&uploads, &rx).remove(0);
     let upload = fake.lock().unwrap().uploads.remove(0);
     (item, upload)

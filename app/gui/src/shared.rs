@@ -41,7 +41,7 @@ use crate::library::{Session, library};
 use crate::shell::{Route, go, showing, step};
 use crate::work::blocking;
 
-/// What marks the album a share goes into: its id, then its uploads address.
+/// What marks the album a share goes into: its id, on the first line.
 const MARK: &str = ".album";
 
 /// What the share was posted as. Its being there is what posted means.
@@ -58,7 +58,6 @@ pub const STALE: Duration = Duration::from_secs(60 * 60);
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Marked {
     pub id: String,
-    pub uploads: String,
 }
 
 /// What a share was posted as: a new album, or one of the account's.
@@ -235,11 +234,7 @@ fn write_whole(folder: &Path, name: &str, text: &[u8]) -> std::io::Result<()> {
 
 /// Records the album the share in `folder` goes into.
 pub fn mark(folder: &Path, album: &Marked) -> std::io::Result<()> {
-    write_whole(
-        folder,
-        MARK,
-        format!("{}\n{}\n", album.id, album.uploads).as_bytes(),
-    )
+    write_whole(folder, MARK, format!("{}\n", album.id).as_bytes())
 }
 
 /// Records that the share in `folder` was posted, as `intent`.
@@ -258,12 +253,8 @@ pub fn remove(folder: &Path) -> std::io::Result<()> {
 
 fn read_mark(folder: &Path) -> Option<Marked> {
     let text = std::fs::read_to_string(folder.join(MARK)).ok()?;
-    let mut lines = text.lines();
-    let (id, uploads) = (lines.next()?.trim(), lines.next()?.trim());
-    (album_id(id) && uploads.starts_with('/') && !uploads.starts_with("//")).then(|| Marked {
-        id: id.into(),
-        uploads: uploads.into(),
-    })
+    let id = text.lines().next()?.trim();
+    album_id(id).then(|| Marked { id: id.into() })
 }
 
 fn read_intent(folder: &Path) -> Option<Intent> {
@@ -333,7 +324,7 @@ impl Shares {
         if let Some(s) = self.get_mut(name) {
             s.items.retain(|id| {
                 !uploads.iter().any(|i| {
-                    i.id == *id && matches!(&i.phase, Phase::Done { image: done } if done == image)
+                    i.id == *id && matches!(&i.phase, Phase::Done { photo: done } if done == image)
                 })
             });
         }
@@ -386,7 +377,7 @@ pub fn still_sending(share: &Share, uploads: &[Item], listed: impl Fn(&str) -> b
         .iter()
         .filter(|item| share.items.contains(&item.id))
         .filter(|item| match &item.phase {
-            Phase::Done { image } => !listed(image),
+            Phase::Done { photo } => !listed(image),
             Phase::Cancelled => false,
             _ => true,
         })
@@ -583,10 +574,7 @@ fn make_album(name: &str, files: Vec<PathBuf>, cx: &mut App) {
             Files::default(),
             cx,
             move |album, cx| {
-                let marked = Marked {
-                    id: album.id,
-                    uploads: album.uploads,
-                };
+                let marked = Marked { id: album.id };
                 let Some(folder) = shares(cx).read(cx).get(&made).map(|s| s.folder.clone()) else {
                     // Put away while its album was made.
                     delete_album(marked.id, cx);
@@ -634,13 +622,8 @@ fn start(name: &str, files: Vec<PathBuf>, cx: &mut App) {
     let Some(uploads) = library(cx).read(cx).uploads().cloned() else {
         return;
     };
-    let to = Album {
-        id: album.id.clone(),
-        uploads: album.uploads,
-        ..Album::default()
-    };
     let items = uploads.add(
-        &to,
+        &album.id,
         Files {
             paths: files,
             as_recorded: None,
@@ -715,8 +698,8 @@ pub fn post(name: &str, intent: Intent, cx: &mut App) {
     .detach();
 }
 
-/// Puts share `name` away: its uploads stopped, its album deleted with
-/// whatever was sent into it, and its folder removed.
+/// Puts share `name` away: its uploads stopped, what it brought to the
+/// library put in the trash, its album deleted, and its folder removed.
 pub fn discard(name: &str, cx: &mut App) {
     let entity = shares(cx);
     let Some(share) = entity.read(cx).get(name).cloned() else {
@@ -739,7 +722,16 @@ pub fn discard(name: &str, cx: &mut App) {
             cx,
             move |s| {
                 if let Some(album) = album {
-                    gone_is_fine(s.client.delete_album(&album_at(&album.id)))?;
+                    match s.client.album(&album_at(&album.id).href) {
+                        Ok(detail) => {
+                            let ids: Vec<String> = detail.brought().map(|p| p.id.clone()).collect();
+                            if !ids.is_empty() {
+                                s.client.trash(&s.me, &ids)?;
+                            }
+                            gone_is_fine(s.client.delete_album(&detail.album))?;
+                        }
+                        other => gone_is_fine(other.map(drop))?,
+                    }
                 }
                 // Left when it could not be removed: it comes back at the
                 // next launch, to be put away again.
@@ -881,7 +873,7 @@ fn posted(s: &Session, album: &str, intent: &Intent) -> Result<Option<Route>, Er
         Err(e) => return Err(e),
     };
     let caption = intent.caption().trim();
-    if let ([one], false) = (detail.images.as_slice(), caption.is_empty()) {
+    if let ([one], false) = (detail.photos.as_slice(), caption.is_empty()) {
         s.client.set_caption(one, caption)?;
     }
     match intent {
@@ -889,7 +881,7 @@ fn posted(s: &Session, album: &str, intent: &Intent) -> Result<Option<Route>, Er
             if let Some(edit) = intent.edit() {
                 s.client.edit_album(&detail.album, &edit)?;
             }
-            Ok(Some(match detail.images.as_slice() {
+            Ok(Some(match detail.photos.as_slice() {
                 [one] => Route::Image {
                     album: detail.album.id.clone(),
                     image: one.id.clone(),
@@ -898,9 +890,10 @@ fn posted(s: &Session, album: &str, intent: &Intent) -> Result<Option<Route>, Er
             }))
         }
         Intent::Album { id, .. } => {
-            let ids: Vec<String> = detail.images.iter().map(|i| i.id.clone()).collect();
+            let ids: Vec<String> = detail.photos.iter().map(|i| i.id.clone()).collect();
             if !ids.is_empty() {
-                s.client.move_images(&s.me, &ids, Some(id), "")?;
+                let to = s.client.album(&album_at(id).href)?.album;
+                s.client.move_photos(&to, &ids, Some(&detail.album.id))?;
             }
             gone_is_fine(s.client.delete_album(&detail.album))?;
             Ok(Some(Route::Album(id.clone())))
@@ -947,10 +940,7 @@ mod tests {
     }
 
     fn marked(id: &str) -> Marked {
-        Marked {
-            id: id.into(),
-            uploads: format!("/api/albums/{id}/uploads"),
-        }
+        Marked { id: id.into() }
     }
 
     #[test]
@@ -1013,7 +1003,7 @@ mod tests {
     fn a_mark_naming_an_unlikely_album_is_none() {
         let group = tempfile::tempdir().unwrap();
         let folder = share(&group.path().join("Sending"), "a", &["1.jpg"]);
-        for text in ["../x\n/u\n", "w1xn5c\n//elsewhere.test/u\n", "w1xn5c\n"] {
+        for text in ["../x\n", "\n", ""] {
             fs::write(folder.join(MARK), text).unwrap();
             assert_eq!(read_mark(&folder), None, "{text}");
         }
@@ -1114,8 +1104,8 @@ mod tests {
             note: None,
         };
         let uploads = vec![
-            item(1, Phase::Done { image: "a".into() }),
-            item(2, Phase::Done { image: "b".into() }),
+            item(1, Phase::Done { photo: "a".into() }),
+            item(2, Phase::Done { photo: "b".into() }),
             item(3, Phase::Sending),
             item(4, Phase::Cancelled),
         ];

@@ -6,8 +6,8 @@
 //! account is ever drawn for another.
 //!
 //! The server stays the truth: what is kept is drawn at once and read again
-//! behind it. A picture is kept by its path, which names one copy of one
-//! picture for good (`/t/<id>.webp`, `/d/<id>.webp`), so a kept one never goes
+//! behind it. A picture is kept by its path, whose bytes never change (a copy
+//! made again is at another), so a kept one never goes
 //! stale; pictures are let go oldest-read first once they pass a budget
 //! ([`Cache::trim`]). A private album's pictures are kept too: the server
 //! tells browsers not to store them, but this is their owner's own device.
@@ -44,8 +44,10 @@ impl Cache {
         }
     }
 
+    /// The account as last kept, unless a server too old for this app said
+    /// it.
     pub fn me(&self) -> Option<Me> {
-        read(&self.dir.join("me.json"))
+        read(&self.dir.join("me.json")).filter(Me::current)
     }
 
     pub fn keep_me(&self, me: &Me) {
