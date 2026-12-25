@@ -123,8 +123,9 @@ and TCP, and 443. The name server answers for `api.frame.io` alone.
 Port 443 is usually a reverse proxy's already. Have it pass on TLS for the server name
 `api.frame.io` without ending it, since only dïther has the certificate, to
 `CAMERA_ADDR` with a PROXY protocol header (version 2), and set
-`CAMERA_PROXY_PROTOCOL=on`. The name server can listen elsewhere with
-`CAMERA_DNS_ADDR`, but cameras always ask on port 53.
+`CAMERA_PROXY_PROTOCOL=on`. On a machine with a resolver of its own on port 53, as
+systemd-resolved is, set `CAMERA_DNS_ADDR` to the public address and port 53. Cameras
+always ask on that port.
 
 The certificates are made at first start and kept in `STATE_DIR/cameras`, not in the
 bucket. If that directory is lost, every camera needs the new certificate and has to be

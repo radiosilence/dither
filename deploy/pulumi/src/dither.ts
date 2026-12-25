@@ -103,7 +103,8 @@ export type DitherArgs = {
    * Answers cameras that upload to Frame.io by themselves, in its place. Each
    * is told to ask `address`, the node's public IPv4 address, for names, and
    * is sent back to it for `api.frame.io`. dither's name server takes port 53
-   * of the node, over UDP and TCP, which the node's firewall has to let in.
+   * of that address, over UDP and TCP, which the node's firewall has to let
+   * in; the node's other addresses keep any resolver they have.
    * TLS on the node's port 443 for `api.frame.io` has to be passed on as it is
    * to the Service `dither-cameras`, with a PROXY protocol header (version 2)
    * before it: only dither has the certificate that cameras are given.
@@ -223,6 +224,20 @@ export function environment(args: DitherArgs) {
 }
 
 /**
+ * The ports cameras reach. The name server's are of the one address: without a
+ * `hostIP`, Cilium also answers the node's loopback, and takes port 53 there
+ * from the resolver the node itself uses. Exported for its test.
+ */
+export function cameraPorts(address: pulumi.Input<string>) {
+  const dns = { containerPort: CAMERA_DNS_PORT, hostPort: 53, hostIP: address };
+  return [
+    { name: "cameras", containerPort: CAMERA_PORT },
+    { name: "dns", protocol: "UDP", ...dns },
+    { name: "dns-tcp", protocol: "TCP", ...dns },
+  ];
+}
+
+/**
  * What the pod may call: the cluster's resolver, the bucket's pods when it
  * runs in the cluster, and HTTPS beyond the cluster when it does not.
  * Exported for its test.
@@ -334,13 +349,7 @@ export function createDither(provider: k8s.Provider, namespace: pulumi.Input<str
                   { name: "http", containerPort: PORT },
                   { name: "metrics", containerPort: METRICS_PORT },
                   { name: "work", containerPort: WORK_PORT },
-                  ...(args.cameras
-                    ? [
-                        { name: "cameras", containerPort: CAMERA_PORT },
-                        { name: "dns", containerPort: CAMERA_DNS_PORT, hostPort: 53, protocol: "UDP" },
-                        { name: "dns-tcp", containerPort: CAMERA_DNS_PORT, hostPort: 53, protocol: "TCP" },
-                      ]
-                    : []),
+                  ...(args.cameras ? cameraPorts(args.cameras.address) : []),
                 ],
                 env: [
                   ...environment(args),
