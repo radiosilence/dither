@@ -3,7 +3,7 @@
   {% for a in accounts %}
     <li>
       <span class="grow truncate">{{ a.username }}{% if a.me %} <span class="text-fine text-muted">{{ __("(you)") }}</span>{% endif %}</span>
-      <span class="text-fine text-muted">{{ __n("%{count} album", "%{count} albums", *a.albums) }} · {{ a.size }}</span>
+      <span class="text-fine text-muted">{{ __n("%{count} photo", "%{count} photos", *a.photos) }} · {{ a.size }}</span>
       <form method="post" action="{{ SetRole::at(a.id) }}">
         {{
             kit::Select::new(SetRole::ROLE)
@@ -42,7 +42,7 @@
                 .post(Delete::at(a.id).to_string())
                 .confirm(
                     __(
-                        "Delete this account, with its albums and images? Their links stop working. This can't be undone.",
+                        "Delete this account, with its albums and every photo and file in its library? Their links stop working. This can't be undone.",
                     ),
                     __p("Button", "delete"),
                 )

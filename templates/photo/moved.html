@@ -1,0 +1,9 @@
+{#- The photos put in an album, as a flash leading there; the answer also dismisses the sheet and tells the script, which
+    closes the viewer and ends the choice. -#}
+{% if moved %}{{
+    kit::Flash::ok(__n("Moved %{n} photo.", "Moved %{n} photos.", *count).with("n", count))
+        .link(to, __("open that album"))
+}}{% else %}{{
+    kit::Flash::ok(__n("Added %{n} photo.", "Added %{n} photos.", *count).with("n", count))
+        .link(to, __("open that album"))
+}}{% endif %}

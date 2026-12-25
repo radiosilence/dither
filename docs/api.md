@@ -21,53 +21,100 @@ Every request that writes also needs an `X-Dither` header.
 
 ## Library
 
+Photos belong to a library, and albums list them. An account has one library, and
+what is in another is not found.
+
 ```text
-GET    /api/me                                              → {account, version, public_url, links, limits}
-GET    /api/albums                                          → {albums: [{id, title, thumb, href, uploads, share, …}], usage}
-POST   /api/albums                 {title?}                 → {id, href, api, uploads}
-GET    /api/albums/{id}                                     → {album, images: [{id, status, progress?, share, …}], views}
+GET    /api/me                                → {account, version, public_url, links, limits}
+GET    /api/library?since=N                   → {change, more, photos, albums, shares, gone}
+GET    /api/changes?seen=N                    event: change {change, changed, progress}
+
+GET    /api/photos?after=…                    → {photos, next?}
+GET    /api/photos/{id}                       → {photo, files, albums, shares, views}
+PATCH  /api/photos/{id}            {caption}
+POST   /api/photos/known           {sha256: [hex]}              → {known: {hex: photo id}}
+POST   /api/photos/trash           {ids}                        → {ids}
+POST   /api/photos/restore         {ids}                        → {ids}
+POST   /api/photos/purge           {ids}                        → {ids}
+
+GET    /api/albums                            → {albums, usage}
+POST   /api/albums                 {id?, title?}                → {id, href, api}
+GET    /api/albums/{id}                       → {album, photos, shares, views}
 PATCH  /api/albums/{id}            {title?, description?, private?, accepts_hearts?}
 DELETE /api/albums/{id}
 PUT    /api/albums/{id}/order      {ids}
-PUT    /api/albums/{id}/cover      {image}
-GET    /api/images/{id}                                     → {image, views}
-PATCH  /api/images/{id}            {caption}
-POST   /api/images/move            {ids, to?, title?}       → {moved, album, href}
-POST   /api/images/delete          {ids}                    → {deleted}
-GET    /api/changes                                         event: change {seen, mine, progress}
+PUT    /api/albums/{id}/cover      {photo}
+POST   /api/albums/{id}/photos     {ids, from?}                 → {count}
+POST   /api/albums/{id}/photos/remove  {ids}                    → {count}
+
+POST   /api/albums/{id}/shares     {metadata?, originals?}      → share
+POST   /api/photos/{id}/shares     {metadata?, originals?}      → share
+PATCH  /api/shares/{id}            {metadata?, originals?}      → share
+DELETE /api/shares/{id}
 ```
 
-`/api/changes` is an event stream that says when something of the account's has
-changed and how far each video has been processed. Use it instead of polling.
+Answers name the addresses that follow from them (`href`, `thumb`, `clean`), relative
+to the server's own. Addresses to give to others (a share's `url`, a photo's `links`)
+are absolute. A photo's copies and files are fetched with the token like anything
+else.
+
+- **Photos** are newest first, 200 at a time; ask for `next` until there is none. A
+  photo's `details` hold what its files say of it, and its `files` each file as it
+  was uploaded, with its SHA-256.
+- **Trash.** `purge` deletes for good, and only what is in the trash already. The
+  trash is emptied of what has been in it for thirty days.
+- **Albums.** Adding photos `from` another album moves them. Deleting an album leaves
+  its photos in the library. A new album is public and has a share.
+- **Shares** give clean copies unless `metadata` is set, which offers pictures as they
+  were uploaded, location included, or `originals`, which offers every file and implies
+  `metadata`.
+- **Ids** of albums may be chosen by the client: ten characters of `A-Z a-z 0-9 _ -`.
+  One already taken is refused with a 409. Shares' are the server's.
+
+### Keeping a copy
+
+`GET /api/library` returns everything that has changed since `since`, each thing as it
+is now, with the ids of what has `gone`. Start from 0, ask again with the `change`
+returned until `more` is false, and keep that number. Applying what is returned leaves
+the client with what reading everything afresh would.
+
+`/api/changes` is an event stream that says when the library has moved past `seen`, and
+how far each photo being processed has got, in thousandths. Use it instead of polling.
 
 ## Uploading
 
 ```text
-POST   /api/albums/{id}/uploads    {files: [{name, size, type?}], as_recorded?} → {uploads: [{id}], chunk}
+POST   /api/uploads                {album?, files: [{name, folder?, size, type?}], as_recorded?}
+                                                                → {import, uploads: [{id, photo, url, finish}], chunk}
 PUT    /api/uploads/{id}           Content-Range: bytes a-b/size, the bytes → {received}
-GET    /api/uploads/{id}                                    → {received, size, image?, error?}
-POST   /api/uploads/{id}/finish                             → {image: {id, page, file, thumb, processing, …}} | {error}
+GET    /api/uploads/{id}                                        → {received, size, photo?, error?}
+POST   /api/uploads/{id}/finish                                 → {photo: {id, page?, file?, thumb?, processing, failure?, …}} | {error}
 DELETE /api/uploads/{id}
 ```
 
-1. Create an upload for each file. `type` is its MIME type, which decides whether
-   the image or video size limit applies; what the file is, its content decides.
-   `as_recorded` keeps videos unconverted where possible.
+1. Create an upload for each file, all of those that belong together in one request:
+   files in the same folder whose names differ only in their extensions are one photo.
+   `type` is a MIME type, which decides whether the picture or video size limit
+   applies; what the file is, its content decides. `as_recorded` keeps videos
+   unconverted where possible. To send only what the library lacks, ask
+   `/api/photos/known` first.
 2. `PUT` the bytes in order, in chunks of `chunk` bytes.
-3. `finish`. A file that its first few megabytes show to be unacceptable is
-   refused at once, with a 422. For a picture, the request then waits up to 30
-   seconds for a worker, and returns the finished image, or a 422 if the picture
-   could not be read. A video, or a picture that takes longer, is returned with
-   `processing` true. Allow the request more than 30 seconds.
+3. `finish`. A file of a kind the server does not take is refused at once, with a 422.
+   For a picture, the request then waits up to 30 seconds for a worker. A video, or a
+   picture that takes longer, is returned with `processing` true. A file no picture can
+   be made of is kept, and returned with why in `failure`. Allow the request more than
+   30 seconds.
 
 After a network failure, a 408, a 429 or a 5xx other than 507, `GET` the upload and
 continue from its `received`. A 409 carries `received` itself. Other errors are
 final. `finish` runs to its end if the client disconnects, and asking again
 returns how it ended.
 
+## Hearts and effects
+
 Album responses include `hearts` and `accepts_hearts`. Only the latter can be edited.
 
-Image responses include the saved `effect`, `dot_size` and `tweaks`, and a `set_effect` link for ready stills. POST `{"effect":"pocket"}` to that link to change it. File URLs stay unchanged. An effect is one of:
+Photo responses include the saved `effect`, `dot_size` and `tweaks`, and a `set_effect` link for ready stills. POST `{"effect":"pocket"}` to that link to change it. File URLs stay unchanged. An effect is one of:
 
 - `original`, which restores the unfiltered view
 - `pocket`, `virtualboy`, `nes`, `megadrive`, `snes`, `playstation`

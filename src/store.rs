@@ -1,18 +1,20 @@
-//! Where images live: one S3 bucket (Garage or MinIO in the cluster,
+//! Where photos live: one S3 bucket (Garage or MinIO in the cluster,
 //! Cloudflare R2, Hetzner), chosen by `STORAGE`, or memory, in development
 //! and tests.
 //!
-//! The database's copies, every image, and each upload waiting for a worker
-//! go through the same store, so moving between buckets is a copy of one
-//! tree (`dither copy-store`) and a changed setting. A bucket signs URLs, so
-//! a worker fetches an upload and puts what it makes without the web process
-//! carrying the bytes and without holding the bucket's keys. Keys are
-//! sharded by the id's first two characters.
+//! The database's copies, every file as it arrived ([`file`]) and what is
+//! made of them ([`key`]) go through the same store, so moving between
+//! buckets is a copy of one tree (`dither copy-store`) and a changed setting.
+//! A bucket signs URLs, so a worker fetches a file and puts what it makes
+//! without the web process carrying the bytes and without holding the
+//! bucket's keys. Keys are sharded by the id's first two characters.
 //!
-//! An image's copies are its original, a thumbnail, a display copy when it
-//! is large, and a link preview. A video's display copy is the one browsers
-//! play, when the original is not; its thumbnail and preview are of a frame.
-//! Videos are written from files and read in ranges, never held whole.
+//! What is made of a photo is a clean copy of it, a thumbnail, a display copy
+//! when it is large, and a link preview. A video's clean copy is the one that
+//! plays; its thumbnail and preview are of a frame. They can all be made
+//! again, and are named for the file they are of and the recipe they were
+//! made with, so the bytes under a key are always the same picture. Videos
+//! are written from files and read in ranges, never held whole.
 //!
 //! Reads go through an in-memory cache weighted by size. Thumbnails are what a
 //! grid asks for a hundred at a time; originals are cached up to
@@ -43,21 +45,34 @@ use shared::Reading;
 /// Objects larger than this are streamed rather than cached.
 pub const CACHE_ITEM_MAX: u64 = 8 << 20;
 
+/// The version of how copies are made: a change to what a worker makes of a
+/// file takes the next, and with it new keys and new addresses.
+pub const RECIPE: u32 = 1;
+
+/// What is made of a photo.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Variant {
-    /// The upload, cleaned.
-    Original,
+    /// The picture at its own size, or the video that plays, with nothing in
+    /// it that says where or with what it was taken.
+    Clean,
     Thumb,
     Display,
     /// A link preview: a small JPEG.
     Preview,
 }
 
+pub const VARIANTS: [Variant; 4] = [
+    Variant::Clean,
+    Variant::Thumb,
+    Variant::Display,
+    Variant::Preview,
+];
+
 impl Variant {
     /// What the worker API calls it.
     pub fn name(self) -> &'static str {
         match self {
-            Variant::Original => "original",
+            Variant::Clean => "clean",
             Variant::Thumb => "thumb",
             Variant::Display => "display",
             Variant::Preview => "preview",
@@ -65,19 +80,12 @@ impl Variant {
     }
 
     pub fn named(name: &str) -> Option<Self> {
-        [
-            Variant::Original,
-            Variant::Thumb,
-            Variant::Display,
-            Variant::Preview,
-        ]
-        .into_iter()
-        .find(|v| v.name() == name)
+        VARIANTS.into_iter().find(|v| v.name() == name)
     }
 
     fn prefix(self) -> &'static str {
         match self {
-            Variant::Original => "o",
+            Variant::Clean => "c",
             Variant::Thumb => "t",
             Variant::Display => "d",
             Variant::Preview => "p",
@@ -85,18 +93,18 @@ impl Variant {
     }
 }
 
-/// Where a variant of image `id` is kept.
-pub fn key(variant: Variant, id: &str) -> Path {
-    let shard = id.get(..2).unwrap_or(id);
-    Path::from(format!("{}/{shard}/{id}", variant.prefix()))
+/// Where the copy of `variant` that `recipe` made of file `file` is kept.
+pub fn key(variant: Variant, file: &str, recipe: u32) -> Path {
+    let shard = file.get(..2).unwrap_or(file);
+    Path::from(format!("{}/{shard}/{file}.{recipe}", variant.prefix()))
 }
 
-/// Where the TIFF image `id` was uploaded as is kept, as it came: its
-/// metadata is still in it, so it is no [`Variant`], which a visitor or a
-/// worker may name.
-pub fn tiff(id: &str) -> Path {
+/// Where file `id` is kept, as it arrived: whatever it says of where and with
+/// what it was taken is still in it, so it is no [`Variant`], which a worker
+/// may put.
+pub fn file(id: &str) -> Path {
     let shard = id.get(..2).unwrap_or(id);
-    Path::from(format!("tiff/{shard}/{id}"))
+    Path::from(format!("f/{shard}/{id}"))
 }
 
 #[derive(Clone)]
@@ -233,7 +241,7 @@ impl Store {
         // Thumbnails and display copies are what pages ask for next. An
         // original just stored is not, and a batch of them would push those
         // out.
-        let original = key.prefix_matches(&Path::from(Variant::Original.prefix()));
+        let original = key.prefix_matches(&Path::from(Variant::Clean.prefix()));
         self.reading.lock().remove(key);
         if !original && (bytes.len() as u64) <= CACHE_ITEM_MAX {
             self.cache.insert(key.clone(), bytes);
@@ -441,25 +449,6 @@ impl Store {
         Ok(())
     }
 
-    /// Every variant of image `id`, and the TIFF it came as. True when all
-    /// are gone.
-    pub async fn delete_image(&self, id: &str) -> bool {
-        let mut gone = true;
-        for key in [
-            key(Variant::Original, id),
-            key(Variant::Thumb, id),
-            key(Variant::Display, id),
-            key(Variant::Preview, id),
-            tiff(id),
-        ] {
-            if let Err(e) = self.delete(&key).await {
-                tracing::warn!(image = id, error = %e, "could not delete a stored copy; the sweep will retry");
-                gone = false;
-            }
-        }
-        gone
-    }
-
     /// A URL that lets whoever holds it `method` (GET or PUT) `key` for
     /// `expires`, with none of the bucket's keys: `None` for a store that
     /// does not sign (memory).
@@ -588,15 +577,23 @@ pub fn disk(dir: &FsPath) -> Option<(u64, u64)> {
     ))
 }
 
-/// Delete the copies of images `ids`, recorded as strays, and forget the
-/// record of each one the store confirms gone; the sweep retries the rest.
-pub async fn discard(store: &Store, db: &crate::db::Db, ids: Vec<String>) {
-    let mut gone = Vec::with_capacity(ids.len());
-    for id in ids {
-        if store.delete_image(&id).await {
-            gone.push(id);
-        }
-    }
+/// Delete `keys`, which the database has recorded as strays, and forget the
+/// record of each that is gone. The sweep tries the others again.
+pub async fn discard(store: &Store, db: &crate::db::Db, keys: Vec<String>) {
+    let gone = futures_util::stream::iter(keys)
+        .map(|key| async move {
+            match store.delete(&Path::from(key.as_str())).await {
+                Ok(()) => Some(key),
+                Err(e) => {
+                    tracing::warn!(key, error = %e, "could not delete from the store; the sweep will retry");
+                    None
+                }
+            }
+        })
+        .buffer_unordered(8)
+        .filter_map(std::future::ready)
+        .collect()
+        .await;
     if let Err(e) = db.settle_strays(gone).await {
         tracing::warn!(error = %e, "forgetting deleted copies failed; the sweep will find them gone");
     }

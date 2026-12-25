@@ -3,8 +3,7 @@
 use std::time::{Duration, Instant};
 
 use super::*;
-use crate::db::{Made, NewJob};
-use crate::sanitize::Kind;
+use crate::db::{Made, Target, tests as shared};
 
 /// The stream the page at `uri` opens, having last been sent the version `seen`.
 async fn open(app: &App, uri: &str, seen: &str) -> Body {
@@ -60,56 +59,56 @@ async fn an_open_page_is_sent_only_what_it_lacks() {
         let behind = stream(&app, uri, "another", async {}).await;
         assert!(behind.contains(&album), "{behind}");
         // Somebody looking at the album is no change to its owner's page.
-        app.get_with(&format!("/a/{album}"), &[(header::USER_AGENT, "a browser")])
+        let share = app.share(&album).await;
+        app.get_with(&format!("/a/{share}"), &[(header::USER_AGENT, "a browser")])
             .await;
         app.state.views.flush(&app.state.db, true).await;
-        assert_ne!(
-            app.state.db.view_stats(&album, 0).await.unwrap().all.views,
-            0
-        );
+        let of = Target::Album(album.clone());
+        let stats = app.state.db.view_stats(app.dev.id, of, 0).await;
+        assert_ne!(stats.unwrap().all.views, 0);
         let same = stream(&app, uri, version(&behind), async {}).await;
         assert!(!same.contains("datastar-patch-elements"), "{same}");
     }
 }
 
-/// An image that lands is sent by itself, without the tiles already there.
+/// A photo that lands is sent by itself, without the tiles already there.
 #[tokio::test]
-async fn an_image_that_lands_is_sent_alone() {
+async fn a_photo_that_lands_is_sent_alone() {
     let app = app().await;
     let (album, first) = app.upload(&[&jpeg(40, 30)]).await;
     let uri = format!("/albums/{album}");
     let whole = stream(&app, &uri, "another", async {}).await;
     let mut second = String::new();
     let sent = stream(&app, &uri, version(&whole), async {
-        second = image_id(&app.upload_to(&album, &[&jpeg(30, 40)]).await[0]);
+        second = photo_id(&app.upload_to(&album, &[&jpeg(30, 40)]).await[0]);
     })
     .await;
     assert!(sent.contains(&format!("id=\"tile-{second}\"")), "{sent}");
-    let there = format!("data-id=\"{}\"", image_id(&first[0]));
+    let there = format!("data-id=\"{}\"", photo_id(&first[0]));
     assert!(!sent.contains(&there), "{sent}");
 }
 
-/// Of an album's images, the one that changed is the one read and sent, and a
+/// Of an album's photos, the one that changed is the one read and sent, and a
 /// video's progress is sent by itself. What else has changed was not told of,
 /// so it would show only if it were read.
 #[tokio::test]
-async fn a_change_to_one_image_reads_and_sends_that_one() {
+async fn a_change_to_one_photo_reads_and_sends_that_one() {
     let app = app().await;
     let (album, images) = app
         .upload(&[&jpeg(40, 30), &jpeg(30, 40), &jpeg(40, 40)])
         .await;
-    let video = held(&app, &album, Kind::Mp4, 1).await.remove(0);
+    let (video, job) = held(&app, &album, "a.mp4", 1).await.remove(0);
     let mut stream = open(&app, &format!("/albums/{album}"), "another").await;
     sent(&mut stream).await.unwrap();
     let path = app.state.config.state_dir.join("dither.db");
     let database = rusqlite::Connection::open(path).unwrap();
     database
-        .execute_batch("UPDATE images SET name = 'unread'; UPDATE albums SET hearts = 9")
+        .execute_batch("UPDATE photos SET name = 'unread'; UPDATE albums SET hearts = 9")
         .unwrap();
 
-    let second = image_id(&images[1]);
+    let second = photo_id(&images[1]);
     let caption = json!({ "caption": "a caption" });
-    app.post(&format!("/images/{second}/caption"), caption)
+    app.post(&format!("/photos/{second}/caption"), caption)
         .await;
     let change = sent(&mut stream).await.unwrap();
     assert!(change.contains("a caption"), "{change}");
@@ -120,7 +119,8 @@ async fn a_change_to_one_image_reads_and_sends_that_one() {
     );
 
     let jobs = &app.state.uploads.jobs;
-    assert!(jobs.renew("w", &video, Some(400)).await.unwrap());
+    let held = jobs.renew("w", &job, Some(400)).await.unwrap();
+    assert!(held.is_some());
     let change = sent(&mut stream).await.unwrap();
     assert!(change.contains(&format!("id=\"vp-{video}\"")), "{change}");
     assert!(change.contains("value=\"400\""), "{change}");
@@ -131,9 +131,8 @@ async fn a_change_to_one_image_reads_and_sends_that_one() {
 #[tokio::test]
 async fn a_long_list_is_drawn_from_its_start() {
     let app = app().await;
-    let db = &app.state.db;
-    let album = db.create_album("dev", "").await.unwrap().id;
-    let images = held(&app, &album, Kind::Jpeg, 120).await;
+    let album = app.new_album().await;
+    let photos = held(&app, &album, "a.jpg", 120).await;
     let drawn = async |uri: &str, each: &str| {
         let page = app.get(uri).await.text();
         let more = page.split_once("\" data-visit=\"more\"").map(|(to, _)| {
@@ -149,13 +148,13 @@ async fn a_long_list_is_drawn_from_its_start() {
     // One that comes after the last drawn has the page lead to it.
     let mut stream = open(&app, &uri, "another").await;
     sent(&mut stream).await.unwrap();
-    let last = held(&app, &album, Kind::Jpeg, 1).await.remove(0);
+    let (last, _) = held(&app, &album, "a.jpg", 1).await.remove(0);
     let mut change = String::new();
-    while !change.contains("more-images") {
+    while !change.contains("more-photos") {
         change.push_str(&sent(&mut stream).await.unwrap());
     }
     assert!(
-        !change.contains(&last) && !change.contains(&images[0]),
+        !change.contains(&last) && !change.contains(&photos[0].0),
         "{change}"
     );
     let further = format!("{uri}?shown=240");
@@ -174,7 +173,7 @@ async fn the_rest_of_the_albums_comes_by_itself() {
     let app = app().await;
     let db = &app.state.db;
     for _ in 0..61 {
-        db.create_album("dev", "").await.unwrap();
+        shared::album(db, &app.dev, "").await;
     }
     let page = app.get("/").await.text();
     assert_eq!(page.matches("id=\"album-").count(), 60);
@@ -196,17 +195,19 @@ async fn the_rest_of_the_albums_comes_by_itself() {
     app.post(&format!("/albums/{last}/meta"), title).await;
     let change = sent(&mut stream).await.unwrap();
     assert!(change.contains("id=\"all-albums\""), "{change}");
-    assert!(change.contains(&db.seen("dev")), "{change}");
+    let latest = db.change(app.dev.id, &app.dev.library).await;
+    let latest = latest.unwrap().unwrap().to_string();
+    assert!(change.contains(&latest), "{change}");
     assert!(!change.contains("id=\"album-"), "{change}");
 }
 
-/// Of a person's albums, the one that changed is the one read and sent.
+/// Of a library's albums, the one that changed is the one read and sent.
 #[tokio::test]
 async fn a_change_to_one_album_reads_and_sends_that_one() {
     let app = app().await;
     let db = &app.state.db;
-    let first = db.create_album("dev", "first").await.unwrap().id;
-    db.create_album("dev", "second").await.unwrap();
+    let first = shared::album(db, &app.dev, "first").await.id;
+    shared::album(db, &app.dev, "second").await;
     let mut stream = open(&app, "/", "another").await;
     sent(&mut stream).await.unwrap();
     let database = rusqlite::Connection::open(app.state.config.state_dir.join("dither.db"));
@@ -225,24 +226,27 @@ async fn a_change_to_one_album_reads_and_sends_that_one() {
     assert!(!change.contains("unread"), "{change}");
 }
 
-/// Whatever changes an album is seen on its page and in the list of albums,
-/// where either shows it.
+/// Whatever changes an album or a photo is seen on the pages that show it, of
+/// which each follows only what it shows.
 #[tokio::test]
 async fn an_open_page_is_told_of_every_change() {
     let app = app().await;
     let db = &app.state.db;
-    let (album, images) = app
-        .upload(&[&jpeg(40, 30), &jpeg(30, 40), &jpeg(40, 40)])
-        .await;
-    let ids: Vec<String> = images.iter().map(image_id).collect();
-    let other = db.create_album("dev", "").await.unwrap().id;
+    let files = [&jpeg(40, 30)[..], &jpeg(30, 40), &jpeg(40, 40)];
+    let (album, photos) = app.upload(&files).await;
+    let ids: Vec<String> = photos.iter().map(photo_id).collect();
+    let share = app.share(&album).await;
+    let other = shared::album(db, &app.dev, "").await.id;
     let page = format!("/albums/{album}");
     let hearts = json!({ "private": false, "accepts_hearts": true });
     app.post(&format!("{page}/meta"), hearts).await;
     let mut edited = open(&app, &page, "another").await;
     let mut listed = open(&app, "/", "another").await;
-    sent(&mut edited).await.unwrap();
-    sent(&mut listed).await.unwrap();
+    let mut library = open(&app, "/library", "another").await;
+    let mut trash = open(&app, "/trash", "another").await;
+    for stream in [&mut edited, &mut listed, &mut library, &mut trash] {
+        sent(stream).await.unwrap();
+    }
     let told = async |stream: &mut Body, of: &[&str]| {
         let next = tokio::time::timeout(Duration::from_secs(5), sent(stream)).await;
         let change = next
@@ -252,18 +256,19 @@ async fn an_open_page_is_told_of_every_change() {
             assert!(change.contains(words), "{words:?} in {change}");
         }
     };
-    let tile = |n: usize| format!("id=\"tile-{}\"", ids[n]);
+    let tile = |id: &str| format!("id=\"tile-{id}\"");
 
     let cover = format!("{page}/cover/{}", ids[1]);
     assert_eq!(app.post(&cover, json!({})).await.status, StatusCode::OK);
-    told(&mut edited, &[&tile(0), &tile(1)]).await;
-    told(&mut listed, &[&format!("/t/{}.webp", ids[1])]).await;
+    told(&mut edited, &[&tile(&ids[0]), &tile(&ids[1])]).await;
+    let thumb = paths::Copies::Library.thumb(&app.photo(&ids[1]).await.unwrap());
+    told(&mut listed, &[&thumb]).await;
 
     let order = json!({ "ids": [ids[2]] });
     app.post(&format!("{page}/order"), order).await;
     told(&mut edited, &[&ids[2]]).await;
 
-    assert_eq!(db.heart(&album).await.unwrap(), Some(1));
+    assert_eq!(db.heart(&share).await.unwrap(), Some(1));
     told(&mut edited, &["♥ 1"]).await;
 
     let title = json!({ "title": "renamed" });
@@ -271,34 +276,53 @@ async fn an_open_page_is_told_of_every_change() {
     told(&mut edited, &["renamed"]).await;
     told(&mut listed, &["renamed"]).await;
 
-    let moved = db.move_images("dev", vec![ids[0].clone()], &other).await;
-    assert_eq!(moved.unwrap(), 1);
-    told(&mut edited, &["2 images", &ids[0]]).await;
-    told(&mut listed, &["2 images", &format!("id=\"album-{other}\"")]).await;
+    // What it is shared by is on its page alone.
+    let another = app.post(&format!("{page}/shares"), json!({})).await;
+    assert_eq!(another.status, StatusCode::OK);
+    told(&mut edited, &["id=\"share-"]).await;
 
-    let delete = format!("/images/{}/delete", ids[1]);
-    let deleted = app.post(&delete, json!({})).await;
-    assert_eq!(deleted.status, StatusCode::OK);
-    assert!(deleted.text().contains("dither-deleted") && deleted.text().contains(&ids[1]));
-    told(&mut edited, &["1 image", &ids[1]]).await;
-    told(&mut listed, &["1 image", "id=\"usage\""]).await;
+    let first = vec![ids[0].clone()];
+    let moved = db.add_to_album(app.dev.id, &other, first, Some(album.clone()));
+    assert_eq!(moved.await.unwrap(), 1);
+    told(&mut edited, &["2 photos", &ids[0]]).await;
+    told(&mut listed, &["2 photos", &format!("id=\"album-{other}\"")]).await;
 
-    let video = held(&app, &album, Kind::Mp4, 1).await.remove(0);
-    told(&mut edited, &["2 images", &format!("id=\"vp-{video}\"")]).await;
-    told(&mut listed, &["2 images"]).await;
+    // None of that was of the library's own, but this is.
+    let uri = format!("/photos/{}/trash", ids[1]);
+    let deleted = app.post(&uri, json!({})).await.text();
+    assert!(deleted.contains("dither-gone") && deleted.contains(&ids[1]));
+    told(&mut edited, &["1 photo", &ids[1]]).await;
+    told(&mut listed, &["1 photo", "id=\"usage\""]).await;
+    told(&mut library, &[&ids[1]]).await;
+    told(&mut trash, &[&tile(&ids[1])]).await;
+
+    let caption = json!({ "caption": "a caption" });
+    let uri = format!("/photos/{}/caption", ids[2]);
+    app.post(&uri, caption).await;
+    told(&mut edited, &[&tile(&ids[2]), "a caption"]).await;
+    told(&mut library, &[&tile(&ids[2]), "a caption"]).await;
+
+    let (video, job) = held(&app, &album, "a.mp4", 1).await.remove(0);
+    let progress = format!("id=\"vp-{video}\"");
+    told(&mut edited, &["2 photos", &progress]).await;
+    told(&mut listed, &["2 photos"]).await;
+    told(&mut library, &[&progress]).await;
     let why = crate::jobs::Failure::TooLong;
-    assert!(db.fail_job("dev", "w", &video, why).await.unwrap());
-    told(&mut edited, &["couldn", "longer than this server takes"]).await;
+    assert!(db.fail_job("w", &job, why, None).await.unwrap());
+    let says = ["couldn", "longer than this server takes"];
+    told(&mut edited, &says).await;
+    told(&mut library, &says).await;
 
-    let waiting = held(&app, &album, Kind::Mp4, 1).await.remove(0);
-    told(&mut edited, &["3 images", &format!("id=\"vp-{waiting}\"")]).await;
-    told(&mut listed, &["3 images"]).await;
-    assert!(db.release("w", &waiting, 0).await.unwrap());
+    let (waiting, job) = held(&app, &album, "a.mp4", 1).await.remove(0);
+    let progress = format!("id=\"vp-{waiting}\"");
+    told(&mut edited, &["3 photos", &progress]).await;
+    told(&mut listed, &["3 photos"]).await;
+    assert!(db.release("w", &job, 0).await.unwrap());
     let why = crate::jobs::Failure::Unattended;
-    assert!(db.fail_waiting("dev", &waiting, why).await.unwrap());
+    assert_eq!(db.fail_waiting(&job, why).await.unwrap(), Some(waiting));
     told(&mut edited, &["nothing running to process it"]).await;
 
-    let made = db.create_album("dev", "made").await.unwrap().id;
+    let made = shared::album(db, &app.dev, "made").await.id;
     told(&mut listed, &[&format!("id=\"album-{made}\""), "3 albums"]).await;
 
     app.post(&format!("{page}/delete"), json!({})).await;
@@ -313,7 +337,8 @@ async fn an_account_that_changes_ends_its_pages_at_once() {
     let mut app = app().await;
     let admin = app.cookie.clone();
     app.cookie = app.session("bob").await;
-    let album = app.state.db.create_album("bob", "").await.unwrap().id;
+    let person = shared::person(&app.state.db, "bob").await;
+    let album = shared::album(&app.state.db, &person, "").await.id;
     let album = format!("/albums/{album}");
     let bob = app.state.db.account_named("bob").await.unwrap().unwrap().id;
     let changes = [
@@ -373,30 +398,23 @@ async fn a_page_says_its_album_was_deleted() {
     assert_eq!(app.get(&uri).await.status, StatusCode::NOT_FOUND);
 }
 
-/// `n` jobs of an album of dev's, each held by the worker `w`.
-async fn held(app: &App, album: &str, kind: Kind, n: usize) -> Vec<String> {
+/// `n` photos of an album of dev's, each with its job, which the worker `w`
+/// holds.
+async fn held(app: &App, album: &str, name: &str, n: usize) -> Vec<(String, String)> {
     let db = &app.state.db;
-    let files = vec![("a photo.jpg".to_string(), 1); n];
-    let begun = db.begin_uploads("dev", album, files, false).await.unwrap();
     let mut held = Vec::new();
-    for upload in begun.unwrap() {
-        let id = crate::id::new();
-        let job = NewJob {
-            id: id.clone(),
-            kind,
-            bytes: 4_000_000,
-            tiff: false,
-        };
-        assert!(db.begin_job("dev", &upload.id, job).await.unwrap());
+    for upload in shared::begin(db, &app.dev, Some(album), &vec![name; n]).await {
+        let photo = shared::added(db, &app.dev, &upload).await;
+        let video = name.ends_with("mp4");
         let until = crate::db::now() + 600_000;
-        let claimed = db.claim("w", kind.is_video(), until, &[]).await.unwrap();
-        assert_eq!(claimed.unwrap().image.id, id);
-        held.push(id);
+        let claimed = db.claim("w", video, until, &[]).await.unwrap().unwrap();
+        assert_eq!(claimed.photo, photo);
+        held.push((photo, claimed.id));
     }
     held
 }
 
-/// What it costs an open page that one of 200 images is added, that one is made and that a video's progress moves:
+/// What it costs an open page that one of 200 photos is added, that one is made and that a video's progress moves:
 /// `cargo test --release costs -- --ignored --nocapture`.
 #[tokio::test]
 #[ignore = "a measurement, which asserts nothing"]
@@ -404,26 +422,23 @@ async fn what_a_change_costs() {
     const TIMES: usize = 40;
     let app = app().await;
     let (db, jobs) = (&app.state.db, &app.state.uploads.jobs);
-    let album = db.create_album("dev", "Three weeks in the hills").await;
-    let album = album.unwrap().id;
-    let make = async |id: &str| {
+    let album = app.new_album().await;
+    let make = async |job: &str| {
         let made = Made {
             width: 4032,
             height: 3024,
-            bytes: 4_000_000,
             display: true,
-            sha256: vec![7; 32],
             wash: vec![7; 768],
             ..Made::default()
         };
-        assert!(db.finish_job("dev", "w", id, made).await.unwrap());
+        assert!(db.finish_job("w", job, made).await.unwrap());
     };
-    for id in held(&app, &album, Kind::Jpeg, 200 - TIMES).await {
-        make(&id).await;
+    for (_, job) in held(&app, &album, "a.jpg", 200 - TIMES).await {
+        make(&job).await;
     }
-    let waiting = held(&app, &album, Kind::Jpeg, TIMES).await;
-    let video = held(&app, &album, Kind::Mp4, 1).await.remove(0);
-    for uri in [format!("/albums/{album}"), "/".to_string()] {
+    let waiting = held(&app, &album, "a.jpg", TIMES).await;
+    let (_, video) = held(&app, &album, "a.mp4", 1).await.remove(0);
+    for uri in [format!("/albums/{album}"), "/".into(), "/library".into()] {
         let began = Instant::now();
         let mut stream = open(&app, &uri, "another").await;
         let page = sent(&mut stream).await.unwrap();
@@ -446,20 +461,23 @@ async fn what_a_change_costs() {
         println!("{what}: {bytes} B in {took:?}");
     };
     let mut costs = Vec::new();
-    for id in &waiting {
-        costs.push(cost(&mut Box::pin(make(id))).await);
+    for (_, job) in &waiting {
+        costs.push(cost(&mut Box::pin(make(job))).await);
     }
-    median("an image made", costs);
+    median("a photo made", costs);
     let mut costs = Vec::new();
     for done in 1..=TIMES as u16 {
-        let renewed = async { assert!(jobs.renew("w", &video, Some(done)).await.unwrap()) };
+        let renewed = async {
+            let held = jobs.renew("w", &video, Some(done)).await.unwrap();
+            assert!(held.is_some());
+        };
         costs.push(cost(&mut Box::pin(renewed)).await);
     }
     median("a video's progress", costs);
     let mut costs = Vec::new();
     for _ in 0..TIMES {
-        let added = async { drop(held(&app, &album, Kind::Jpeg, 1).await) };
+        let added = async { drop(held(&app, &album, "a.jpg", 1).await) };
         costs.push(cost(&mut Box::pin(added)).await);
     }
-    median("an image added", costs);
+    median("a photo added", costs);
 }

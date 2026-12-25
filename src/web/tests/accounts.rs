@@ -26,7 +26,7 @@ async fn only_admins_reach_the_accounts_page() {
 }
 
 #[tokio::test]
-async fn a_deleted_account_takes_its_albums_and_sessions() {
+async fn a_deleted_account_takes_its_library_and_sessions() {
     let app = app().await;
     let bob = app.session("bob").await;
     let album = app
@@ -42,7 +42,8 @@ async fn a_deleted_account_takes_its_albums_and_sessions() {
         .await;
     assert_eq!(gone.status, StatusCode::SEE_OTHER);
     assert_eq!(gone.header("location"), "/accounts");
-    assert!(app.state.db.album(&album).await.unwrap().is_none());
+    let albums = app.state.db.totals().await.unwrap().0;
+    assert_eq!(albums, 0, "{album} went");
     assert_eq!(app.get_as("/", &bob).await.status, StatusCode::SEE_OTHER);
     // An admin does not delete themselves here.
     let dev = app.state.db.account_named("dev").await.unwrap().unwrap().id;

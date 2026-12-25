@@ -5,71 +5,144 @@
 //! Ids reach here checked by `id::valid` or made by dither, so none needs
 //! escaping.
 
+use crate::db::{Photo, Share, Target};
+
 pub const API_BROADCAST: &str = "/api/broadcast";
 pub const BROADCAST: &str = "/broadcast";
 pub const RELAY_AUTH: &str = "/relay/authorize";
 
-// Public pages and files.
+// Public pages and files. Everything a share gives is under the share's own
+// id, so ending it ends them all.
 
-pub const HEART: &str = "/a/{id}/heart";
-pub fn heart(album: &str) -> String {
-    format!("/a/{album}/heart")
+pub const HEART: &str = "/a/{share}/heart";
+pub fn heart(share: &str) -> String {
+    format!("/a/{share}/heart")
 }
 
-pub const PUBLIC_ALBUM: &str = "/a/{id}";
-/// An image's page (`/<id>`) or the image itself (`/<id>.<ext>`).
-pub const IMAGE: &str = "/{slug}";
-pub const THUMB: &str = "/t/{file}";
-pub const DISPLAY: &str = "/d/{file}";
-pub const PREVIEW: &str = "/p/{file}";
-pub const WASH: &str = "/w/{file}";
+pub const SHARED_ALBUM: &str = "/a/{share}";
+/// A photo's page in a shared album (`/a/<share>/<photo>`), or the photo
+/// itself (`/a/<share>/<photo>.<ext>`).
+pub const SHARED_IN_ALBUM: &str = "/a/{share}/{slug}";
+/// A photo shared by itself: its page (`/<share>`) or the photo
+/// (`/<share>.<ext>`).
+pub const SHARED_PHOTO: &str = "/{slug}";
+/// A copy of a photo a share gives.
+pub const SHARED_THUMB: &str = "/t/{share}/{file}";
+pub const SHARED_DISPLAY: &str = "/d/{share}/{file}";
+pub const SHARED_PREVIEW: &str = "/p/{share}/{file}";
+pub const SHARED_WASH: &str = "/w/{share}/{file}";
+/// A file as it arrived, from a share that gives those.
+pub const SHARED_FILE: &str = "/o/{share}/{file}";
 /// The kit's script that has a page's wash follow its pictures.
 pub const WASH_JS: &str = "/assets/wash.js";
 /// Apple's association file, which links the app to this site's logins.
 pub const APPLE_APP_SITE_ASSOCIATION: &str = "/.well-known/apple-app-site-association";
 
 /// An album's public page.
-pub fn public_album(id: &str) -> String {
-    format!("/a/{id}")
+pub fn shared_album(share: &str) -> String {
+    format!("/a/{share}")
 }
 
-/// An album's public page, at one of its images.
-pub fn public_album_at(album: &str, image: &str) -> String {
-    format!("/a/{album}#{image}")
+/// An album's public page, at one of its photos.
+pub fn shared_album_at(share: &str, photo: &str) -> String {
+    format!("/a/{share}#{photo}")
 }
 
-/// An image's public page.
-pub fn image_page(id: &str) -> String {
-    format!("/{id}")
+/// The page of a photo in a shared album.
+pub fn shared_in_album(share: &str, photo: &str) -> String {
+    format!("/a/{share}/{photo}")
 }
 
-/// An image or video as it was uploaded (cleaned), by its extension.
-pub fn original(id: &str, ext: &str) -> String {
-    format!("/{id}.{ext}")
+/// The page of a photo shared by itself.
+pub fn shared_photo(share: &str) -> String {
+    format!("/{share}")
 }
 
-pub fn thumb(id: &str) -> String {
-    format!("/t/{id}.webp")
+/// File `id` as it arrived, from a share that gives those.
+pub fn shared_file(share: &str, id: &str, ext: &str) -> String {
+    format!("/o/{share}/{id}.{ext}")
 }
 
-/// A picture's display copy.
-pub fn display_image(id: &str) -> String {
-    format!("/d/{id}.webp")
+// A photo's copies for its library, behind sign-in.
+
+pub const COPY: &str = "/photos/{id}/{copy}";
+/// A file as it arrived, to download.
+pub const FILE: &str = "/files/{id}";
+pub fn file(id: &str) -> String {
+    format!("/files/{id}")
 }
 
-/// A video's display copy: what plays.
-pub fn display_video(id: &str) -> String {
-    format!("/d/{id}.mp4")
+/// Where a photo's copies are for whoever is looking: its library, or anyone
+/// with a share. Each address but [`clean`](Self::clean)'s names the version
+/// of the copy, so what is at one never changes.
+#[derive(Debug, Clone, Copy)]
+pub enum Copies<'a> {
+    Library,
+    Share(&'a Share),
 }
 
-/// The picture a link preview shows.
-pub fn preview(id: &str) -> String {
-    format!("/p/{id}.jpg")
-}
+impl Copies<'_> {
+    fn at(self, photo: &Photo, prefix: &str, name: &str, ext: &str) -> String {
+        let (id, version) = (&photo.id, photo.version());
+        match self {
+            Copies::Library => format!("/photos/{id}/{name}.{ext}?v={version}"),
+            Copies::Share(share) => format!("/{prefix}/{}/{id}.{ext}?v={version}", share.id),
+        }
+    }
 
-/// The picture a page's wash is drawn from while it shows image `id`.
-pub fn wash(id: &str) -> String {
-    format!("/w/{id}.png")
+    pub fn thumb(self, photo: &Photo) -> String {
+        self.at(photo, "t", "thumb", "webp")
+    }
+
+    /// The photo as a page shows it: its display copy, or itself when it is
+    /// small enough to need none, or a video.
+    pub fn shown(self, photo: &Photo) -> String {
+        if photo.display {
+            self.at(photo, "d", "display", "webp")
+        } else {
+            self.full(photo)
+        }
+    }
+
+    /// [`clean`](Self::clean), at an address for a page to draw it from.
+    pub fn full(self, photo: &Photo) -> String {
+        format!("{}?v={}", self.clean(photo), photo.version())
+    }
+
+    /// The picture a link preview shows.
+    pub fn preview(self, photo: &Photo) -> String {
+        self.at(photo, "p", "preview", "jpg")
+    }
+
+    /// The picture a page's wash is drawn from while it shows `photo`.
+    pub fn wash(self, photo: &Photo) -> String {
+        self.at(photo, "w", "wash", "png")
+    }
+
+    /// The photo at its own size, or the video, with nothing in it that says
+    /// where or with what it was taken: the address people copy, so it names
+    /// no version.
+    pub fn clean(self, photo: &Photo) -> String {
+        let ext = photo.kind.ext();
+        match self {
+            Copies::Library => format!("/photos/{}/clean.{ext}", photo.id),
+            Copies::Share(share) => match &share.target {
+                Target::Album(_) => format!("/a/{}/{}.{ext}", share.id, photo.id),
+                Target::Photo(_) => format!("/{}.{ext}", share.id),
+            },
+        }
+    }
+
+    /// The photo's page.
+    pub fn page(self, photo: &Photo) -> String {
+        match self {
+            Copies::Library => format!("/photos/{}", photo.id),
+            Copies::Share(share) => match &share.target {
+                Target::Album(_) => shared_in_album(&share.id, &photo.id),
+                Target::Photo(_) => shared_photo(&share.id),
+            },
+        }
+    }
 }
 
 /// `path` on the public pages' own address, `base` (`Config::public_url`):
@@ -107,39 +180,41 @@ pub fn invite(base: &str, username: &str, token: &str) -> String {
 
 pub const ALBUM_META: &str = "/albums/{id}/meta";
 pub const ALBUM_ORDER: &str = "/albums/{id}/order";
-pub const EFFECT: &str = "/images/{id}/effect";
-pub fn effect(image: &str) -> String {
-    format!("/images/{image}/effect")
+pub const EFFECT: &str = "/photos/{id}/effect";
+pub fn effect(photo: &str) -> String {
+    format!("/photos/{photo}/effect")
 }
 
-pub const CAPTION: &str = "/images/{id}/caption";
+pub const CAPTION: &str = "/photos/{id}/caption";
+
+/// What a share gives beside the pictures, ticked on the album page and in
+/// the viewer.
+pub const SHARE_GIVES: &str = "/shares/{id}/gives";
+pub fn share_gives(id: &str) -> String {
+    format!("/shares/{id}/gives")
+}
 
 /// Where an album's title, description and privacy are saved.
 pub fn album_meta(id: &str) -> String {
     format!("/albums/{id}/meta")
 }
 
-/// Where the script posts an album's images in their new order.
+/// Where the script posts an album's photos in their new order.
 pub fn album_order(id: &str) -> String {
     format!("/albums/{id}/order")
 }
 
-pub fn caption(image: &str) -> String {
-    format!("/images/{image}/caption")
+pub fn caption(photo: &str) -> String {
+    format!("/photos/{photo}/caption")
 }
 
 // The uploader's JSON (`api`). The answers name the addresses that follow,
 // so a client formats none of its own.
 
 pub const API_ALBUMS: &str = "/api/albums";
-pub const API_UPLOADS: &str = "/api/albums/{id}/uploads";
+pub const API_UPLOADS: &str = "/api/uploads";
 pub const API_UPLOAD: &str = "/api/uploads/{id}";
 pub const API_FINISH: &str = "/api/uploads/{id}/finish";
-
-/// Where an album's uploads are declared.
-pub fn api_uploads(album: &str) -> String {
-    format!("/api/albums/{album}/uploads")
-}
 
 /// An upload's own address: its chunks, its state, cancelling it.
 pub fn api_upload(id: &str) -> String {
@@ -158,9 +233,21 @@ pub const API_ME: &str = "/api/me";
 pub const API_ALBUM: &str = "/api/albums/{id}";
 pub const API_ALBUM_ORDER: &str = "/api/albums/{id}/order";
 pub const API_ALBUM_COVER: &str = "/api/albums/{id}/cover";
-pub const API_IMAGE: &str = "/api/images/{id}";
-pub const API_IMAGES_MOVE: &str = "/api/images/move";
-pub const API_IMAGES_DELETE: &str = "/api/images/delete";
+pub const API_ALBUM_PHOTOS: &str = "/api/albums/{id}/photos";
+/// Taking photos out of an album.
+pub const API_ALBUM_REMOVE: &str = "/api/albums/{id}/photos/remove";
+pub const API_ALBUM_SHARES: &str = "/api/albums/{id}/shares";
+pub const API_PHOTO: &str = "/api/photos/{id}";
+pub const API_PHOTO_SHARES: &str = "/api/photos/{id}/shares";
+pub const API_PHOTOS: &str = "/api/photos";
+pub const API_PHOTOS_KNOWN: &str = "/api/photos/known";
+pub const API_PHOTOS_TRASH: &str = "/api/photos/trash";
+pub const API_PHOTOS_RESTORE: &str = "/api/photos/restore";
+pub const API_PHOTOS_PURGE: &str = "/api/photos/purge";
+pub const API_SHARE: &str = "/api/shares/{id}";
+/// What has changed in the library since a number.
+pub const API_LIBRARY: &str = "/api/library";
+/// Said as it changes.
 pub const API_CHANGES: &str = "/api/changes";
 
 /// An album as JSON: read, edited and deleted there.
@@ -168,19 +255,14 @@ pub fn api_album(id: &str) -> String {
     format!("/api/albums/{id}")
 }
 
-/// Where an album's images' order is put.
-pub fn api_album_order(id: &str) -> String {
-    format!("/api/albums/{id}/order")
+/// A share as JSON: changed and ended there.
+pub fn api_share(id: &str) -> String {
+    format!("/api/shares/{id}")
 }
 
-/// Where an album's cover is put.
-pub fn api_album_cover(id: &str) -> String {
-    format!("/api/albums/{id}/cover")
-}
-
-/// An image as JSON: read, and its caption edited, there.
-pub fn api_image(id: &str) -> String {
-    format!("/api/images/{id}")
+/// A photo as JSON: read and edited there.
+pub fn api_photo(id: &str) -> String {
+    format!("/api/photos/{id}")
 }
 
 /// `pairs` as a query, each value encoded.
@@ -205,19 +287,24 @@ mod tests {
 
     #[test]
     fn a_route_and_its_address_agree() {
-        let filled = |pattern: &str, id: &str| pattern.replace("{id}", id);
+        let filled = |pattern: &str, id: &str| {
+            let named = ["{id}", "{share}"];
+            named
+                .iter()
+                .fold(pattern.to_string(), |p, name| p.replace(name, id))
+        };
         assert_eq!(album_meta("x"), filled(ALBUM_META, "x"));
         assert_eq!(album_order("x"), filled(ALBUM_ORDER, "x"));
         assert_eq!(effect("x"), filled(EFFECT, "x"));
         assert_eq!(caption("x"), filled(CAPTION, "x"));
+        assert_eq!(share_gives("x"), filled(SHARE_GIVES, "x"));
         assert_eq!(heart("x"), filled(HEART, "x"));
-        assert_eq!(public_album("x"), filled(PUBLIC_ALBUM, "x"));
-        assert_eq!(api_uploads("x"), filled(API_UPLOADS, "x"));
+        assert_eq!(file("x"), filled(FILE, "x"));
+        assert_eq!(shared_album("x"), filled(SHARED_ALBUM, "x"));
         assert_eq!(api_upload("x"), filled(API_UPLOAD, "x"));
         assert_eq!(api_finish("x"), filled(API_FINISH, "x"));
         assert_eq!(api_album("x"), filled(API_ALBUM, "x"));
-        assert_eq!(api_image("x"), filled(API_IMAGE, "x"));
-        assert_eq!(api_album_order("x"), filled(API_ALBUM_ORDER, "x"));
-        assert_eq!(api_album_cover("x"), filled(API_ALBUM_COVER, "x"));
+        assert_eq!(api_photo("x"), filled(API_PHOTO, "x"));
+        assert_eq!(api_share("x"), filled(API_SHARE, "x"));
     }
 }

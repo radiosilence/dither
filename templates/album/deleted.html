@@ -1,6 +1,0 @@
-{#- Tells the script which image was deleted, then takes itself out of the page. -#}
-<i
-  hidden
-  data-id="{{ id }}"
-  data-init="el.remove(), dispatchEvent(new CustomEvent('dither-deleted', {detail: el.dataset.id}))"
-></i>

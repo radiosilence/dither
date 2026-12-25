@@ -28,6 +28,9 @@ pub struct Probe {
     pub bitrate: u64,
     pub video: Stream,
     pub audio: Option<Stream>,
+    /// What the container says of the video: when, where and with what it was
+    /// recorded.
+    pub tags: HashMap<String, String>,
 }
 
 #[derive(serde::Deserialize)]
@@ -42,6 +45,8 @@ struct RawProbe {
 struct RawFormat {
     duration: Option<String>,
     bit_rate: Option<String>,
+    #[serde(default)]
+    tags: HashMap<String, String>,
 }
 
 #[derive(serde::Deserialize)]
@@ -125,6 +130,7 @@ impl Probe {
             bitrate: number(&raw.format.bit_rate).unwrap_or_default() as u64,
             video: stream(video),
             audio: audio.map(stream),
+            tags: raw.format.tags,
         })
     }
 

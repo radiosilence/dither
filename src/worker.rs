@@ -1,10 +1,11 @@
-//! `dither worker`: the process that makes uploads' copies. It runs wherever
+//! `dither worker`: the process that reads photos' files and makes the
+//! pictures shown of them. It runs wherever
 //! it reaches the web process's worker API (`web::work`), as many as there
 //! are machines to spare. It holds none of the web process's secrets, and
 //! neither the database nor the store's keys: it asks for a job, fetches the
-//! upload, makes it, sends what it made and says how it ended.
+//! photo's files, makes it, sends what it made and says how it ended.
 //!
-//! When the store signs URLs (a bucket), the upload is fetched from it, and
+//! When the store signs URLs (a bucket), a file is fetched from it, and
 //! what is made put into it, directly, with URLs the web process signs for
 //! that job alone: a worker beside the store moves nothing across the
 //! network to the web process. Otherwise (memory, in development) the worker
@@ -21,12 +22,13 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use bytes::Bytes;
-use futures_util::StreamExt as _;
 use tokio::sync::{Semaphore, watch};
 
 use crate::config::Config;
 use crate::db::Made;
-use crate::jobs::{self, Job, LEASE, Outcome, Want};
+use crate::details::Details;
+use crate::format::Format;
+use crate::jobs::{self, Job, LEASE, Outcome, Source, Want};
 use crate::sanitize::Container;
 use crate::store::Variant;
 use crate::video::{self, Tools};
@@ -35,7 +37,7 @@ use crate::video::{self, Tools};
 const RENEW: Duration = Duration::from_secs(20);
 /// How often progress is reported, at most.
 const REPORT: Duration = Duration::from_secs(1);
-/// How long between looks for images with no wash, once there are none: those
+/// How long between looks for photos with no wash, once there are none: those
 /// an older worker makes while this one runs.
 const UNWASHED: Duration = Duration::from_secs(3600);
 /// The processing budget's unit.
@@ -96,6 +98,23 @@ impl Making {
     fn stopped(&self) -> bool {
         *self.stop.borrow()
     }
+}
+
+/// The largest JPEG in a raw that reads as one, and the memory making pictures
+/// of it takes. A raw with none may be a TIFF whose first picture is one to look
+/// at, as Phase One's are.
+fn embedded(raw: &Bytes, max_pixels: u64) -> Option<(Bytes, u64)> {
+    use crate::media;
+    let jpeg = crate::raw::pictures(raw).into_iter().find_map(|picture| {
+        // It ends where a JPEG says it does, wherever that is in the raw.
+        let jpeg = picture.of(raw);
+        media::cost(&jpeg, jpeg.len() as u64, max_pixels).ok()?;
+        let jpeg = crate::sanitize::clean(crate::sanitize::Kind::Jpeg, &jpeg, 1).ok()?;
+        Some(jpeg.bytes)
+    });
+    let jpeg = jpeg.or_else(|| media::developed_tiff(raw, max_pixels).ok())?;
+    let cost = media::cost(&jpeg, jpeg.len() as u64, max_pixels).ok()?;
+    Some((Bytes::from(jpeg), cost))
 }
 
 /// A wash's colours as a report carries them: none is empty.
@@ -234,7 +253,7 @@ impl Worker {
         }
     }
 
-    /// Make the wash of every image that has none, one at a time behind the
+    /// Make the wash of every photo that has none, one at a time behind the
     /// jobs, from its thumbnail. Two workers making the same one waste a
     /// moment and agree, so nothing is claimed.
     async fn wash_forever(&self) {
@@ -255,7 +274,7 @@ impl Worker {
         }
     }
 
-    /// Make the washes of the next few images without one: how many.
+    /// Make the washes of the next few photos without one: how many.
     async fn unwashed(&self) -> anyhow::Result<usize> {
         let get = |path: String| async move {
             let response = self
@@ -335,7 +354,7 @@ impl Worker {
                 }
                 let Signed { url } = asked.json().await.map_err(|e| fail(e.to_string()))?;
                 match self.put_signed(&url, &copy).await {
-                    Ok((bytes, sha256)) => match self.put_done(id, name, bytes, sha256).await {
+                    Ok(bytes) => match self.put_done(id, name, bytes).await {
                         Err(Problem::Failed(e)) => {
                             tracing::warn!(job = %id, error = %e, "placing what was put into the store failed; sending through the queue")
                         }
@@ -357,21 +376,14 @@ impl Worker {
     }
 
     /// Tell the queue job `id`'s copy `name` is in the store, `bytes` long.
-    async fn put_done(
-        &self,
-        id: &str,
-        name: &str,
-        bytes: u64,
-        sha256: [u8; 32],
-    ) -> Result<(), Problem> {
+    async fn put_done(&self, id: &str, name: &str, bytes: u64) -> Result<(), Problem> {
         let fail = |e: String| Problem::Failed(format!("sending its {name}: {e}"));
-        let hex = crate::hex::encode(&sha256);
         let done = self
             .request(
                 reqwest::Method::POST,
                 &format!("/work/{id}/files/{name}/done"),
             )
-            .json(&serde_json::json!({ "bytes": bytes, "sha256": hex }))
+            .json(&serde_json::json!({ "bytes": bytes }))
             .timeout(Duration::from_secs(120))
             .send()
             .await
@@ -406,28 +418,16 @@ impl Worker {
         }
     }
 
-    /// Put `copy` at a signed URL: its length and SHA-256, for the web
-    /// process to check and record. A file is hashed as it is sent.
-    async fn put_signed(&self, url: &str, copy: &Copy) -> Result<(u64, [u8; 32]), String> {
-        use sha2::Digest as _;
-        let hash = Arc::new(parking_lot::Mutex::new(sha2::Sha256::new()));
+    /// Put `copy` at a signed URL: its length, for the web process to check.
+    async fn put_signed(&self, url: &str, copy: &Copy) -> Result<u64, String> {
         let (len, body) = match copy {
-            Copy::Bytes(bytes) => {
-                hash.lock().update(bytes);
-                (bytes.len() as u64, reqwest::Body::from(bytes.clone()))
-            }
+            Copy::Bytes(bytes) => (bytes.len() as u64, reqwest::Body::from(bytes.clone())),
             Copy::File(path) => {
                 let file = tokio::fs::File::open(path)
                     .await
                     .map_err(|e| e.to_string())?;
                 let len = file.metadata().await.map_err(|e| e.to_string())?.len();
-                let hashing = hash.clone();
-                let chunks = crate::store::chunks(file).inspect(move |chunk| {
-                    if let Ok(chunk) = chunk {
-                        hashing.lock().update(chunk);
-                    }
-                });
-                (len, reqwest::Body::wrap_stream(chunks))
+                (len, file.into())
             }
         };
         let response = self
@@ -441,8 +441,7 @@ impl Worker {
         if !response.status().is_success() {
             return Err(format!("the store answered {}", response.status()));
         }
-        let sha256 = hash.lock().clone().finalize().into();
-        Ok((len, sha256))
+        Ok(len)
     }
 
     /// Say how job `id` ended, until the web process hears it: it may be
@@ -509,11 +508,8 @@ impl Worker {
             stop: stopped,
             done,
         };
-        let outcome = match self.fetch(&job, &making).await {
-            Ok(source) if job.video => self.video(&job, &source, &making).await,
-            Ok(source) => self.picture(&job, &source, &making).await,
-            Err(problem) => Err(problem),
-        };
+        let mut said = Details::default();
+        let outcome = self.photo(&job, &making, &mut said).await;
         keeper.abort();
         let _ = tokio::fs::remove_dir_all(self.work(&id)).await;
         let outcome = match outcome {
@@ -521,6 +517,7 @@ impl Worker {
             Err(Problem::Rejected(key, detail)) => Outcome::Refused {
                 key: key.into(),
                 detail,
+                details: Box::new(said),
             },
             Err(Problem::Failed(why)) => Outcome::Failed { why },
             Err(Problem::Stopped) => Outcome::Stopped,
@@ -559,29 +556,77 @@ impl Worker {
         }
     }
 
-    /// Job `id`'s upload, fetched from the store at the URL signed for it,
-    /// or through the worker API when there is none or the store cannot be
-    /// reached from here, carrying on from where a fetch cut short stopped.
-    async fn fetch(&self, job: &Job, making: &Making) -> Result<PathBuf, Problem> {
-        use tokio::io::AsyncWriteExt as _;
+    /// A photo: each of its files read for what it says, which goes in
+    /// `details` whatever comes of the rest, and pictures made of the one to
+    /// show.
+    async fn photo(
+        &self,
+        job: &Job,
+        making: &Making,
+        details: &mut Details,
+    ) -> Result<Made, Problem> {
         let work = self.work(&job.id);
         let _ = tokio::fs::remove_dir_all(&work).await;
         tokio::fs::create_dir_all(&work)
             .await
             .map_err(|e| Problem::Failed(e.to_string()))?;
-        let path = work.join("source");
+        let mut shown = None;
+        let mut said: Vec<(u8, Details)> = Vec::new();
+        for source in &job.files {
+            let path = self.fetch(&job.id, source, making).await?;
+            let (of, format) = (path.clone(), source.format);
+            let details = tokio::task::spawn_blocking(move || Details::of(&of, format))
+                .await
+                .map_err(|e| Problem::Failed(e.to_string()))?;
+            // An editor's word before the camera's, and the raw's before that
+            // of the pictures beside it, which can have been through anything.
+            let rank = match format {
+                Format::Xmp => 0,
+                Format::Raw => 1,
+                _ => 2,
+            };
+            said.push((rank, details));
+            if source.id == job.shown {
+                shown = Some((source, path));
+            }
+        }
+        let (source, path) =
+            shown.ok_or_else(|| Problem::Failed("the job names no file to show".into()))?;
+        said.sort_by_key(|(rank, _)| *rank);
+        *details = said
+            .into_iter()
+            .map(|(_, details)| details)
+            .reduce(Details::or)
+            .unwrap_or_default();
+        let mut made = match source.format.container() {
+            Some(container) => self.video(job, container, &path, making).await?,
+            None => self.picture(job, source, &path, details, making).await?,
+        };
+        made.details = details.clone().or(made.details);
+        Ok(made)
+    }
+
+    /// One of a photo's files, fetched from the store at the URL signed for
+    /// it, or through the worker API when there is none or the store cannot be
+    /// reached from here, carrying on from where a fetch cut short stopped.
+    async fn fetch(&self, id: &str, source: &Source, making: &Making) -> Result<PathBuf, Problem> {
+        use tokio::io::AsyncWriteExt as _;
+        let path = self.work(id).join(&source.id);
         let mut file = tokio::fs::File::create(&path)
             .await
             .map_err(|e| Problem::Failed(e.to_string()))?;
         let mut have = 0u64;
         let mut last = String::new();
         // A store this worker cannot reach, or that refuses the URL, is left
-        // for the worker API, which always serves the upload.
-        let mut signed = job.source.as_deref();
+        // for the worker API, which always serves the file.
+        let mut signed = source.url.as_deref();
         for _ in 0..5 {
             let request = match signed {
                 Some(url) => self.http.get(url),
-                None => self.request(reqwest::Method::GET, &format!("/work/{}/source", job.id)),
+                None => self.request(
+                    reqwest::Method::GET,
+                    &format!("/work/{id}/source/{}", source.id),
+                ),
             };
             let response = request
                 .header(reqwest::header::RANGE, format!("bytes={have}-"))
@@ -589,12 +634,12 @@ impl Worker {
                 .await;
             let mut response = match response {
                 Ok(r) if r.status() == reqwest::StatusCode::GONE => return Err(Problem::Stopped),
-                // Only the queue's word says the upload is lost: a store
+                // Only the queue's word says the file is lost: a store
                 // that has not got it may be one this worker reaches wrongly.
                 Ok(r) if r.status() == reqwest::StatusCode::NOT_FOUND && signed.is_none() => {
                     return Err(Problem::Rejected(
                         jobs::FAILED,
-                        "its upload was lost before it was made".into(),
+                        "one of its files is missing from the store".into(),
                     ));
                 }
                 Ok(r) if r.status().is_success() => r,
@@ -609,7 +654,7 @@ impl Worker {
                         r.status()
                     );
                     if signed.take().is_some() {
-                        tracing::warn!(job = %job.id, error = %last, "fetching from the store failed; asking the queue");
+                        tracing::warn!(job = %id, error = %last, "fetching from the store failed; asking the queue");
                     }
                     tokio::time::sleep(Duration::from_secs(2)).await;
                     continue;
@@ -617,7 +662,7 @@ impl Worker {
                 Err(e) => {
                     last = e.to_string();
                     if signed.take().is_some() {
-                        tracing::warn!(job = %job.id, error = %last, "fetching from the store failed; asking the queue");
+                        tracing::warn!(job = %id, error = %last, "fetching from the store failed; asking the queue");
                     }
                     tokio::time::sleep(Duration::from_secs(2)).await;
                     continue;
@@ -631,7 +676,7 @@ impl Worker {
                     Ok(Some(chunk)) => {
                         file.write_all(&chunk)
                             .await
-                            .map_err(|e| Problem::Failed(format!("keeping its upload: {e}")))?;
+                            .map_err(|e| Problem::Failed(format!("keeping its file: {e}")))?;
                         have += chunk.len() as u64;
                     }
                     Ok(None) => break,
@@ -641,17 +686,17 @@ impl Worker {
                     }
                 }
             }
-            if have >= job.bytes {
+            if have >= source.bytes {
                 break;
             }
         }
         file.flush()
             .await
             .map_err(|e| Problem::Failed(e.to_string()))?;
-        if have != job.bytes {
+        if have != source.bytes {
             return Err(Problem::Failed(format!(
                 "fetched {have} of its {} bytes: {last}",
-                job.bytes
+                source.bytes
             )));
         }
         Ok(path)
@@ -680,55 +725,102 @@ impl Worker {
 
     /// A picture: cleaned and resized under the memory budget, as sized
     /// from its header.
-    async fn picture(&self, job: &Job, source: &Path, making: &Making) -> Result<Made, Problem> {
+    async fn picture(
+        &self,
+        job: &Job,
+        source: &Source,
+        path: &Path,
+        details: &Details,
+        making: &Making,
+    ) -> Result<Made, Problem> {
         use crate::media::{self, Reject};
         let id = job.id.as_str();
-        let size = job.bytes;
+        let max = job.max_pixels;
         let refused = |r: Reject| match r {
             Reject::TooBig(why) => Problem::Rejected(jobs::FAILED_TOO_LARGE, why),
             Reject::Unsupported(why) => Problem::Rejected(jobs::FAILED_UNREADABLE, why.into()),
             Reject::Broken(why) => Problem::Rejected(jobs::FAILED_UNREADABLE, why),
         };
-        let cost = match media::cost_of(source, size, job.max_pixels).await {
-            Ok(cost) => cost,
-            Err(media::Unsized::Refused(r)) => return Err(refused(r)),
-            Err(media::Unsized::Unread(e)) if e.kind() == std::io::ErrorKind::NotFound => {
-                return Err(Problem::Rejected(
-                    jobs::FAILED,
-                    "its upload was lost before it was made".into(),
-                ));
-            }
-            Err(media::Unsized::Unread(e)) => return Err(Problem::Failed(e.to_string())),
+        let panicked = |e| Problem::Failed(format!("processing panicked: {e}"));
+        let read = || async {
+            tokio::fs::read(path)
+                .await
+                .map(Bytes::from)
+                .map_err(|e| Problem::Failed(e.to_string()))
         };
-        let _held = self.hold(cost).await?;
+        let (bytes, turned, held) = match source.format {
+            Format::Raw => {
+                // Searched whole, so held whole, with the picture found in it.
+                let held = self.hold(source.bytes).await?;
+                let raw = read().await?;
+                let turned = details.orientation;
+                let found = tokio::task::spawn_blocking(move || embedded(&raw, max))
+                    .await
+                    .map_err(panicked)?;
+                let (jpeg, cost) = found.ok_or_else(|| {
+                    Problem::Rejected(
+                        jobs::FAILED_UNREADABLE,
+                        "no picture this server can show was found in the raw".into(),
+                    )
+                })?;
+                drop(held);
+                // Its own Exif, when it has any, says how it is turned.
+                let own = Details::read(std::io::Cursor::new(&jpeg), Format::Jpeg).orientation;
+                (jpeg, own.or(turned), self.hold(cost).await?)
+            }
+            Format::Heif => {
+                let tools = self
+                    .tools
+                    .as_ref()
+                    .ok_or_else(|| Problem::Failed("this worker has no ffmpeg".into()))?;
+                let png = tools.still(path, &making.stop).await.map_err(|e| {
+                    if e == "stopped" {
+                        Problem::Stopped
+                    } else if e.starts_with(video::LOCAL) {
+                        Problem::Failed(e)
+                    } else {
+                        Problem::Rejected(jobs::FAILED_UNREADABLE, e)
+                    }
+                })?;
+                let cost = media::cost(&png, png.len() as u64, max).map_err(refused)?;
+                let held = self.hold(cost).await?;
+                let jpeg = tokio::task::spawn_blocking(move || media::developed(&png, max))
+                    .await
+                    .map_err(panicked)?
+                    .map_err(refused)?;
+                (Bytes::from(jpeg), Some(1), held)
+            }
+            _ => {
+                let cost = match media::cost_of(path, source.bytes, max).await {
+                    Ok(cost) => cost,
+                    Err(media::Unsized::Refused(r)) => return Err(refused(r)),
+                    Err(media::Unsized::Unread(e)) => return Err(Problem::Failed(e.to_string())),
+                };
+                let held = self.hold(cost).await?;
+                (read().await?, None, held)
+            }
+        };
         if making.stopped() {
             return Err(Problem::Stopped);
         }
-        let bytes = tokio::fs::read(source)
+        let processed = tokio::task::spawn_blocking(move || media::process(&bytes, max, turned))
             .await
-            .map_err(|e| Problem::Failed(e.to_string()))?;
-        let max = job.max_pixels;
-        let processed = tokio::task::spawn_blocking(move || media::process(&bytes, max))
-            .await
-            .map_err(|e| Problem::Failed(format!("processing panicked: {e}")))?
+            .map_err(panicked)?
             .map_err(refused)?;
+        drop(held);
         if making.stopped() {
             return Err(Problem::Stopped);
         }
         let made = Made {
             width: processed.width,
             height: processed.height,
-            bytes: processed.original.len() as u64,
             animated: processed.animated,
             display: processed.display.is_some(),
-            sha256: processed.sha256.to_vec(),
-            duration_ms: None,
-            audio: false,
-            converted_from_recorded: false,
             wash: colours(processed.wash),
+            ..Made::default()
         };
         let mut puts = vec![
-            (Variant::Original, Bytes::from(processed.original)),
+            (Variant::Clean, Bytes::from(processed.clean)),
             (Variant::Thumb, Bytes::from(processed.thumb)),
             (Variant::Preview, Bytes::from(processed.preview)),
         ];
@@ -743,7 +835,13 @@ impl Worker {
 
     /// A video: probed, kept as recorded or converted to H.264 (either way
     /// without metadata), and a frame of it taken for its pictures.
-    async fn video(&self, job: &Job, source: &Path, making: &Making) -> Result<Made, Problem> {
+    async fn video(
+        &self,
+        job: &Job,
+        container: Container,
+        source: &Path,
+        making: &Making,
+    ) -> Result<Made, Problem> {
         // ffmpeg failing on a file it probed, or running past a limit
         // generous to the slowest machine, is the file's doing: retrying
         // would hold the video slot for hours to the same end. Not starting
@@ -765,12 +863,6 @@ impl Worker {
             .ok_or_else(|| Problem::Failed("this worker has no ffmpeg".into()))?;
         let id = job.id.as_str();
         let stop = &making.stop;
-        let head = crate::media::read_head(source, 16)
-            .await
-            .map_err(|e| Problem::Failed(e.to_string()))?;
-        let container = crate::sanitize::sniff_video(&head).ok_or_else(|| {
-            Problem::Rejected(jobs::FAILED_UNREADABLE, "not a video after all".into())
-        })?;
         let probe = tools.probe(container, source).await.map_err(|e| {
             // Out of time, or trouble running ffprobe: this side's.
             if e.starts_with("timed out") || e.starts_with(video::LOCAL) {
@@ -803,11 +895,6 @@ impl Worker {
             .await
             .map(|m| m.len())
             .unwrap_or(0);
-        let work = self.work(id);
-        tokio::fs::create_dir_all(&work)
-            .await
-            .map_err(|e| Problem::Failed(e.to_string()))?;
-
         // One copy is kept: as recorded, when asked for and MP4 holds it, or
         // H.264 at its own size, which plays everywhere. A video already
         // H.264, 8-bit and SDR is that as it stands, and is not re-encoded.
@@ -815,7 +902,7 @@ impl Worker {
         let mut kept = fits && (job.as_recorded || probe.compatible());
         // Kept, and then found not to decode: converted instead.
         let mut unclean = false;
-        let made = work.join("video.mp4");
+        let made = self.work(id).join("video.mp4");
         if kept {
             tools
                 .remux(container, &probe, source, &made, size, stop)
@@ -892,7 +979,7 @@ impl Worker {
         };
         making.report(960);
 
-        self.put(id, Variant::Original, Copy::File(made.clone()))
+        self.put(id, Variant::Clean, Copy::File(made.clone()))
             .await?;
         self.put(id, Variant::Thumb, Copy::Bytes(Bytes::from(still.thumb)))
             .await?;
@@ -907,11 +994,8 @@ impl Worker {
         Ok(Made {
             width,
             height,
-            // What the web process stored stands for these.
-            bytes: 0,
             animated: false,
             display: false,
-            sha256: Vec::new(),
             duration_ms: Some((stored.duration * 1000.0).round() as u64),
             audio: stored.audio.is_some(),
             // Its owner asked for it as recorded, and is told why not.
@@ -919,6 +1003,7 @@ impl Worker {
             // it did not decode.
             converted_from_recorded: job.as_recorded && (!fits || unclean),
             wash: colours(still.wash),
+            details: crate::details::of_tags(&probe.tags),
         })
     }
 }

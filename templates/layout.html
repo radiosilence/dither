@@ -12,6 +12,7 @@
     class="app"{{ askamastar::body() }}
     data-preserve-attr="class"
     data-albums-api="{{ crate::web::paths::API_ALBUMS }}"
+    data-uploads-api="{{ crate::web::paths::API_UPLOADS }}"
     data-max-upload="{{ frame.shell.max_upload }}"{% if let Some(max) = frame.shell.max_video %} data-max-video="{{ max }}"{% endif %}
     data-chunk="{{ frame.shell.chunk }}"
   >
@@ -30,6 +31,14 @@
             "https://github.com/radiosilence/dither",
         )))
     %}
+  {{
+      kit::Link::new(__("photos"), crate::web::page::library::Library::at().to_string())
+          .current(frame.name == Name::Library)
+  }}
+  {{
+      kit::Link::new(__("albums"), crate::web::page::albums::Albums::at().to_string())
+          .current(frame.name == Name::Albums)
+  }}
   {% if frame.admin %}{{
       kit::Link::new(__("accounts"), crate::web::page::accounts::Accounts::at().to_string())
           .current(frame.name == Name::Accounts)
@@ -108,7 +117,7 @@
       type="file"
       id="pick"
       multiple
-      accept="image/jpeg,image/png,image/gif,image/webp,image/tiff{% if frame.shell.max_video.is_some() %},video/*,.mp4,.mov,.m4v,.3gp,.webm,.mkv{% endif %}"
+      accept="{{ crate::format::ACCEPT }}{% if frame.shell.max_video.is_some() %},{{ crate::format::ACCEPT_VIDEO }}{% endif %}"
       hidden
     >
     {# What the browser's script says, keyed by name. Placeholders it fills itself are left as written. A line with a
@@ -118,8 +127,15 @@
       {% for n in plural_samples() %}
         <span data-k="delete n?" data-n="{{ n }}">{{
             __n(
-                "Delete this image? Links to it stop working. This can't be undone.",
-                "Delete these %{n} images? Links to them stop working. This can't be undone.",
+                "Delete this photo? Links to it stop working. It stays in the trash for 30 days.",
+                "Delete these %{n} photos? Links to them stop working. They stay in the trash for 30 days.",
+                *n,
+            )
+        }}</span>
+        <span data-k="purge n?" data-n="{{ n }}">{{
+            __n(
+                "Delete this photo for good, with every file of it? This can't be undone.",
+                "Delete these %{n} photos for good, with every file of them? This can't be undone.",
                 *n,
             )
         }}</span>
@@ -129,10 +145,7 @@
       <span data-k="details">{{ __p("Button: unfold the upload list", "details") }}</span>
       <span data-k="album failed">{{ __("Couldn't make an album.") }}</span>
       <span data-k="order failed">{{ __("Couldn't save the new order; reload to see the album as it is.") }}</span>
-      <span data-k="pasted image">{{ __("pasted image") }}</span>
-      <span data-k="heic">{{ __("HEIC isn't supported yet: export it as JPEG") }}</span>
-      <span data-k="not an image">{{ __("not a JPEG, PNG, GIF, WebP or TIFF") }}</span>
-      <span data-k="not media">{{ __("not a JPEG, PNG, GIF, WebP, TIFF or video") }}</span>
+      <span data-k="pasted">{{ __("pasted photo") }}</span>
       <span data-k="too big">{{ __("%{size} is over the %{max} limit") }}</span>
       <span data-k="empty">{{ __("the file is empty") }}</span>
       <span data-k="refused">{{ __("refused (%{status})") }}</span>
@@ -146,6 +159,7 @@
       <span data-k="waiting">{{ __p("Upload state", "waiting") }}</span>
       <span data-k="processing">{{ __p("Upload state", "processing") }}</span>
       <span data-k="done">{{ __p("Upload state", "done") }}</span>
+      <span data-k="kept only">{{ __("kept, but there is nothing to show of it") }}</span>
       <span data-k="uploaded of">{{ __("%{done} of %{total} uploaded") }}</span>
       <span data-k="uploaded failed">{{ __("%{done} uploaded, %{failed} failed") }}</span>
       <span data-k="open the album">{{ __("open the album") }}</span>

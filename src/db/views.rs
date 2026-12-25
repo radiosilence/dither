@@ -11,24 +11,23 @@ impl Db {
 
     /// Add counts gathered in memory, in one transaction, quietly: the
     /// caller decides when the snapshotter hears of them
-    /// ([`Self::announce`]). Counts for an image or album deleted meanwhile
-    /// are dropped. `p` stays the caller's, to take back on any failure.
+    /// ([`Self::announce`]). Counts for a share ended meanwhile are dropped. `p` stays the caller's, to take back on any failure.
     pub async fn add_views(&self, p: Arc<parking_lot::Mutex<crate::views::Pending>>) -> Result<()> {
-        // A target that still exists: counts never outlive what they count.
-        const EXISTS: &str = "WHERE EXISTS (SELECT 1 FROM images WHERE id = ?1) \
-             OR EXISTS (SELECT 1 FROM albums WHERE id = ?1)";
+        // A share that still exists: counts never outlive what they count.
+        const EXISTS: &str = "WHERE EXISTS (SELECT 1 FROM shares WHERE id = ?1)";
         let add = |c: &mut Connection, p: &crate::views::Pending| -> Result<()> {
             let tx = c.transaction_with_behavior(TransactionBehavior::Immediate)?;
             {
                 let mut hits = tx.prepare(&format!(
-                    "INSERT INTO views (target, day, kind, hits, views, bytes) \
-                     SELECT ?1, ?2, ?3, ?4, ?5, ?6 {EXISTS} \
-                     ON CONFLICT (target, day, kind) DO UPDATE SET hits = hits + excluded.hits, \
+                    "INSERT INTO views (share, photo, day, kind, hits, views, bytes) \
+                     SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7 {EXISTS} \
+                     ON CONFLICT (share, photo, day, kind) DO UPDATE SET hits = hits + excluded.hits, \
                      views = views + excluded.views, bytes = bytes + excluded.bytes"
                 ))?;
                 for ((target, day, kind), t) in &p.hits {
                     hits.execute(params![
-                        target,
+                        target.share,
+                        target.photo,
                         day,
                         kind,
                         t.hits as i64,
@@ -37,11 +36,11 @@ impl Db {
                     ])?;
                 }
                 let mut visitors = tx.prepare(&format!(
-                    "INSERT INTO visitors (target, day, visitors) SELECT ?1, ?2, ?3 {EXISTS} \
-                     ON CONFLICT (target, day) DO UPDATE SET visitors = visitors + excluded.visitors"
+                    "INSERT INTO visitors (share, photo, day, visitors) SELECT ?1, ?2, ?3, ?4 {EXISTS} \
+                     ON CONFLICT (share, photo, day) DO UPDATE SET visitors = visitors + excluded.visitors"
                 ))?;
                 for ((target, day), n) in &p.visitors {
-                    visitors.execute(params![target, day, *n as i64])?;
+                    visitors.execute(params![target.share, target.photo, day, *n as i64])?;
                 }
                 for (table, column, rows) in [
                     (
@@ -62,11 +61,11 @@ impl Db {
                     ),
                 ] {
                     let mut add = tx.prepare(&format!(
-                        "INSERT INTO {table} (target, day, {column}, hits) SELECT ?1, ?2, ?3, ?4 {EXISTS} \
-                         ON CONFLICT (target, day, {column}) DO UPDATE SET hits = hits + excluded.hits"
+                        "INSERT INTO {table} (share, photo, day, {column}, hits) SELECT ?1, ?2, ?3, ?4, ?5 {EXISTS} \
+                         ON CONFLICT (share, photo, day, {column}) DO UPDATE SET hits = hits + excluded.hits"
                     ))?;
                     for (target, day, name, n) in rows {
-                        add.execute(params![target, day, name, n as i64])?;
+                        add.execute(params![target.share, target.photo, day, name, n as i64])?;
                     }
                 }
             }
@@ -75,30 +74,56 @@ impl Db {
         self.run_quiet(move |c| add(c, &p.lock())).await
     }
 
-    /// An image's or album's counts: since day `since`, and in all. An
-    /// album's are its page's and those of the images in it now; its
-    /// visitors were counted across the album as they came.
-    pub async fn view_stats(&self, target: &str, since: i64) -> Result<crate::views::Stats> {
+    /// The counts of an album's shares, or of a photo's in every share that
+    /// gave it, since day `since` and in all, if `who` is in the library. An
+    /// album's are its page's and those of the photos in it; its visitors were
+    /// counted across the album as they came.
+    pub async fn view_stats(
+        &self,
+        who: i64,
+        of: Target,
+        since: i64,
+    ) -> Result<crate::views::Stats> {
         use crate::views::{Stats, Totals};
-        const TARGETS: &str = "(SELECT ?1 UNION ALL SELECT id FROM images WHERE album = ?1)";
-        let target = target.to_string();
         self.run(move |c| {
+            // What was served, and whose visitors: a page's own.
+            let (id, served, visited) = match &of {
+                Target::Album(id) => (id, "s.album = ?2", "s.album = ?2 AND t.photo = ''"),
+                Target::Photo(id) => (
+                    id,
+                    "(t.photo = ?2 OR s.photo = ?2)",
+                    "(t.photo = ?2 OR (s.photo = ?2 AND t.photo = ''))",
+                ),
+            };
+            let from = |table: &str, which: &str| {
+                format!(
+                    "FROM {table} t JOIN shares s ON s.id = t.share \
+                     WHERE {which} AND s.library IN ({READS})"
+                )
+            };
             let (views, bytes, recent_views, recent_bytes) = c.query_row(
-                &format!("SELECT COALESCE(SUM(views), 0), COALESCE(SUM(bytes), 0), \
-                 COALESCE(SUM(CASE WHEN day >= ?2 THEN views END), 0), \
-                 COALESCE(SUM(CASE WHEN day >= ?2 THEN bytes END), 0) FROM views WHERE target IN {TARGETS}"),
-                params![target, since],
+                &format!(
+                    "SELECT COALESCE(SUM(views), 0), COALESCE(SUM(bytes), 0), \
+                     COALESCE(SUM(CASE WHEN day >= ?3 THEN views END), 0), \
+                     COALESCE(SUM(CASE WHEN day >= ?3 THEN bytes END), 0) {}",
+                    from("views", served)
+                ),
+                params![who, id, since],
                 |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?, r.get::<_, i64>(2)?, r.get::<_, i64>(3)?)),
             )?;
             let (visitors, recent_visitors) = c.query_row(
-                "SELECT COALESCE(SUM(visitors), 0), COALESCE(SUM(CASE WHEN day >= ?2 THEN visitors END), 0) \
-                 FROM visitors WHERE target = ?1",
-                params![target, since],
+                &format!(
+                    "SELECT COALESCE(SUM(visitors), 0), COALESCE(SUM(CASE WHEN day >= ?3 THEN visitors END), 0) {}",
+                    from("visitors", visited)
+                ),
+                params![who, id, since],
                 |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?)),
             )?;
             let top = |sql: &str| -> Result<Vec<(String, u64)>> {
                 c.prepare(sql)?
-                    .query_map([&target], |r| Ok((r.get(0)?, r.get::<_, i64>(1)? as u64)))?
+                    .query_map(params![who, id], |r| {
+                        Ok((r.get(0)?, r.get::<_, i64>(1)? as u64))
+                    })?
                     .collect()
             };
             Ok(Stats {
@@ -112,14 +137,14 @@ impl Db {
                     visitors: visitors as u64,
                     bytes: bytes as u64,
                 },
-                shared: top(
-                    &format!("SELECT fetcher, SUM(hits) FROM fetchers WHERE target IN {TARGETS} \
-                     GROUP BY fetcher ORDER BY 2 DESC, 1"),
-                )?,
-                referrers: top(
-                    &format!("SELECT host, SUM(hits) FROM referrers WHERE target IN {TARGETS} \
-                     GROUP BY host ORDER BY 2 DESC, 1 LIMIT 5"),
-                )?,
+                shared: top(&format!(
+                    "SELECT fetcher, SUM(hits) {} GROUP BY fetcher ORDER BY 2 DESC, 1",
+                    from("fetchers", served)
+                ))?,
+                referrers: top(&format!(
+                    "SELECT host, SUM(hits) {} GROUP BY host ORDER BY 2 DESC, 1 LIMIT 5",
+                    from("referrers", served)
+                ))?,
             })
         })
         .await

@@ -1,7 +1,7 @@
 //! Anonymous counts of what the public routes serve, for an owner to see how
 //! far something they shared travelled.
 //!
-//! Per image and per album, per UTC day: hits, views and bytes by what was
+//! Per share, and per photo in an album's, per UTC day: hits, views and bytes by what was
 //! served, distinct visitors, the sites that linked to it (the Referer's host
 //! alone) and the link previews' fetchers that asked for it. Nothing that
 //! identifies a visitor is kept. A visitor is the SHA-256 of a salt, their
@@ -47,16 +47,23 @@ pub fn today() -> i64 {
 /// What a response served, set by its handler for the counting layer.
 #[derive(Clone, Debug)]
 pub struct Counted {
-    pub album: String,
-    /// `None` for an album's page.
-    pub image: Option<String>,
-    /// The album's owner, whose own requests are not counted.
-    pub owner: String,
+    pub on: On,
+    /// Who made the share, whose own requests are not counted.
+    pub account: i64,
     pub kind: Served,
     /// Whether it may be a view, as its handler sees it: a page, or an
     /// original or display file asked for from its start. Whether a file is
     /// one is then down to who asked ([`Visit::opened_alone`]).
     pub view: bool,
+}
+
+/// What was served: a share, or a photo of an album's.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct On {
+    pub share: String,
+    /// Empty for an album's page, and for everything under the share of one
+    /// photo.
+    pub photo: String,
 }
 
 /// Who asked, as far as counting goes. Dropped once the response is sent.
@@ -119,12 +126,12 @@ pub struct Tally {
 #[derive(Default, Debug)]
 pub struct Pending {
     /// By kind.
-    pub hits: HashMap<(String, i64, &'static str), Tally>,
+    pub hits: HashMap<(On, i64, &'static str), Tally>,
     /// Visitors new since the last flush.
-    pub visitors: HashMap<(String, i64), u64>,
+    pub visitors: HashMap<(On, i64), u64>,
     /// By host; an empty host is the hosts past [`HOSTS_MAX`].
-    pub referrers: HashMap<(String, i64, String), u64>,
-    pub fetchers: HashMap<(String, i64, &'static str), u64>,
+    pub referrers: HashMap<(On, i64, String), u64>,
+    pub fetchers: HashMap<(On, i64, &'static str), u64>,
 }
 
 impl Pending {
@@ -161,7 +168,7 @@ struct Inner {
     /// target.
     seen: HashSet<[u8; 16]>,
     /// Today's referring hosts by target, up to [`HOSTS_MAX`] each.
-    hosts: HashMap<String, HashSet<String>>,
+    hosts: HashMap<On, HashSet<String>>,
     pending: Pending,
 }
 
@@ -254,10 +261,14 @@ impl Views {
         }
         let day = s.day;
         let kind = kind_name(c.kind);
-        // An image's traffic is its own; an album's rows are its page's.
-        // The album is told of an image's visitors, though, so its visitors
+        // A photo's traffic is its own; an album's rows are its page's.
+        // The album is told of a photo's visitors, though, so its visitors
         // are distinct across the album.
-        let target = c.image.as_ref().unwrap_or(&c.album);
+        let target = &c.on;
+        let whole = On {
+            photo: String::new(),
+            ..c.on.clone()
+        };
         if let Some(fetcher) = v.fetcher {
             // A share is the page fetched once, not the files it names.
             if c.kind == Served::Page {
@@ -306,12 +317,13 @@ impl Views {
             .chain_update(v.address.as_bytes())
             .chain_update([0])
             .chain_update(v.agent.as_bytes());
-        let targets = std::iter::once(&c.album).chain(c.image.as_ref());
+        let targets = std::iter::once(&whole).chain(Some(target).filter(|on| **on != whole));
         for t in targets {
             let seen: [u8; 32] = visitor
                 .clone()
                 .chain_update([0])
-                .chain_update(t.as_bytes())
+                .chain_update(t.share.as_bytes())
+                .chain_update(t.photo.as_bytes())
                 .finalize()
                 .into();
             let seen: [u8; 16] = seen[..16].try_into().expect("sixteen bytes");
@@ -349,7 +361,7 @@ impl Views {
     }
 }
 
-/// An image's or album's counts, as its owner sees them.
+/// A photo's or album's counts, as its library sees them.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct Stats {
     pub recent: Totals,

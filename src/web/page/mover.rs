@@ -1,7 +1,8 @@
-//! The album page's move dialog: the person's other albums, or a new one, to
-//! move the chosen images to. Its body is read into the dialog as it opens,
-//! with the images it moves in its form; the move answers with a flash
-//! leading to the album they went to, and the page they left follows.
+//! The dialog that puts photos in an album: the library's albums, or a new
+//! one. From an album's page they are moved out of it, unless they are to
+//! stay in it as well. Its body is read into the dialog as it opens, with the
+//! photos in its form; the answer is a flash leading to the album they went
+//! to, and the page they were chosen on follows.
 
 use askama::Template;
 use askamastar::{get, post};
@@ -10,33 +11,35 @@ use axum::extract::State;
 use axum::response::Response;
 use koan_kit_web as kit;
 
-use super::Album;
-use super::actions::done;
+use super::album::Album;
+use super::albums::CardView;
+use super::photo::done;
 use crate::auth::session::Session;
 use crate::db::{TITLE_MAX, cut};
 use crate::error::{AppError, AppResult};
 use crate::web::AppState;
 use crate::web::layout::{Draw, Helpers as _};
-use crate::web::page::albums::CardView;
 
-/// The albums to move the images named in `ids` to, comma-separated.
-#[get("/albums/{id}/mover")]
+/// The albums to put the photos named in `ids` in, comma-separated.
+#[get("/photos/mover")]
 pub(in crate::web) struct Choose {
-    id: String,
     ids: String,
+    /// The album they are chosen in, or nothing for the library.
+    from: String,
 }
 
 /// The dialog's body: the form of albums to choose from.
 #[derive(Template)]
-#[template(path = "album/mover.html")]
+#[template(path = "photo/mover.html")]
 struct Mover {
-    /// The images to move, comma-separated, as the form sends them.
+    /// The photos, comma-separated, as the form sends them.
     ids: String,
+    from: String,
     albums: Vec<CardView>,
 }
 
 impl Mover {
-    /// An album to move images to: its cover, its title or `untitled`, and
+    /// An album to put photos in: its cover, its title or `untitled`, and
     /// `detail` under it.
     fn choice<'a>(
         &self,
@@ -55,18 +58,20 @@ impl Mover {
     }
 }
 
-/// The flash answering a move, leading to where the images went.
+/// The flash that answers, leading to where the photos went.
 #[derive(Template)]
-#[template(path = "album/moved.html")]
+#[template(path = "photo/moved.html")]
 struct Moved {
     count: u64,
     to: String,
+    /// They left the album they were in.
+    moved: bool,
 }
 
 crate::i18n::translated!(Mover, Moved);
 
-/// The images named in `ids`, comma-separated, as the sheet's address and form
-/// carry them.
+/// The photos named in `ids`, comma-separated, as the sheet's address and
+/// form carry them.
 fn listed(ids: &str) -> Vec<String> {
     ids.split(',')
         .filter(|id| !id.is_empty())
@@ -74,24 +79,25 @@ fn listed(ids: &str) -> Vec<String> {
         .collect()
 }
 
-/// Every other album of the person's.
+/// Every album of the library's but the one they are chosen in.
 pub(in crate::web) async fn mover(
     State(state): State<AppState>,
     Extension(session): Extension<Session>,
-    Choose { id, ids }: Choose,
+    Choose { ids, from }: Choose,
 ) -> AppResult<Response> {
     let ids = listed(&ids);
     if ids.is_empty() || !ids.iter().all(|i| crate::id::valid(i)) {
         return Err(AppError::NotFound);
     }
-    let cards = state.db.cards(&session.username).await?;
+    let cards = state.db.cards(session.user_id, &session.library).await?;
     let mover = Mover {
         ids: ids.join(","),
         albums: cards
             .into_iter()
-            .filter(|c| c.album.id != id)
+            .filter(|c| c.album.id != from)
             .map(CardView::new)
             .collect(),
+        from,
     };
     Ok(askama_datastar::events([kit::Sheet::fill(
         "mover",
@@ -100,36 +106,52 @@ pub(in crate::web) async fn mover(
     .into()]))
 }
 
-#[post("/images/move")]
+#[post("/photos/move")]
 pub(in crate::web) struct Move {
     /// Comma-separated.
     ids: String,
-    /// An album to move to, or empty for a new one called `title`.
+    /// The album to put them in, or empty for a new one called `title`.
     to: String,
     #[default(String::new())]
     title: String,
+    /// The album to take them out of, or empty.
+    #[default(String::new())]
+    from: String,
+    /// They stay in it all the same.
+    #[default(false)]
+    keep: bool,
 }
 
-pub(in crate::web) async fn move_images(
+pub(in crate::web) async fn move_photos(
     State(state): State<AppState>,
     Extension(session): Extension<Session>,
-    Move { ids, to, title }: Move,
+    Move {
+        ids,
+        to,
+        title,
+        from,
+        keep,
+    }: Move,
 ) -> AppResult<Response> {
-    let ids = listed(&ids);
+    let who = session.user_id;
     let to = if to.is_empty() {
-        state
+        let title = cut(&title, TITLE_MAX);
+        let made = state
             .db
-            .create_album(&session.username, &cut(&title, TITLE_MAX))
-            .await?
-            .id
+            .create_album(who, &session.library, None, &title)
+            .await?;
+        made.ok_or(AppError::NotFound)?.id
     } else {
         to
     };
-    // The count says if some did not move: gone meanwhile, or not theirs.
-    let count = state.db.move_images(&session.username, ids, &to).await?;
+    let from = (!from.is_empty() && !keep).then_some(from);
+    let moved = from.is_some();
+    // The count says if some did not go: deleted meanwhile, or not theirs.
+    let count = state.db.add_to_album(who, &to, listed(&ids), from).await?;
     let moved = Moved {
         count: count as u64,
         to: Album::at(&to).to_string(),
+        moved,
     };
     Ok(askama_datastar::events([
         kit::Sheet::dismiss("mover").into(),

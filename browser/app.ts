@@ -11,7 +11,7 @@
 // Uploads go in chunks (POST a batch, PUT each chunk with Content-Range, POST
 // finish), three files at a time. A chunk that fails on the network is sent
 // again from wherever the server says it got to, so a phone dropping signal
-// halfway through a 40 MB panorama loses seconds, not the file. Progress is
+// halfway through a 90 MB raw loses seconds, not the file. Progress is
 // drawn from bytes acknowledged plus bytes in flight, eased toward at the
 // display's frame rate so the bars glide rather than jump between events.
 //
@@ -33,7 +33,8 @@ const MAX_VIDEO = Number(body.dataset["maxVideo"]) || 0;
 const CHUNK = Number(body.dataset["chunk"]) || 4 * 1024 * 1024;
 const PARALLEL = 3;
 const RETRIES = 6;
-const TYPES = new Set(["image/jpeg", "image/png", "image/gif", "image/webp", "image/tiff"]);
+/** What a browser can draw of what it is given, for a picture beside its name in the tray. */
+const DRAWS = new Set(["image/jpeg", "image/png", "image/gif", "image/webp", "image/avif"]);
 /** The video types the server takes (`api::VIDEO_TYPES`). */
 const VIDEO_TYPES = new Set([
   "video/mp4",
@@ -173,7 +174,7 @@ function show(id: string) {
   if (d instanceof HTMLDialogElement && !d.open) d.showModal();
 }
 
-// The next image opened draws into an empty viewer, not over the last one.
+// The next photo opened draws into an empty viewer, not over the last one.
 // A dialog's close does not bubble, so it is heard on its way down.
 document.addEventListener(
   "close",
@@ -201,7 +202,7 @@ document.addEventListener("keydown", (ev) => {
     "touchstart",
     (ev) => {
       const touch = ev.touches[0];
-      // A swipe on the player's controls is a scrub, not a move to the next image.
+      // A swipe on the player's controls is a scrub, not a move to the next photo.
       const target = ev.target as Element;
       if (
         target.closest("#viewer .stage") &&
@@ -233,19 +234,22 @@ document.addEventListener("keydown", (ev) => {
 
 const albumId = () => $(".album-head")?.dataset["album"] ?? null;
 
-/** Where the album on show takes uploads, as its page names it. */
-const albumUploads = () => $(".album-head")?.dataset["uploads"] ?? null;
+/** Whether what is dropped on this page is to become an album: elsewhere it goes to the album on show, or to none. */
+const makesAlbums = () => $("[data-dropzone]")?.dataset["dropzone"] === "album";
+
+/** Where uploads are declared, as the layout names it. */
+const uploadsApi = () => body.dataset["uploadsApi"] ?? "";
 
 /** Where albums are made, as the layout names it. */
 const albumsApi = () => body.dataset["albumsApi"] ?? "";
 
 // ── Selection ────────────────────────────────────────────────────────────
 //
-// The images chosen are the grid's boxes ticked, in the kit's selection
+// The photos chosen are the grid's boxes ticked, in the kit's selection
 // (`#chosen`), which counts them, shows its bar and sends them with the bar's
 // actions. What it does not do is the script's: the boxes shown while
 // choosing, a held or modified click ticking a tile, the choice kept as the
-// grid is redrawn, and what the move, cover and delete buttons need of it.
+// grid is redrawn, and what the album, cover and delete buttons need of it.
 
 const selected = new Set<string>();
 let suppressClick = false;
@@ -255,7 +259,7 @@ const boxes = () => $$<HTMLInputElement>("#chosen input[name=ids]");
 // Writes only what differs: this also runs from a MutationObserver, and a
 // write that changed nothing would still be a mutation that runs it again.
 function paintSelection() {
-  // A page loaded in place without the album ends the choice.
+  // A page loaded in place without photos ends the choice.
   if (!$("#grid") && body.classList.contains("selecting")) return selecting(false);
   const all = boxes();
   // What was deleted, here or on another device, is no longer chosen; a
@@ -273,18 +277,21 @@ function paintSelection() {
   }
   moved?.dispatchEvent(new Event("change", { bubbles: true }));
   const n = selected.size;
-  // The cover is one image. Hidden otherwise: the kit's button keeps its own
+  // The cover is one photo. Hidden otherwise: the kit's button keeps its own
   // `disabled`, for while its request runs.
   const cover = $<HTMLButtonElement>("[data-cover]");
   if (cover && cover.hidden !== (n !== 1)) cover.hidden = n !== 1;
-  // The move sheet reads its body from the address of the images chosen,
-  // and the delete's question says how many.
-  const ids = new URLSearchParams({ ids: [...selected].join(",") });
+  // The sheet of albums reads its body from the address of the photos
+  // chosen, and the delete's question says how many.
   const move = $<HTMLButtonElement>("[data-move]");
-  const url = `${move?.dataset["base"] ?? ""}?${ids}`;
-  if (move && move.dataset["url"] !== url) move.dataset["url"] = url;
+  if (move) {
+    const url = new URL(move.dataset["base"] ?? "", location.href);
+    url.searchParams.set("ids", [...selected].join(","));
+    const to = url.pathname + url.search;
+    if (move.dataset["url"] !== to) move.dataset["url"] = to;
+  }
   const remove = $<HTMLButtonElement>("[data-delete]");
-  const ask = sayN("delete n?", n);
+  const ask = sayN(remove?.dataset["delete"] ?? "", n);
   if (remove && remove.dataset["ask"] !== ask) remove.dataset["ask"] = ask;
 }
 
@@ -310,7 +317,7 @@ document.addEventListener("datastar-fetch", (ev) => {
     requestAnimationFrame(paintSelection);
 });
 
-// The chosen images are deleted once the page's question closes on it; the
+// The chosen photos are deleted once the page's question closes on it; the
 // live stream redraws the grid after.
 document.addEventListener("kit-confirmed", (ev) => {
   if (ev.target instanceof Element && ev.target.closest("[data-delete]")) selecting(false);
@@ -334,6 +341,7 @@ function toggle(id: string) {
 }
 
 // Clicks on tiles are the viewer's unless selecting, or a drag just ended.
+// Where there is no viewer, as in the trash, a click chooses.
 document.addEventListener(
   "click",
   (ev) => {
@@ -346,7 +354,8 @@ document.addEventListener(
       ev.stopImmediatePropagation();
       return;
     }
-    if (body.classList.contains("selecting") || ev.metaKey || ev.ctrlKey || ev.shiftKey) {
+    const chooses = tile.querySelector("[data-choose]") !== null || ev.metaKey || ev.ctrlKey || ev.shiftKey;
+    if (chooses || body.classList.contains("selecting")) {
       ev.preventDefault();
       ev.stopImmediatePropagation();
       if (!body.classList.contains("selecting")) selecting(true);
@@ -362,58 +371,61 @@ document.addEventListener(
 {
   const grid = $("#main");
   if (grid) new MutationObserver(paintSelection).observe(grid, { childList: true, subtree: true });
-  // A video the viewer shows while it is made is drawn again once it is
-  // made, or failed: its tile has lost its waiting state. An image the viewer
-  // shows that was deleted, here or on another device, gives way to its
-  // neighbour, or closes the viewer when it was the last.
+  // What the viewer shows is drawn again as its tile starts or stops waiting
+  // for it to be made. A photo it shows that has gone from the page, here or
+  // on another device, gives way to its neighbour, or closes the viewer when
+  // it was the last.
   const inViewer = () => {
     const viewer = $<HTMLDialogElement>("#viewer[open]");
-    const image = viewer?.querySelector<HTMLElement>("[data-image]");
-    const id = image?.dataset["image"];
-    if (!viewer || !image || !id) return null;
+    const photo = viewer?.querySelector<HTMLElement>("[data-photo]");
+    const id = photo?.dataset["photo"];
+    if (!viewer || !photo || !id) return null;
     const waiting = viewer.querySelector("[data-progress-of]") !== null;
-    return { viewer, image, id, waiting, tile: $<HTMLElement>(`#grid .tile[data-id="${CSS.escape(id)}"]`) };
+    return { viewer, photo, id, waiting, tile: $<HTMLElement>(`#grid .tile[data-id="${CSS.escape(id)}"]`) };
   };
-  const leave = ({ viewer, waiting }: { viewer: HTMLDialogElement; waiting: boolean }) => {
-    // Refused once made, it left the album: so does the viewer.
-    const next = waiting
-      ? null
-      : (viewer.querySelector<HTMLElement>(".nav.next") ?? viewer.querySelector<HTMLElement>(".nav.prev"));
+  const leave = ({ viewer }: { viewer: HTMLDialogElement }) => {
+    const next = viewer.querySelector<HTMLElement>(".nav.next") ?? viewer.querySelector<HTMLElement>(".nav.prev");
     if (next) next.click();
     else viewer.close();
   };
-  // Where the grid holds the first of an album, an image without a tile may
-  // be further on, so the server is asked. The grid's link to more is followed
-  // for one that is, no further than its place in the album.
+  // Where the page holds the first of a list, a photo without a tile may be
+  // further on, so the server is asked whether it is still there. The link to
+  // more is followed for one that is, no further than its place in the list.
   let asking = "";
   const beyond = async (id: string, url: string) => {
     if (asking === id) return;
     asking = id;
     const res = await api("GET", url).catch(() => null);
-    const album = res?.ok ? text(fields((await answer(res))["image"]), "album") : null;
+    const said = res?.ok ? await answer(res) : null;
     if (asking === id) asking = "";
     const now = inViewer();
     if (!now || now.tile || now.id !== id) return;
-    if (res?.status === 404 || (album && album !== albumId())) return leave(now);
+    const album = albumId();
+    const albums = said?.["albums"];
+    const left = album
+      ? Array.isArray(albums) && !albums.includes(album)
+      : typeof fields(said?.["photo"])["trashed_at"] === "number";
+    if (res?.status === 404 || left) return leave(now);
     const more = $<HTMLAnchorElement>("#grid a[data-visit=more]");
-    if (more && more.ariaBusy !== "true" && $$("#grid .tile").length < Number(now.image.dataset["place"])) more.click();
+    if (more && more.ariaBusy !== "true" && $$("#grid .tile").length < Number(now.photo.dataset["place"])) more.click();
   };
   if (grid)
     new MutationObserver(() => {
       const now = inViewer();
       if (!now) return;
       if (now.tile) {
-        if (now.waiting && !now.tile.querySelector("progress") && !body.classList.contains("selecting"))
+        const making = now.tile.querySelector("progress") !== null;
+        if (now.waiting !== making && !body.classList.contains("selecting"))
           now.tile.querySelector<HTMLElement>(".tile-open")?.click();
-      } else if ($("#grid a[data-visit=more]")) void beyond(now.id, now.image.dataset["url"] ?? "");
+      } else if ($("#grid a[data-visit=more]")) void beyond(now.id, now.photo.dataset["url"] ?? "");
       else leave(now);
     }).observe(grid, { childList: true, subtree: true });
-  // Deleted in the viewer, perhaps before the grid had a tile of it.
-  addEventListener("dither-deleted", (ev) => {
+  // Taken away in the viewer, perhaps before the page had a tile of it.
+  addEventListener("dither-gone", (ev) => {
     const now = inViewer();
     if (now && ev instanceof CustomEvent && ev.detail === now.id) leave(now);
   });
-  // A video's bar in the viewer follows its tile's, which the live stream moves.
+  // The bar of one being made follows its tile's in the viewer, which the live stream moves.
   if (grid)
     new MutationObserver((records) => {
       for (const r of records) {
@@ -432,11 +444,12 @@ document.addEventListener("click", (ev) => {
   else if (t.closest("[data-pick]")) $<HTMLInputElement>("#pick")?.click();
 });
 
-// ── Moving images to another album ───────────────────────────────────────
+// ── Putting photos in an album ───────────────────────────────────────────
 //
-// The move sheet reads its body from the address of the images to move, which
-// the button that opens it holds: the selection bar's, or the viewer's one
-// image. The command is heard on its way down, before the sheet reads it.
+// The sheet of albums reads its body from the address of the photos to put in
+// one, which the button that opens it holds: the selection bar's, or the
+// viewer's one photo. The command is heard on its way down, before the sheet
+// reads it.
 document.addEventListener(
   "command",
   (ev) => {
@@ -450,7 +463,7 @@ document.addEventListener(
   true,
 );
 
-// A move made, or a cover chosen, ends the viewer and the choice.
+// Photos moved, or a cover chosen, ends the viewer and the choice.
 addEventListener("dither-done", () => {
   $<HTMLDialogElement>("#viewer")?.close();
   selecting(false);
@@ -717,7 +730,7 @@ class Failure extends Error {
 const queue = {
   items: [] as Item[],
   active: 0,
-  /** Where the batch's album takes uploads. */
+  /** The album made for the batch. */
   album: null as string | null,
   /** The page of the album a batch made, to offer once it is done. */
   albumHref: null as string | null,
@@ -745,22 +758,23 @@ const retryable = (status: number) => status === 408 || status === 429 || (statu
 let making: Promise<string> | null = null;
 
 /**
- * Where this batch's uploads are declared: the album on show's, the one a batch still going went to, or a new one's,
- * made for it.
+ * The album this batch goes to: the one on show, the one a batch still going went to, or a new one made for it. On the
+ * library's page it goes to none.
  */
 async function target(running: boolean) {
-  const shown = albumUploads();
+  const shown = albumId();
   if (shown) return shown;
+  if (!makesAlbums()) return null;
   if (running && making) return making;
   if (running && queue.album) return queue.album;
   making = (async () => {
     const res = await api("POST", albumsApi(), {});
     const made = await answer(res);
-    const uploads = text(made, "uploads");
-    if (!res.ok || !uploads) throw new Failure(say("album failed"), false);
-    queue.album = uploads;
+    const id = text(made, "id");
+    if (!res.ok || !id) throw new Failure(say("album failed"), false);
+    queue.album = id;
     queue.albumHref = text(made, "href") ?? null;
-    return uploads;
+    return id;
   })();
   try {
     return await making;
@@ -769,28 +783,25 @@ async function target(running: boolean) {
   }
 }
 
+/** A sidecar, which says what an editor did to the photo it is named for. */
+const sidecar = (file: File) => /\.xmp$/i.test(file.name);
+
 async function add(list: FileList | File[]) {
-  const files = [...list];
+  // Sidecars last: each goes with a photo, which is then there for it.
+  const files = [...list].sort((a, b) => Number(sidecar(a)) - Number(sidecar(b)));
   if (!files.length) return;
   const items: Item[] = files.map((file) => {
     const item: Item = {
       file,
-      name: file.name || say("pasted image"),
+      name: file.name || say("pasted"),
       size: file.size,
       acked: 0,
       flight: 0,
       state: "queued",
       error: "",
     };
-    const video = MAX_VIDEO > 0 && isVideo(file);
-    const max = video ? MAX_VIDEO : MAX;
-    if (/\.(heic|heif)$/i.test(item.name) || /hei[cf]/.test(file.type)) {
-      item.state = "failed";
-      item.error = say("heic");
-    } else if (file.type && !TYPES.has(file.type) && !video) {
-      item.state = "failed";
-      item.error = MAX_VIDEO > 0 ? say("not media") : say("not an image");
-    } else if (file.size > max) {
+    const max = MAX_VIDEO > 0 && isVideo(file) ? MAX_VIDEO : MAX;
+    if (file.size > max) {
       item.state = "failed";
       item.error = say("too big", { size: human(file.size), max: human(max) });
     } else if (file.size === 0) {
@@ -805,6 +816,7 @@ async function add(list: FileList | File[]) {
     for (const i of queue.items) if (i.preview) URL.revokeObjectURL(i.preview);
     queue.items = [];
     queue.samples = [];
+    queue.album = null;
     queue.albumHref = null;
   }
   queue.items.push(...items);
@@ -812,8 +824,9 @@ async function add(list: FileList | File[]) {
   tray.open();
   if (!go.length) return tray.draw();
   try {
-    const uploads = await target(running);
-    const res = await api("POST", uploads, {
+    const album = await target(running);
+    const res = await api("POST", uploadsApi(), {
+      album,
       files: go.map((i) => ({ name: i.name, size: i.size, type: i.file.type })),
       as_recorded: $<HTMLInputElement>("[data-as-recorded] input")?.checked ?? false,
     });
@@ -912,6 +925,7 @@ async function send(item: Item) {
         const said = await answer(res);
         if (res.ok) {
           item.state = "done";
+          if (text(fields(said["photo"]), "failure")) item.error = say("kept only");
           break;
         }
         const received = count(said, "received");
@@ -1022,10 +1036,10 @@ const tray: Tray = (() => {
       if (!(li instanceof HTMLLIElement)) return null;
       const bit = <T extends Element = HTMLElement>(name: string) => li.querySelector<T>(`[data-row="${name}"]`);
       const thumb = bit("thumb");
-      if (thumb && TYPES.has(item.file.type)) {
+      if (thumb && DRAWS.has(item.file.type)) {
         const img = document.createElement("img");
         item.preview = URL.createObjectURL(item.file);
-        // Most browsers cannot draw a TIFF.
+        // Named for what it is not, or too large to draw.
         img.onerror = () => img.remove();
         img.src = item.preview;
         img.alt = "";

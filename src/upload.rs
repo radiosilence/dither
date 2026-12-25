@@ -1,5 +1,5 @@
-//! Uploads: chunks into a file in the state directory, then a job for a
-//! worker to make into an image or a video.
+//! Uploads: chunks into a file in the state directory, then the file kept as
+//! it arrived and a job for a worker to make its photo's pictures.
 //!
 //! A file arrives in chunks of at most [`CHUNK`], each a request of its own,
 //! so a large photo on a phone's connection never holds one request open past
@@ -7,16 +7,15 @@
 //! every byte is in, `finish` checks what can be checked from the file's
 //! first bytes (what it is, how large, and for a picture how many pixels and
 //! how much memory it needs), so a file that will be refused is refused while
-//! its sender waits. Then its image's row is added as processing and its file
-//! handed to the queue (`jobs`), which a worker takes it from: the web
-//! process decodes nothing.
+//! its sender waits. Then it goes to the store, whole and unchanged, and its
+//! photo to the queue (`jobs`): the web process decodes nothing. Whatever a
+//! worker makes of it or fails to, the file stays.
 //!
-//! The worker records the copies as strays before it writes them (see the
-//! `strays` table), and marking the image ready claims them. Copies a failure
-//! or a crash strands are ones the database knows were made, which the sweep
-//! removes once no row names them; it never deletes a copy merely because no
-//! row names it, so a database restored from an older copy leaves newer
-//! images alone.
+//! What is stored is recorded as a stray first (see the `strays` table), and
+//! recording the file claims it. Objects a failure or a crash strands are ones
+//! the database knows were made, which the sweep removes once no row names
+//! them; it never deletes one merely because no row names it, so a database
+//! restored from an older copy leaves newer files alone.
 //!
 //! Finishing runs in a task of its own that the request only waits on, so a
 //! client that disconnects mid-way does not stop it, and asking again joins
@@ -32,13 +31,16 @@ use futures_util::{FutureExt as _, Stream, StreamExt};
 use tokio::io::AsyncWriteExt;
 use tokio::sync::{Mutex, OwnedMutexGuard, watch};
 
-use crate::db::{Db, NewJob, Upload};
-use crate::jobs::{self, Hub};
+use crate::db::{Arrived, Db, Recorded, Upload};
+use crate::format::Format;
+use crate::jobs::Hub;
 use crate::media;
-use crate::sanitize::{Kind, Source};
 use crate::store::{self, Store};
 
 use crate::media::HEAD;
+
+/// Why an upload whose album went is refused.
+const DELETED: &str = "its album was deleted while it uploaded";
 
 /// The largest chunk a client sends. Traefik reads a request's body within
 /// 60 seconds by default, so a chunk this size arrives in time on anything
@@ -46,13 +48,18 @@ use crate::media::HEAD;
 /// manages.
 pub const CHUNK: u64 = 4 << 20;
 const DAY: i64 = 24 * 3600 * 1000;
+/// How long a photo stays in the trash.
+pub const TRASH: i64 = 30 * DAY;
+/// The largest sidecar taken: hours of masks and brush strokes come to a few
+/// megabytes.
+const SIDECAR: u64 = 16 << 20;
 
 /// How processing an upload ended.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Outcome {
-    /// The image, by id.
+    /// The photo it is a file of, by id.
     Done(String),
-    /// The file is not something dither can host; sending it again won't help.
+    /// The file is not something dither keeps; sending it again won't help.
     Rejected(String),
     /// Something on this side failed; finishing again may work.
     Failed(String),
@@ -84,8 +91,8 @@ pub struct Uploads {
     /// is refused here.
     budget_bytes: u64,
     max_pixels: u64,
-    /// The largest image: a file whose bytes are not a video is held to this
-    /// whatever type it was declared as.
+    /// The largest picture, raws among them: a file whose bytes are not a
+    /// video is held to this whatever type it was declared as.
     max_image_bytes: u64,
     /// The largest video, when videos are taken.
     max_video_bytes: Option<u64>,
@@ -197,11 +204,11 @@ impl Uploads {
         // meanwhile.
         let current = self
             .db
-            .upload(&upload.id)
+            .upload(upload.account, &upload.id)
             .await
             .map_err(|e| ChunkError::Io(e.to_string()))?
             .ok_or(ChunkError::Ended)?;
-        if current.image.is_some() || current.error.is_some() {
+        if current.file.is_some() || current.error.is_some() {
             return Err(ChunkError::Ended);
         }
         if start != current.received {
@@ -232,7 +239,7 @@ impl Uploads {
             .len();
         if held < start {
             self.db
-                .set_received(&upload.owner, &upload.id, held)
+                .set_received(upload.account, &upload.id, held)
                 .await
                 .map_err(|e| ChunkError::Io(e.to_string()))?;
             return Err(ChunkError::Conflict(held));
@@ -271,7 +278,7 @@ impl Uploads {
         let received = start + written;
         let recorded = self
             .db
-            .set_received(&upload.owner, &upload.id, received)
+            .set_received(upload.account, &upload.id, received)
             .await
             .map_err(|e| ChunkError::Io(e.to_string()))?;
         if !recorded {
@@ -283,8 +290,8 @@ impl Uploads {
     /// Process a complete upload, or join the run already going, or read how
     /// it ended.
     pub async fn finish(self: &Arc<Self>, upload: Upload) -> Outcome {
-        if let Some(image) = upload.image {
-            return Outcome::Done(image);
+        if upload.file.is_some() {
+            return Outcome::Done(upload.photo);
         }
         if let Some(error) = upload.error {
             return Outcome::Rejected(error);
@@ -307,9 +314,7 @@ impl Uploads {
                             .await
                             .unwrap_or_else(|_| {
                                 tracing::error!(upload = %id, "processing panicked");
-                                Outcome::Failed(
-                                    "the image could not be processed; try again".into(),
-                                )
+                                Outcome::Failed("the upload could not be saved; try again".into())
                             });
                         this.running.lock().remove(&id);
                         let _ = tx.send(Some(outcome));
@@ -327,7 +332,7 @@ impl Uploads {
     async fn reject(&self, upload: &Upload, why: String) -> Outcome {
         crate::metrics::rejected();
         let _ = tokio::fs::remove_file(self.file(&upload.id)).await;
-        if let Err(e) = self.db.fail_upload(&upload.owner, &upload.id, &why).await {
+        if let Err(e) = self.db.fail_upload(upload.account, &upload.id, &why).await {
             tracing::warn!(error = %e, "could not record a rejected upload");
         }
         tracing::info!(upload = %upload.id, reason = %why, "upload refused");
@@ -342,7 +347,7 @@ impl Uploads {
             .await
             .map_or(0, |m| m.len())
             .min(upload.size);
-        if let Err(e) = self.db.set_received(&upload.owner, &upload.id, held).await {
+        if let Err(e) = self.db.set_received(upload.account, &upload.id, held).await {
             tracing::warn!(upload = %upload.id, error = %e, "recounting an upload failed");
         }
         Outcome::Failed("the upload is incomplete; send it again".into())
@@ -351,17 +356,17 @@ impl Uploads {
     async fn process(&self, upload: Upload) -> Outcome {
         // Read again: a run that finished first, or a cancel, may have ended
         // it since this request read it.
-        match self.db.upload(&upload.id).await {
+        match self.db.upload(upload.account, &upload.id).await {
             Ok(Some(u)) => {
-                if let Some(image) = u.image {
-                    return Outcome::Done(image);
+                if u.file.is_some() {
+                    return Outcome::Done(u.photo);
                 }
                 if let Some(error) = u.error {
                     return Outcome::Rejected(error);
                 }
             }
-            Ok(None) => return Outcome::Rejected("its album was deleted while it uploaded".into()),
-            Err(_) => return Outcome::Failed("the image could not be saved; try again".into()),
+            Ok(None) => return Outcome::Rejected(DELETED.into()),
+            Err(_) => return Outcome::Failed("the upload could not be saved; try again".into()),
         }
         let path = self.file(&upload.id);
         // What can be judged from the first bytes is judged before the
@@ -376,136 +381,138 @@ impl Uploads {
             Ok(m) if m.len() == upload.size => {}
             _ => return self.recount(&upload).await,
         }
-        let video = crate::sanitize::sniff_video(&head).is_some();
-        let (kind, tiff) = if video {
-            let Some(max) = self.max_video_bytes() else {
-                return self
-                    .reject(&upload, "this server doesn't take videos".into())
-                    .await;
-            };
-            if upload.size > max {
-                let why = format!(
-                    "{} is over the {} limit for a video",
-                    crate::web::human(upload.size),
-                    crate::web::human(max)
-                );
-                return self.reject(&upload, why).await;
-            }
-            (Kind::Mp4, false)
-        } else {
-            // Begun as a video, perhaps, but not one: held to the image limit.
-            if upload.size > self.max_image_bytes {
-                let why = format!(
-                    "{} is over the {} limit for an image",
-                    crate::web::human(upload.size),
-                    crate::web::human(self.max_image_bytes)
-                );
-                return self.reject(&upload, why).await;
-            }
-            // A header that runs past the first bytes is the worker's to size
-            // from the whole file: the web process reads no more than this.
-            let cost = match media::cost(&head, upload.size, self.max_pixels) {
-                Ok(cost) => cost,
-                Err(media::Reject::Broken(_)) if (head.len() as u64) < upload.size => 0,
-                Err(reject) => return self.reject(&upload, reject.to_string()).await,
-            };
-            if cost > self.budget_bytes {
-                let why = format!(
-                    "the image needs about {} of memory to process, and this server allows {}",
-                    crate::web::human(cost),
-                    crate::web::human(self.budget_bytes)
-                );
-                return self.reject(&upload, why).await;
-            }
-            match crate::sanitize::sniff(&head) {
-                Ok(source) => (source.kind(), source == Source::Tiff),
-                Err(why) => return self.reject(&upload, why.into()).await,
-            }
+        let format = match Format::of(&upload.name, &head) {
+            Ok(format) => format,
+            Err(why) => return self.reject(&upload, why.into()).await,
         };
-        // The upload goes to the store, where whichever worker takes it
-        // fetches it: nothing is made of it on this machine.
+        if let Err(why) = self.takes(format, &head, upload.size) {
+            return self.reject(&upload, why).await;
+        }
+        // The file goes to the store as it is, where whichever worker takes
+        // its photo's job reads it: nothing is made of it on this machine.
         let id = crate::id::new();
-        let queued = jobs::queued(&id, tiff);
-        // A TIFF waits where it is kept, which only the record of a stray
-        // clears should this stop before its image is recorded.
-        if tiff && let Err(e) = self.db.add_stray(&id).await {
-            tracing::error!(upload = %upload.id, error = %e, "queueing an upload failed");
-            return Outcome::Failed("the upload could not be saved; try again".into());
-        }
-        if let Err(e) = self.store.put_file(&queued, &path).await {
-            tracing::error!(upload = %upload.id, error = %e, "queueing an upload failed");
-            return Outcome::Failed("the upload could not be saved; try again".into());
-        }
-        let job = NewJob {
-            id: id.clone(),
-            kind,
-            bytes: upload.size,
-            tiff,
+        let key = store::file(&id);
+        let stored = async {
+            self.db.add_strays(&id, vec![key.to_string()]).await?;
+            self.store.put_file(&key, &path).await
         };
-        // Not recorded: the stored copy goes, and the file stays to try again.
-        let put_back = || async {
-            let _ = self.store.delete(&queued).await;
+        let (bytes, sha256) = match stored.await {
+            Ok(stored) => stored,
+            Err(e) => {
+                tracing::error!(upload = %upload.id, error = %e, "storing an upload failed");
+                return Outcome::Failed("the upload could not be saved; try again".into());
+            }
+        };
+        let gone = || store::discard(&self.store, &self.db, vec![key.to_string()]);
+        let arrived = Arrived {
+            id: id.clone(),
+            format,
+            bytes,
+            sha256,
         };
         // Heard from before the job can end.
         let ends = self.jobs.ends();
-        match self.db.begin_job(&upload.owner, &upload.id, job).await {
-            Ok(true) => {
+        let recorded = self
+            .db
+            .record_file(upload.account, &upload.id, arrived)
+            .await;
+        match recorded {
+            Ok(Recorded::Added { photo }) => {
                 let _ = tokio::fs::remove_file(&path).await;
-                tracing::info!(job = %id, bytes = upload.size, video, "queued");
+                tracing::info!(file = %id, %photo, bytes, format = format.name(), "kept");
                 self.jobs.wake();
-                // A picture takes seconds: its sender hears how it went, as
-                // they would were it made here. A video is processing.
-                if !video && self.jobs.takes_pictures() {
-                    return self.picture_ended(&upload, id, ends).await;
-                }
-                Outcome::Done(id)
+                self.made(&upload, format, &photo, ends).await;
+                Outcome::Done(photo)
+            }
+            // The library has it: nothing more is kept, and nothing made.
+            Ok(Recorded::Known { photo }) => {
+                let _ = tokio::fs::remove_file(&path).await;
+                gone().await;
+                Outcome::Done(photo)
+            }
+            Ok(Recorded::Alone) => {
+                gone().await;
+                let why = "a sidecar goes with a photo: send the photo it is for";
+                self.reject(&upload, why.into()).await
             }
             // Ended another way first: cancelled, or its album deleted.
-            Ok(false) => {
-                let _ = self.store.delete(&queued).await;
+            Ok(Recorded::Ended) => {
                 let _ = tokio::fs::remove_file(&path).await;
-                let why = match self.db.upload(&upload.id).await {
+                gone().await;
+                let why = match self.db.upload(upload.account, &upload.id).await {
                     Ok(Some(u)) => u.error.unwrap_or_else(|| "it ended another way".into()),
-                    _ => "its album was deleted while it uploaded".into(),
+                    _ => DELETED.into(),
                 };
                 Outcome::Rejected(why)
             }
+            // Not recorded: the stored copy goes, and the file stays to try
+            // again.
             Err(e) => {
                 tracing::error!(upload = %upload.id, error = %e, "recording an upload failed");
-                put_back().await;
+                gone().await;
                 Outcome::Failed("the upload could not be saved; try again".into())
             }
         }
     }
 
-    /// How a queued picture ended, waiting a while for the worker: made, or
-    /// refused with why, in which case it leaves the album as a refused
-    /// upload always has. Still being made when the wait is up, it is done
-    /// as far as its sender is concerned, and its album shows the rest.
-    async fn picture_ended(
+    /// Whether a file of `format`, `size` bytes long and beginning with
+    /// `head`, is one this server takes, or why not.
+    fn takes(&self, format: Format, head: &[u8], size: u64) -> Result<(), String> {
+        let human = crate::web::human;
+        let (max, what) = match format {
+            Format::Xmp => (SIDECAR, "a sidecar"),
+            _ if format.is_video() => match self.max_video_bytes() {
+                Some(max) => (max, "a video"),
+                None => return Err("this server doesn't take videos".into()),
+            },
+            _ => (self.max_image_bytes, "a photo"),
+        };
+        if size > max {
+            return Err(format!(
+                "{} is over the {} limit for {what}",
+                human(size),
+                human(max)
+            ));
+        }
+        // What a raw's or a HEIC's picture takes is found out by the worker
+        // that gets at it.
+        if format.source().is_none() {
+            return Ok(());
+        }
+        // A header that runs past the first bytes is the worker's to size
+        // from the whole file: the web process reads no more than this.
+        let cost = match media::cost(head, size, self.max_pixels) {
+            Ok(cost) => cost,
+            Err(media::Reject::Broken(_)) if (head.len() as u64) < size => 0,
+            Err(reject) => return Err(reject.to_string()),
+        };
+        if cost > self.budget_bytes {
+            return Err(format!(
+                "the image needs about {} of memory to process, and this server allows {}",
+                human(cost),
+                human(self.budget_bytes)
+            ));
+        }
+        Ok(())
+    }
+
+    /// Wait a while for a worker to make a picture that has just come, which
+    /// takes seconds: its sender may paste its link at once. A video takes
+    /// longer, and so may a photo whose other files are on their way.
+    async fn made(
         &self,
         upload: &Upload,
-        id: String,
+        format: Format,
+        photo: &str,
         ends: tokio::sync::broadcast::Receiver<(String, bool)>,
-    ) -> Outcome {
-        if Hub::ended(ends, &id, Duration::from_secs(30)).await != Some(false) {
-            return Outcome::Done(id);
+    ) {
+        let more = self.db.gathering(photo).await.unwrap_or(true);
+        if more || format.is_video() || format == Format::Xmp || !self.jobs.takes_pictures() {
+            return;
         }
-        let why = match self.db.image(&id).await {
-            Ok(Some((image, _))) => image
-                .failure
-                .unwrap_or(jobs::Failure::Other)
-                .reason()
-                .to_string(),
-            _ => return Outcome::Done(id),
-        };
-        if let Ok(gone) = self.db.delete_images(&upload.owner, vec![id.clone()]).await {
-            store::discard(&self.store, &self.db, gone).await;
+        if Hub::ended(ends, photo, Duration::from_secs(30)).await == Some(false) {
+            tracing::info!(upload = %upload.id, photo, "kept, with nothing to show of it");
         }
-        if let Err(e) = self.db.refuse_upload(&upload.owner, &upload.id, &why).await {
-            tracing::warn!(upload = %upload.id, error = %e, "recording a refused upload failed");
-        }
-        Outcome::Rejected(why)
     }
 
     /// Wait, up to `limit`, for processing in progress to finish.
@@ -521,15 +528,28 @@ impl Uploads {
         let _held = self.lock(&upload.id).await;
         let _ = tokio::fs::remove_file(self.file(&upload.id)).await;
         self.db
-            .fail_upload(&upload.owner, &upload.id, "cancelled")
+            .fail_upload(upload.account, &upload.id, "cancelled")
             .await
     }
 
-    /// Tidy up: uploads abandoned for a day, files no upload names, and
-    /// stored copies recorded as strays an hour ago that no image claimed (a
-    /// crash between storing and recording, or a delete whose copies
-    /// outlived it).
+    /// Tidy up: photos thirty days in the trash, uploads abandoned for a day,
+    /// files no upload names, and stored objects recorded as strays an hour
+    /// ago that no row claimed (a crash between storing and recording, or a
+    /// delete whose objects outlived it).
     pub async fn sweep(&self) {
+        loop {
+            match self.db.empty_trash(crate::db::now() - TRASH).await {
+                Ok(keys) if keys.is_empty() => break,
+                Ok(keys) => {
+                    tracing::info!(objects = keys.len(), "emptied old photos from the trash");
+                    store::discard(&self.store, &self.db, keys).await;
+                }
+                Err(e) => {
+                    tracing::warn!(error = %e, "emptying the trash failed");
+                    break;
+                }
+            }
+        }
         self.sweep_older_than(Duration::from_secs(3600)).await;
     }
 
@@ -557,7 +577,7 @@ impl Uploads {
                     .and_then(|m| m.modified().ok())
                     .and_then(|t| t.elapsed().ok())
                     .is_some_and(|age| age > Duration::from_secs(24 * 3600));
-                if stale && matches!(self.db.upload(&name).await, Ok(None)) {
+                if stale && matches!(self.db.has_upload(&name).await, Ok(false)) {
                     let _ = tokio::fs::remove_file(entry.path()).await;
                 }
             }
@@ -567,17 +587,21 @@ impl Uploads {
             .claim_strays(crate::db::now() - age.as_millis() as i64)
             .await
         {
-            Ok(ids) => {
-                if !ids.is_empty() {
-                    tracing::info!(count = ids.len(), "removing stored copies no image claimed");
+            Ok(strays) => {
+                if !strays.is_empty() {
+                    tracing::info!(
+                        count = strays.len(),
+                        "removing stored objects no row claimed"
+                    );
                 }
-                for id in ids {
+                for (key, file) in strays {
                     // Claimed, so the record is gone: one the store would not
                     // delete is recorded again for the next sweep.
-                    if !self.store.delete_image(&id).await
-                        && let Err(e) = self.db.add_stray(&id).await
-                    {
-                        tracing::warn!(image = %id, error = %e, "recording stored copies again failed");
+                    if let Err(e) = self.store.delete(&key.as_str().into()).await {
+                        tracing::warn!(key, error = %e, "deleting a stored object failed");
+                        if let Err(e) = self.db.add_strays(&file, vec![key]).await {
+                            tracing::warn!(error = %e, "recording a stored object again failed");
+                        }
                     }
                 }
             }

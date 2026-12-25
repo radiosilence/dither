@@ -1,17 +1,16 @@
-//! What an app waits on rather than polling: the signed-in account's albums
-//! and images changing, and its videos' progress, as server-sent events.
+//! What an app waits on rather than polling: its library changing, and how
+//! far along photos being made are, as server-sent events.
 //!
 //! ```text
-//! GET /api/changes?seen=<seen> → event: change, data: {seen, mine, progress: {id: thousandths}}
+//! GET /api/changes?seen=N → event: change, data: {change, changed, progress: {id: thousandths}}
 //! ```
 //!
 //! It is paced as an open page's stream is: at most one event a quarter
 //! second, and ended after a minute for the app to open another. The first
-//! event comes at once, `mine` when the account's changes have moved since
-//! `seen`, the `seen` of the last event the app read; an app that holds none
-//! reads everything once. An event is a reason to read again
-//! (`GET /api/albums/{id}`), never a value: `progress` alone is carried,
-//! since a video's progress is not stored.
+//! event comes at once, `changed` when the library has moved past `seen`, the
+//! number the app has read up to; an app that holds none reads everything
+//! once. An event is a reason to read again (`GET /api/library?since=N`),
+//! never a value: `progress` alone is carried, since it is not stored.
 //! The stream also ends when the server begins to stop or the account
 //! changes, so the next request is authenticated as things stand.
 
@@ -29,20 +28,21 @@ use tokio::sync::{broadcast, watch};
 
 use super::answers::Change;
 use crate::auth::session::Session;
+use crate::error::{AppError, AppResult};
 use crate::jobs::Tick;
 use crate::web::AppState;
 
 #[derive(serde::Deserialize)]
 pub struct Since {
-    seen: Option<String>,
+    seen: Option<i64>,
 }
 
 pub async fn changes(
     State(state): State<AppState>,
     Extension(session): Extension<Session>,
     Query(since): Query<Since>,
-) -> impl IntoResponse {
-    let sources = Sources::open(&state, &session, since.seen.as_deref());
+) -> AppResult<impl IntoResponse> {
+    let sources = Sources::open(&state, &session, since.seen).await?;
     let changes = futures_util::stream::unfold(sources, |mut sources| async move {
         let changed = sources.next().await?;
         Some((changed, sources))
@@ -53,14 +53,15 @@ pub async fn changes(
             .json_data(change)
             .expect("a change is plain data")
     });
-    askama_datastar::stream(events)
+    Ok(askama_datastar::stream(events))
 }
 
-/// What the feed waits on: the account's albums and images changing, its
-/// videos' progress, and what ends the wait.
+/// What the feed waits on: the library changing, its photos' progress, and
+/// what ends the wait.
 struct Sources {
     state: AppState,
-    owner: Arc<str>,
+    who: i64,
+    library: Arc<str>,
     changes: broadcast::Receiver<Arc<str>>,
     ticks: broadcast::Receiver<Tick>,
     stopping: watch::Receiver<bool>,
@@ -71,22 +72,18 @@ struct Sources {
 }
 
 impl Sources {
-    /// The first change is at once, and is the owner's when their changes
-    /// have moved since `holds` (a `Db::seen`).
-    fn open(s: &AppState, session: &Session, holds: Option<&str>) -> Self {
-        let owner: Arc<str> = session.username.as_str().into();
+    /// The first change is at once, and says the library has changed when it
+    /// has moved past `seen`.
+    async fn open(s: &AppState, session: &Session, seen: Option<i64>) -> AppResult<Self> {
         let changes = s.db.changes();
         let ticks = s.uploads.jobs.ticks();
         // Read after subscribing, so a change landing between is seen twice
         // rather than missed.
-        let seen = s.db.seen(&owner);
-        let first = Change {
-            mine: stale(holds, &seen),
-            progress: HashMap::new(),
-            seen,
-        };
-        Sources {
-            owner,
+        let change = s.db.change(session.user_id, &session.library).await?;
+        let change = change.ok_or(AppError::NotFound)?;
+        Ok(Sources {
+            who: session.user_id,
+            library: session.library.as_str().into(),
             changes,
             ticks,
             stopping: s.stopping.clone(),
@@ -94,9 +91,13 @@ impl Sources {
                 session.user_id,
                 session.mark,
             )),
-            first: Some(first),
+            first: Some(Change {
+                changed: seen != Some(change),
+                progress: HashMap::new(),
+                change,
+            }),
             state: s.clone(),
-        }
+        })
     }
 
     /// The next change, gathering whatever else came in with it; `None` once
@@ -105,23 +106,20 @@ impl Sources {
         if let Some(first) = self.first.take() {
             return Some(first);
         }
-        let mut changed = Change {
-            mine: false,
-            progress: HashMap::new(),
-            seen: String::new(),
-        };
+        let mut changed = false;
+        let mut progress = HashMap::new();
         loop {
             tokio::select! {
                 change = self.changes.recv() => match change {
-                    Ok(owner) if owner == self.owner => changed.mine = true,
+                    Ok(library) if library == self.library => changed = true,
                     Ok(_) => continue,
-                    // Missed some, which may have been theirs.
-                    Err(RecvError::Lagged(_)) => changed.mine = true,
+                    // Missed some, which may have been this one's.
+                    Err(RecvError::Lagged(_)) => changed = true,
                     Err(RecvError::Closed) => return None,
                 },
                 tick = self.ticks.recv() => match tick {
-                    Ok(t) if t.owner == self.owner => {
-                        changed.progress.insert(t.id, t.done);
+                    Ok(t) if *t.library == *self.library => {
+                        progress.insert(t.photo, t.done);
                     }
                     _ => continue,
                 },
@@ -133,40 +131,22 @@ impl Sources {
         // Whatever else came in meanwhile goes in the same event.
         loop {
             match self.changes.try_recv() {
-                Ok(owner) if owner == self.owner => changed.mine = true,
+                Ok(library) if library == self.library => changed = true,
                 Ok(_) => {}
-                Err(TryRecvError::Lagged(_)) => changed.mine = true,
+                Err(TryRecvError::Lagged(_)) => changed = true,
                 Err(TryRecvError::Empty | TryRecvError::Closed) => break,
             }
         }
         while let Ok(t) = self.ticks.try_recv() {
-            if t.owner == self.owner {
-                changed.progress.insert(t.id, t.done);
+            if *t.library == *self.library {
+                progress.insert(t.photo, t.done);
             }
         }
-        changed.seen = self.state.db.seen(&self.owner);
-        Some(changed)
-    }
-}
-
-/// Whether what `shown` says was read is behind `now`. A count from another
-/// boot, or none, never matches.
-fn stale(shown: Option<&str>, now: &str) -> bool {
-    shown != Some(now)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::stale;
-
-    #[test]
-    fn what_was_read_before_a_change_or_a_restart_is_stale() {
-        assert!(!stale(Some("00ab.5"), "00ab.5"));
-        // A change since.
-        assert!(stale(Some("00ab.4"), "00ab.5"));
-        // The same count from another boot: the counts restart with it.
-        assert!(stale(Some("00cd.5"), "00ab.5"));
-        // One that does not say.
-        assert!(stale(None, "00ab.5"));
+        let change = self.state.db.change(self.who, &self.library).await;
+        Some(Change {
+            change: change.ok().flatten()?,
+            changed,
+            progress,
+        })
     }
 }

@@ -1,0 +1,154 @@
+{#- What an album or a photo is shared by: each link, what it gives, and making another. -#}
+{%- let copied = __p("A copy button, after copying", "copied") %}
+{%- let copy = __p("A copy button", "copy") %}
+<section id="shares-{{ of }}" class="grid gap-3" aria-label="{{ __("links") }}">
+  {%- match kind %}
+    {%- when Of::Album with { private } %}
+      <p class="m-0 text-fine text-muted">
+        {%- if *private %}{{ __("Private: its links open for nobody until it is public again.") }}
+        {%- else if shares.is_empty() %}{{ __("It has no link, so only you can see it.") }}
+        {%- else %}{{ __("Public: anyone with a link sees every photo in it, and any added later.") }}{% endif -%}
+      </p>
+    {%- when Of::Photo with { links, through, shared } %}
+      <p class="m-0 text-fine text-muted">
+        {%- if !*shared %}{{ __("Not shared: only you can see it.") }}
+        {%- else if let Some(album) = through %}
+          {%- if album.is_empty() %}{{ __("Public, in an untitled album.") }}
+          {%- else %}{{ __("Public, in %{album}.").with("album", album) }}{% endif %}
+        {%- else %}{{ __("Anyone with its link can see it.") }}{% endif -%}
+      </p>
+      {%- if let Some(links) = links %}
+        {{
+            kit::Pairs::new()
+                .pair(
+                    __p("Share link: the photo's page", "page"),
+                    kit::CopyField::new(
+                        __("link to the photo's page"),
+                        links.page.as_str(),
+                        copy.clone(),
+                    )
+                    .copied(copied.clone())
+                    .name("page")
+                    .icon_only()
+                    .compact()
+                    .grows(),
+                )
+                .pair(
+                    __p("Share link: the photo by itself", "file"),
+                    kit::CopyField::new(
+                        __("link to the photo by itself"),
+                        links.file.as_str(),
+                        copy.clone(),
+                    )
+                    .copied(copied.clone())
+                    .name("file")
+                    .icon_only()
+                    .compact()
+                    .grows(),
+                )
+                .pair(
+                    __p("Share link: the photo in Markdown", "markdown"),
+                    kit::CopyField::new(
+                        __("the photo in Markdown"),
+                        links.markdown.as_str(),
+                        copy.clone(),
+                    )
+                    .copied(copied.clone())
+                    .name("markdown")
+                    .icon_only()
+                    .compact()
+                    .grows(),
+                )
+                .pair(
+                    __p("Share link: the photo in forum BBCode", "bbcode"),
+                    kit::CopyField::new(
+                        __("the photo in BBCode"),
+                        links.bbcode.as_str(),
+                        copy.clone(),
+                    )
+                    .copied(copied.clone())
+                    .name("bbcode")
+                    .icon_only()
+                    .compact()
+                    .grows(),
+                )
+                .pair(
+                    __p("Share link: the photo in HTML", "html"),
+                    kit::CopyField::new(__("the photo in HTML"), links.html.as_str(), copy.clone())
+                        .copied(copied.clone())
+                        .name("html")
+                        .icon_only()
+                        .compact()
+                        .grows(),
+                )
+        }}
+      {%- endif %}
+  {%- endmatch %}
+  {%- for s in shares %}
+    <div id="share-{{ s.id }}" class="grid gap-2">
+      {%- if !s.shown %}
+        {{
+            kit::CopyField::new(__("link"), s.url.as_str(), __("copy link"))
+                .copied(copied.clone())
+                .name("share")
+                .grows()
+        }}
+      {%- endif %}
+      <div class="controls compact items-center">
+        {#- A change bubbles from the box to its label, where the kit puts the attributes. #}
+        {{
+            kit::Check::new("metadata", __("include metadata"))
+                .checked(s.metadata)
+                .attr(
+                    "title",
+                    __(
+                        "Photos can also be had as the camera wrote them, with where and when they were taken and with what.",
+                    ),
+                )
+                .data("url", s.gives())
+                .datastar(
+                    "on:change",
+                    "@post(el.dataset.url, {payload: {metadata: evt.target.checked}})",
+                )
+        }}
+        {{
+            kit::Check::new("originals", __("offer the originals"))
+                .checked(s.originals)
+                .attr(
+                    "title",
+                    __("Every file can be downloaded as it came, raws among them."),
+                )
+                .data("url", s.gives())
+                .datastar(
+                    "on:change",
+                    "@post(el.dataset.url, {payload: {originals: evt.target.checked}})",
+                )
+        }}
+        <span class="flex-1"></span>
+        {{
+            kit::Button::quiet(__p("Button: open a link's page", "open"))
+                .icon(kit::icon::OPEN_EXTERNAL)
+                .href(s.url.as_str())
+                .attr("target", "_blank")
+                .attr("rel", "noopener")
+        }}
+        {{
+            kit::Button::quiet(__("end link"))
+                .bad()
+                .post(s.end())
+                .confirm(
+                    __("End this link? It stops working for everyone who has it, and can't be brought back."),
+                    __("end link"),
+                )
+        }}
+      </div>
+    </div>
+  {%- endfor %}
+  <div class="compact">
+    {%- if shares.is_empty() %}
+      {{ kit::Button::bordered(__("make a link")).icon(kit::icon::PLUS).post(self.another()) }}
+    {%- else %}
+      {{ kit::Button::quiet(__("another link")).icon(kit::icon::PLUS).post(self.another()) }}
+    {%- endif %}
+  </div>
+</section>

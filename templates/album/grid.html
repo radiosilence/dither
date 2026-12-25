@@ -3,10 +3,10 @@
     {{ tile }}
   {% endfor %}
   {% if let Some(more) = more %}
-    <p id="more-images" class="col-span-full mt-5"><a{{ more }}>{{ __p("Link: more of the list", "more") }}</a></p>
+    <p id="more-photos" class="col-span-full mt-5"><a{{ more }}>{{ __p("Link: more of the list", "more") }}</a></p>
   {% endif %}
   {% if tiles.is_empty() %}
     {#- With no id it would be made into the first tile that comes, which keeps the class it has. #}
-    {{ kit::Empty::new(__("Nothing here yet.")).id("no-images").class("col-span-full") }}
+    {{ kit::Empty::new(__("Nothing here yet.")).id("no-photos").class("col-span-full") }}
   {% endif %}
 </div>

@@ -1,0 +1,6 @@
+{#- Tells the script which photo has gone from what is looked through, then takes itself out of the page. -#}
+<i
+  hidden
+  data-id="{{ id }}"
+  data-init="el.remove(), dispatchEvent(new CustomEvent('dither-gone', {detail: el.dataset.id}))"
+></i>

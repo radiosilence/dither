@@ -2,7 +2,6 @@ use super::*;
 
 #[tokio::test]
 async fn a_copy_put_straight_into_the_store_is_checked_and_placed() {
-    use sha2::Digest as _;
     let dir = tempfile::tempdir().unwrap();
     let db = Db::temp().await;
     let store = Store::memory();
@@ -20,85 +19,58 @@ async fn a_copy_put_straight_into_the_store_is_checked_and_placed() {
         makes_videos: false,
         making: vec![],
     };
-    let job = hub
-        .claim("w1", want, Duration::ZERO)
-        .await
-        .unwrap()
-        .unwrap();
-    assert_eq!(job.id, picture);
-    assert_eq!(job.source, None, "memory signs nothing");
+    let job = hub.claim("w1", want, Duration::ZERO).await;
+    let job = job.unwrap().unwrap();
+    let file = job.shown.clone();
+    assert_eq!(job.files.len(), 1);
+    assert_eq!((&job.files[0].id, &job.files[0].url), (&file, &None));
     // Memory signs nothing, so a worker is told to send it through the API.
-    assert_eq!(
-        hub.put_url("w1", &picture, store::Variant::Original)
-            .await
-            .unwrap(),
-        Ok(None)
-    );
-    let bytes = bytes::Bytes::from_static(b"cleaned picture");
-    let sha256: [u8; 32] = sha2::Sha256::digest(&bytes).into();
-    store
-        .put(
-            &aside(&picture, "w1", store::Variant::Original),
-            bytes.clone(),
-        )
-        .await
-        .unwrap();
+    let thumb = store::Variant::Thumb;
+    assert_eq!(hub.put_url("w1", &job.id, thumb).await.unwrap(), Ok(None));
+    let bytes = bytes::Bytes::from_static(b"a small picture");
+    let size = bytes.len() as u64;
+    let sent = aside(&job.id, "w1", thumb);
+    store.put(&sent, bytes.clone()).await.unwrap();
     // A length the store does not hold is refused.
-    assert_eq!(
-        hub.put_done("w1", &picture, store::Variant::Original, 3, sha256)
-            .await
-            .unwrap(),
-        Placed::Short(Some(bytes.len() as u64))
-    );
-    assert_eq!(
-        hub.put_done(
-            "w1",
-            &picture,
-            store::Variant::Original,
-            bytes.len() as u64,
-            sha256
-        )
-        .await
-        .unwrap(),
-        Placed::Yes
-    );
-    assert_eq!(
-        store
-            .read(&store::key(store::Variant::Original, &picture))
-            .await
-            .unwrap()
-            .as_deref(),
-        Some(&bytes[..])
-    );
-    let (image, _) = db.image(&picture).await.unwrap().unwrap();
-    assert_eq!(
-        (image.bytes, image.sha256),
-        (bytes.len() as u64, sha256.to_vec())
-    );
+    let placed = hub.put_done("w1", &job.id, thumb, 3).await.unwrap();
+    assert_eq!(placed, Placed::Short(Some(size)));
+    let placed = hub.put_done("w1", &job.id, thumb, size).await.unwrap();
+    assert_eq!(placed, Placed::Yes);
+    let read = async |variant| {
+        let key = store::key(variant, &file, RECIPE);
+        store.read(&key).await.unwrap()
+    };
+    assert_eq!(read(thumb).await, Some(bytes.clone()));
     // Another worker's copy, whole, is not placed: the job is not its.
-    store
-        .put(&aside(&picture, "w2", store::Variant::Thumb), bytes.clone())
-        .await
-        .unwrap();
-    assert_eq!(
-        hub.put_done(
-            "w2",
-            &picture,
-            store::Variant::Thumb,
-            bytes.len() as u64,
-            sha256
-        )
-        .await
-        .unwrap(),
-        Placed::NotYours
-    );
-    assert!(
-        store
-            .read(&store::key(store::Variant::Thumb, &picture))
-            .await
-            .unwrap()
-            .is_none()
-    );
+    let preview = store::Variant::Preview;
+    let sent = aside(&job.id, "w2", preview);
+    store.put(&sent, bytes.clone()).await.unwrap();
+    let placed = hub.put_done("w2", &job.id, preview, size).await.unwrap();
+    assert_eq!(placed, Placed::NotYours);
+    assert_eq!(read(preview).await, None);
+    // Said to be made with a copy missing, it is tried again rather than shown.
+    let made = Outcome::Made {
+        made: Made::default(),
+    };
+    hub.end("w1", &job.id, made, 1).await.unwrap();
+    let ann = crate::db::tests::person(&db, "ann").await;
+    let photo = db.photo(ann.id, &picture).await.unwrap().unwrap();
+    assert_eq!(photo.status, crate::db::Status::Processing);
+}
+
+/// A worker names what it made by its job and what it is, so it cannot put anything where the files as they came are.
+#[test]
+fn nothing_a_worker_sends_is_kept_as_a_file_that_came() {
+    for name in [
+        "clean", "thumb", "display", "preview", "file", "original", "f",
+    ] {
+        let Some(variant) = store::Variant::named(name) else {
+            continue;
+        };
+        let key = store::key(variant, "abcdefghij", RECIPE);
+        assert!(!key.as_ref().starts_with("f/"), "{key}");
+    }
+    assert!(store::Variant::named("original").is_none());
 }
 
 #[tokio::test]
@@ -112,7 +84,11 @@ async fn jobs_fail_only_once_no_worker_makes_their_kind() {
     )
     .unwrap();
     let (picture, video) = crate::db::tests::queued(&db).await;
-    let failure = async |id: &str| db.image(id).await.unwrap().unwrap().0.failure;
+    let ann = crate::db::tests::person(&db, "ann").await;
+    let failure = async |id: &str| {
+        let photo = db.photo(ann.id, id).await.unwrap();
+        photo.unwrap().failure
+    };
 
     // Just started: a worker may yet ask.
     hub.fail_unattended(UNATTENDED).await.unwrap();
@@ -131,11 +107,11 @@ async fn jobs_fail_only_once_no_worker_makes_their_kind() {
     assert_eq!(ends.try_recv().unwrap(), (video, false));
 
     // One a worker holds is its own to end, however long it was silent.
-    db.claim("w", false, until(), &[]).await.unwrap().unwrap();
+    let held = db.claim("w", false, until(), &[]).await.unwrap().unwrap();
     tokio::time::sleep(limit * 2).await;
     hub.fail_unattended(limit).await.unwrap();
     assert_eq!(failure(&picture).await, None);
-    db.release("w", &picture, 0).await.unwrap();
+    db.release("w", &held.id, 0).await.unwrap();
     hub.fail_unattended(limit).await.unwrap();
     assert_eq!(failure(&picture).await, Some(Failure::Unattended));
 }
@@ -145,11 +121,12 @@ fn outcomes_are_tagged_json() {
     let refused = Outcome::Refused {
         key: FAILED_TOO_LONG.into(),
         detail: "31:00 long".into(),
+        details: Box::default(),
     };
     let json = serde_json::to_string(&refused).unwrap();
     assert_eq!(
         json,
-        r#"{"outcome":"refused","key":"too-long","detail":"31:00 long"}"#
+        r#"{"outcome":"refused","key":"too-long","detail":"31:00 long","details":{}}"#
     );
     assert_eq!(serde_json::from_str::<Outcome>(&json).unwrap(), refused);
     assert_eq!(

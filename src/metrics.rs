@@ -84,7 +84,7 @@ pub fn snapshot(ok: bool) {
 
 pub struct Totals {
     pub albums: u64,
-    pub images: u64,
+    pub photos: u64,
     pub bytes: u64,
     pub free: Option<u64>,
 }
@@ -196,7 +196,7 @@ pub fn render(t: &Totals) -> String {
         &one(SNAPSHOT_AT.load(Relaxed)),
     );
     metric("dither_albums", "gauge", "Albums.", &one(t.albums));
-    metric("dither_images", "gauge", "Images.", &one(t.images));
+    metric("dither_photos", "gauge", "Photos.", &one(t.photos));
     metric(
         "dither_stored_bytes",
         "gauge",
@@ -223,13 +223,13 @@ mod tests {
         served(Served::Thumb, 100);
         let text = render(&Totals {
             albums: 1,
-            images: 2,
+            photos: 2,
             bytes: 3,
             free: Some(4),
         });
         assert!(text.contains("# TYPE dither_served_total counter"));
         assert!(text.contains("dither_served_total{kind=\"thumb\"}"));
-        assert!(text.contains("dither_images 2"));
+        assert!(text.contains("dither_photos 2"));
         assert!(text.contains("dither_disk_free_bytes 4"));
         for line in text.lines().filter(|l| !l.starts_with('#')) {
             assert!(line.starts_with("dither_"), "{line}");

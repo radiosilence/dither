@@ -1,5 +1,5 @@
-//! HTTP: the app behind sign-in, the public pages and image files, and the
-//! JSON the uploader speaks.
+//! HTTP: the app behind sign-in, the public pages, photos' files, and the
+//! JSON the uploader and the app speak.
 //!
 //! [`router`] declares every route, in one place. The app's pages are modules
 //! of [`page`], named as the header and the title name them, and an action is
@@ -15,6 +15,7 @@
 pub mod api;
 pub mod assets;
 pub mod client;
+mod files;
 mod layers;
 pub mod layout;
 pub mod live;
@@ -51,7 +52,7 @@ fn app_policy() -> Csp {
 }
 
 pub fn router(state: AppState) -> Router {
-    use page::{account, accounts, album, albums};
+    use page::{account, accounts, album, albums, library, mover, photo, share, trash};
 
     let mut stopping = state.stopping.clone();
     let stopping = async move { drop(stopping.wait_for(|stopping| *stopping).await) };
@@ -65,15 +66,30 @@ pub fn router(state: AppState) -> Router {
         .route(paths::ALBUM_ORDER, post(album::actions::order))
         .handle(album::actions::cover)
         .handle(album::actions::cover_chosen)
+        .handle(album::actions::remove_one)
+        .handle(album::actions::remove_chosen)
         .handle(album::actions::delete)
-        .handle(album::mover::mover)
-        .handle(album::viewer::view)
-        .handle(album::viewer::tiff)
-        .route(paths::EFFECT, post(album::actions::effect))
-        .route(paths::CAPTION, post(album::actions::caption))
-        .handle(album::mover::move_images)
-        .handle(album::actions::delete_image)
-        .handle(album::actions::delete_chosen)
+        // Photos, wherever they are looked at
+        .page::<library::Library>()
+        .handle(photo::view)
+        .handle(photo::again)
+        .route(paths::EFFECT, post(photo::effect))
+        .route(paths::CAPTION, post(photo::caption))
+        .handle(photo::trash_one)
+        .handle(photo::trash_chosen)
+        .handle(mover::mover)
+        .handle(mover::move_photos)
+        .page::<trash::Trash>()
+        .handle(trash::restore)
+        .handle(trash::purge)
+        // What they are shared by
+        .handle(share::share_album)
+        .handle(share::share_photo)
+        .route(paths::SHARE_GIVES, post(share::gives))
+        .handle(share::end)
+        // Their copies, and the files they came as
+        .route(paths::COPY, get(files::library_copy))
+        .route(paths::FILE, get(files::library_file))
         // The uploader's JSON
         .route(paths::API_UPLOADS, post(api::begin))
         .route(
@@ -95,12 +111,24 @@ pub fn router(state: AppState) -> Router {
         )
         .route(paths::API_ALBUM_ORDER, put(api::library::order))
         .route(paths::API_ALBUM_COVER, put(api::library::cover))
+        .route(paths::API_ALBUM_PHOTOS, post(api::library::add))
+        .route(paths::API_ALBUM_REMOVE, post(api::library::remove))
+        .route(paths::API_ALBUM_SHARES, post(api::library::share_album))
+        .route(paths::API_PHOTOS, get(api::library::photos))
+        .route(paths::API_PHOTOS_KNOWN, post(api::library::known))
+        .route(paths::API_PHOTOS_TRASH, post(api::library::trash))
+        .route(paths::API_PHOTOS_RESTORE, post(api::library::restore))
+        .route(paths::API_PHOTOS_PURGE, post(api::library::purge))
         .route(
-            paths::API_IMAGE,
-            get(api::library::image).patch(api::library::caption),
+            paths::API_PHOTO,
+            get(api::library::photo).patch(api::library::caption),
         )
-        .route(paths::API_IMAGES_MOVE, post(api::library::move_images))
-        .route(paths::API_IMAGES_DELETE, post(api::library::delete_images))
+        .route(paths::API_PHOTO_SHARES, post(api::library::share_photo))
+        .route(
+            paths::API_SHARE,
+            axum::routing::patch(api::library::edit_share).delete(api::library::end_share),
+        )
+        .route(paths::API_LIBRARY, get(api::library::library))
         .route(paths::API_CHANGES, get(api::changes::changes));
     // Accounts: the admins' page and its actions.
     let admin = Router::new()
@@ -157,24 +185,26 @@ pub fn router(state: AppState) -> Router {
             paths::HEART,
             post(public::pages::heart).layer(middleware::from_fn(layers::marked_writes)),
         )
-        .route(paths::PUBLIC_ALBUM, get(public::pages::album))
-        .route(paths::THUMB, get(public::files::thumb))
-        .route(paths::DISPLAY, get(public::files::display))
-        .route(paths::PREVIEW, get(public::files::preview))
-        .route(paths::WASH, get(public::files::wash))
-        .route(paths::IMAGE, get(public::pages::image))
+        .route(paths::SHARED_ALBUM, get(public::pages::album))
+        .route(paths::SHARED_IN_ALBUM, get(files::in_album))
+        .route(paths::SHARED_THUMB, get(files::thumb))
+        .route(paths::SHARED_DISPLAY, get(files::display))
+        .route(paths::SHARED_PREVIEW, get(files::preview))
+        .route(paths::SHARED_WASH, get(files::wash))
+        .route(paths::SHARED_FILE, get(files::shared_file))
+        .route(paths::SHARED_PHOTO, get(files::alone))
         .route("/healthz", get(|| async { "ok" }))
-        .route("/robots.txt", get(public::files::robots))
+        .route("/robots.txt", get(files::robots))
         .route(
             paths::APPLE_APP_SITE_ASSOCIATION,
-            get(public::files::apple_app_site_association),
+            get(files::apple_app_site_association),
         )
         .route("/favicon.ico", get(assets::favicon))
         .datastar()
         .route("/assets/geist-mono.woff2", get(koan_kit_web::font::serve))
         .route(paths::WASH_JS, get(koan_kit_web::wash::serve))
         .route("/assets/{name}", get(assets::serve))
-        .fallback(public::files::not_found)
+        .fallback(files::not_found)
         .layer(SecurityHeaders::new(&app_policy()))
         .layer(middleware::from_fn_with_state(
             state.clone(),

@@ -26,6 +26,8 @@ pub(super) struct App {
     /// The session of `dev`, an admin, which requests carry unless they name
     /// another.
     pub(super) cookie: String,
+    /// `dev`, as the database is asked.
+    pub(super) dev: crate::db::tests::Person,
     /// Set to true, the service begins to stop.
     pub(super) stop: tokio::sync::watch::Sender<bool>,
     pub(super) _dir: tempfile::TempDir,
@@ -45,7 +47,7 @@ pub(super) async fn app_with(edit: impl Fn(&mut Config)) -> App {
     let store = Store::memory();
     let db = Db::open(&config.state_dir.join("dither.db")).await.unwrap();
     db.test_accounts().await;
-    let dev = db.account_named("dev").await.unwrap().unwrap();
+    let dev = crate::db::tests::person(&db, "dev").await;
     let cookie = db
         .open_session(dev.id, std::time::Duration::from_secs(3600))
         .await
@@ -102,6 +104,7 @@ pub(super) async fn app_with(edit: impl Fn(&mut Config)) -> App {
         router: super::router(state.clone()),
         state,
         cookie,
+        dev,
         stop,
         _dir: dir,
     }
@@ -251,67 +254,79 @@ impl App {
     /// A new album holding `files`, uploaded as the browser uploads them.
     /// Returns the album and each file's outcome.
     pub(super) async fn upload(&self, files: &[&[u8]]) -> (String, Vec<Reply>) {
-        let album = self
-            .post("/api/albums", json!({ "title": "trip" }))
-            .await
-            .json()["id"]
-            .as_str()
-            .unwrap()
-            .to_string();
+        let album = self.new_album().await;
         (album.clone(), self.upload_to(&album, files).await)
     }
 
+    pub(super) async fn new_album(&self) -> String {
+        let made = self.post("/api/albums", json!({ "title": "trip" })).await;
+        made.json()["id"].as_str().unwrap().to_string()
+    }
+
     pub(super) async fn upload_to(&self, album: &str, files: &[&[u8]]) -> Vec<Reply> {
-        self.send_files(album, files, true).await
+        self.send_files(Some(album), files, true).await
     }
 
     /// Video `file` uploaded to a new album, kept as recorded when
     /// `as_recorded`, once a worker has made it: its album and its id.
     pub(super) async fn upload_video(&self, file: &[u8], as_recorded: bool) -> (String, String) {
-        let album = self.post("/api/albums", json!({})).await.json()["id"]
-            .as_str()
-            .unwrap()
-            .to_string();
-        let begun = self
-            .post(
-                &format!("/api/albums/{album}/uploads"),
-                json!({ "files": [{ "name": "clip.mp4", "size": file.len(), "type": "video/mp4" }], "as_recorded": as_recorded }),
-            )
-            .await;
-        let upload = begun.json()["uploads"][0]["id"]
-            .as_str()
-            .unwrap()
-            .to_string();
-        self.chunk(&upload, file, 0, file.len()).await;
+        let album = self.new_album().await;
+        let batch = json!({
+            "album": album,
+            "files": [{ "name": "clip.mp4", "size": file.len(), "type": "video/mp4" }],
+            "as_recorded": as_recorded,
+        });
+        let begun = self.post("/api/uploads", batch).await.json();
+        let upload = begun["uploads"][0]["id"].as_str().unwrap();
+        self.chunk(upload, file, 0, file.len()).await;
         let finished = self
             .post(&format!("/api/uploads/{upload}/finish"), json!({}))
             .await;
-        assert_eq!(finished.status, StatusCode::OK, "{}", finished.text());
-        let id = finished.json()["image"]["id"].as_str().unwrap().to_string();
+        let id = photo_id(&finished);
         made(self, &id).await;
         (album, id)
     }
 
     /// [`upload`](Self::upload), returning as soon as each file is queued.
     pub(super) async fn upload_queued(&self, files: &[&[u8]]) -> (String, Vec<Reply>) {
-        let album = self
-            .post("/api/albums", json!({ "title": "trip" }))
-            .await
-            .json()["id"]
-            .as_str()
-            .unwrap()
-            .to_string();
-        (album.clone(), self.send_files(&album, files, false).await)
+        let album = self.new_album().await;
+        let sent = self.send_files(Some(&album), files, false).await;
+        (album, sent)
     }
 
-    pub(super) async fn send_files(&self, album: &str, files: &[&[u8]], wait: bool) -> Vec<Reply> {
-        let batch = json!({ "files": files.iter().enumerate().map(|(n, f)| json!({ "name": format!("{n}.jpg"), "size": f.len() })).collect::<Vec<_>>() });
-        let begun = self
-            .post(&format!("/api/albums/{album}/uploads"), batch)
-            .await;
+    /// `files` sent to the library, and to `album` if there is one.
+    pub(super) async fn send_files(
+        &self,
+        album: Option<&str>,
+        files: &[&[u8]],
+        wait: bool,
+    ) -> Vec<Reply> {
+        let names: Vec<String> = (0..files.len()).map(|n| format!("{n}.jpg")).collect();
+        let files: Vec<_> = names
+            .iter()
+            .map(String::as_str)
+            .zip(files.iter().copied())
+            .collect();
+        self.send_named(album, &files, wait).await
+    }
+
+    /// Files by name, and each one's answer once its photo is made, when
+    /// `wait`.
+    pub(super) async fn send_named(
+        &self,
+        album: Option<&str>,
+        files: &[(&str, &[u8])],
+        wait: bool,
+    ) -> Vec<Reply> {
+        let declared: Vec<Value> = files
+            .iter()
+            .map(|(name, file)| json!({ "name": name, "size": file.len() }))
+            .collect();
+        let batch = json!({ "album": album, "files": declared });
+        let begun = self.post("/api/uploads", batch).await;
         assert_eq!(begun.status, StatusCode::OK, "{}", begun.text());
         let mut out = Vec::new();
-        for (file, upload) in files
+        for ((_, file), upload) in files
             .iter()
             .zip(begun.json()["uploads"].as_array().unwrap())
         {
@@ -321,18 +336,43 @@ impl App {
                 let put = self.chunk(id, &file[start..end], start, file.len()).await;
                 assert_eq!(put.status, StatusCode::OK, "{}", put.text());
             }
-            let finished = self
-                .post(&format!("/api/uploads/{id}/finish"), json!({}))
-                .await;
-            // Queued for the worker: most callers want what it made.
-            if let Some(image) = finished.json()["image"]["id"].as_str()
-                && wait
-            {
-                made(self, image).await;
+            out.push(
+                self.post(&format!("/api/uploads/{id}/finish"), json!({}))
+                    .await,
+            );
+        }
+        // Queued for the worker: most callers want what it made, which waits
+        // for every file of a photo.
+        for reply in out.iter().filter(|_| wait) {
+            if let Some(photo) = reply.json()["photo"]["id"].as_str() {
+                made(self, photo).await;
             }
-            out.push(finished);
         }
         out
+    }
+
+    /// The address of `album`'s link, by itself.
+    pub(super) async fn share(&self, album: &str) -> String {
+        let album = self.state.db.album(self.dev.id, album).await;
+        album.unwrap().unwrap().share.expect("a link")
+    }
+
+    /// A new link to photo `photo` by itself, giving nothing but the picture.
+    pub(super) async fn link(&self, photo: &str) -> String {
+        let made = self
+            .post(&format!("/api/photos/{photo}/shares"), json!({}))
+            .await;
+        assert_eq!(made.status, StatusCode::OK, "{}", made.text());
+        made.json()["id"].as_str().unwrap().to_string()
+    }
+
+    pub(super) async fn photo(&self, id: &str) -> Option<crate::db::Photo> {
+        self.state.db.photo(self.dev.id, id).await.unwrap()
+    }
+
+    /// The photos `album` lists, by id, in order.
+    pub(super) async fn listed(&self, album: &str) -> Vec<String> {
+        crate::db::tests::order(&self.state.db, &self.dev, album).await
     }
 
     /// A session for the account `name`, made a user's if it is new.
@@ -364,17 +404,11 @@ pub(super) fn jpeg(w: u32, h: u32) -> Vec<u8> {
     out
 }
 
-/// A JPEG carrying a location in its EXIF, as a phone's does.
+/// A JPEG that says where, when and with what it was taken, as a phone's does:
+/// what [`crate::details::tests::exif`] writes.
 pub(super) fn located_jpeg() -> Vec<u8> {
     let plain = jpeg(64, 48);
-    let mut exif = b"Exif\0\0II*\0\x08\0\0\0\x01\0".to_vec();
-    let text = b"GPS 51.5072N 0.1276W home\0";
-    exif.extend_from_slice(&0x010Eu16.to_le_bytes());
-    exif.extend_from_slice(&2u16.to_le_bytes());
-    exif.extend_from_slice(&(text.len() as u32).to_le_bytes());
-    exif.extend_from_slice(&26u32.to_le_bytes());
-    exif.extend_from_slice(&0u32.to_le_bytes());
-    exif.extend_from_slice(text);
+    let exif = [b"Exif\0\0", crate::details::tests::exif().as_slice()].concat();
     let mut out = vec![0xFF, 0xD8, 0xFF, 0xE1];
     out.extend_from_slice(&((exif.len() + 2) as u16).to_be_bytes());
     out.extend_from_slice(&exif);
@@ -382,17 +416,23 @@ pub(super) fn located_jpeg() -> Vec<u8> {
     out
 }
 
-/// Video `id`'s row once it is no longer processing, waiting up to two
+/// The photo a finished upload answered with.
+pub(super) fn photo_id(reply: &Reply) -> String {
+    assert_eq!(reply.status, StatusCode::OK, "{}", reply.text());
+    reply.json()["photo"]["id"].as_str().unwrap().to_string()
+}
+
+/// Photo `id`'s row once it is no longer processing, waiting up to two
 /// minutes for the worker.
-pub(super) async fn made(app: &App, id: &str) -> crate::db::Image {
-    for _ in 0..1200 {
-        let (image, _) = app.state.db.image(id).await.unwrap().unwrap();
-        if image.status != crate::db::Status::Processing {
-            return image;
+pub(super) async fn made(app: &App, id: &str) -> crate::db::Photo {
+    for _ in 0..12_000 {
+        let photo = app.photo(id).await.unwrap();
+        if photo.status != crate::db::Status::Processing {
+            return photo;
         }
-        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
     }
-    panic!("video {id} was never made");
+    panic!("photo {id} was never made");
 }
 
 impl App {

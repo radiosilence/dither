@@ -6,26 +6,27 @@ use askama_datastar::Html;
 use koan_kit_web as kit;
 use koan_kit_web::wash::Level;
 
-use super::{AppState, assets, paths};
+use super::paths::Copies;
+use super::{AppState, assets};
 use crate::auth::session::Session;
-use crate::db::Image;
+use crate::db::Photo;
 
 /// How much of a picture's colour its page takes: pages here are pictures.
 pub(super) const WASH_LEVEL: Level = Level::Bright;
 
-/// A page's wash, opening on `image`'s colours where they are known, so they
+/// A page's wash, opening on `photo`'s colours where they are known, so they
 /// are there as the page first shows. The kit's script takes it on from there.
-pub(super) fn wash(image: Option<&Image>) -> kit::Wash<'static> {
+pub(super) fn wash(photo: Option<&Photo>, copies: Copies<'_>) -> kit::Wash<'static> {
     let wash = kit::Wash::new().level(WASH_LEVEL);
-    match image.and_then(|i| Some((i, i.wash.as_ref()?))) {
-        Some((i, colours)) => wash.picture(paths::wash(&i.id), colours.data_url(WASH_LEVEL)),
+    match photo.and_then(|p| Some((p, p.wash.as_ref()?))) {
+        Some((p, colours)) => wash.picture(copies.wash(p), colours.data_url(WASH_LEVEL)),
         None => wash,
     }
 }
 
-/// Where the colours of `image`'s wash are, once there are any.
-pub(super) fn wash_url(image: &Image) -> Option<String> {
-    image.wash.as_ref().map(|_| paths::wash(&image.id))
+/// Where the colours of `photo`'s wash are, once there are any.
+pub(super) fn wash_url(photo: &Photo, copies: Copies<'_>) -> Option<String> {
+    photo.wash.as_ref().map(|_| copies.wash(photo))
 }
 
 /// Facts about the server and the person the layout needs on every page.
@@ -44,11 +45,21 @@ impl Shell {
             chunk: crate::upload::CHUNK,
         }
     }
+
+    pub(super) fn max_label(&self) -> String {
+        human(self.max_upload)
+    }
+
+    pub(super) fn max_video_label(&self) -> Option<String> {
+        self.max_video.map(human)
+    }
 }
 
 /// A signed-in page, as its title and the header name it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Name {
+    Library,
+    Trash,
     Albums,
     Album,
     Account,
@@ -74,13 +85,13 @@ impl Frame {
             login: session.username.clone(),
             admin: session.admin(),
             name,
-            wash: wash(None).id("wash"),
+            wash: wash(None, Copies::Library).id("wash"),
         }
     }
 
     /// The page's picture, whose colours are behind it as it first shows.
-    pub(super) fn wash(mut self, image: Option<&Image>) -> Self {
-        self.wash = wash(image).id("wash");
+    pub(super) fn wash(mut self, photo: Option<&Photo>) -> Self {
+        self.wash = wash(photo, Copies::Library).id("wash");
         self
     }
 

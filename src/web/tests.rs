@@ -10,21 +10,16 @@ use tower::ServiceExt;
 use super::fixture::*;
 use super::paths;
 use crate::auth::cookie::SESSION_COOKIE;
-use crate::store::{self, Variant};
 
 mod accounts;
 mod album;
 mod files;
+mod library;
 mod live;
 mod public;
 mod sign;
 mod upload;
 mod video;
-
-fn image_id(reply: &Reply) -> String {
-    assert_eq!(reply.status, StatusCode::OK, "{}", reply.text());
-    reply.json()["image"]["id"].as_str().unwrap().to_string()
-}
 
 fn contains(haystack: &[u8], needle: &[u8]) -> bool {
     haystack.windows(needle.len()).any(|w| w == needle)

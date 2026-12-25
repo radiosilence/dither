@@ -35,9 +35,6 @@ mod run;
 
 pub use probe::Probe;
 
-/// The longer side of a video's display copy, which a video stored with one
-/// plays from.
-pub const PLAY_MAX: u32 = 1920;
 /// The longest side H.264 is kept at: beyond 4K, browsers' decoders give up.
 pub const FULL_MAX: u32 = 4096;
 /// H.264 level 5.2's limits, beyond which hardware decoders refuse a video:
@@ -559,6 +556,46 @@ impl Tools {
             .await?;
         if png.is_empty() {
             return Err("no frame came out".into());
+        }
+        Ok(png)
+    }
+}
+
+impl Tools {
+    /// The picture in `path`, a HEIC or an AVIF, as PNG: put together from its
+    /// tiles, upright, and with its colour profile, all of which ffmpeg does
+    /// of itself.
+    pub async fn still(
+        &self,
+        path: &Path,
+        stop: &watch::Receiver<bool>,
+    ) -> Result<Vec<u8>, String> {
+        let mut args = self.ffmpeg_args();
+        args.extend(self.threads());
+        args.extend(Self::input(Container::Mp4).iter().map(Into::into));
+        args.extend(["-i".into(), file(path)]);
+        args.extend(
+            [
+                "-map_metadata",
+                "-1",
+                "-frames:v",
+                "1",
+                "-f",
+                "image2pipe",
+                "-c:v",
+                "png",
+                "pipe:1",
+            ]
+            .iter()
+            .map(Into::into),
+        );
+        let limit = Duration::from_secs(120);
+        let reads = Sandbox::reading(&[path]);
+        let png = self
+            .run(&self.ffmpeg, args, &reads, limit, stop.clone(), None)
+            .await?;
+        if png.is_empty() {
+            return Err("no picture came out".into());
         }
         Ok(png)
     }

@@ -6,85 +6,52 @@ use super::*;
 async fn nobody_reaches_someone_elses_album() {
     let app = app().await;
     let (album, done) = app.upload(&[&jpeg(40, 30)]).await;
-    let id = image_id(&done[0]);
+    let id = photo_id(&done[0]);
+    let share = app.share(&album).await;
     let bob = app.session("bob").await;
     // Its editor is not bob's: he is sent to the page anyone with its link sees.
     let editor = app.get_as(&format!("/albums/{album}"), &bob).await;
     assert_eq!(editor.status, StatusCode::SEE_OTHER);
-    assert_eq!(
-        editor.header("location"),
-        format!("http://app.test/a/{album}")
-    );
-    assert_eq!(
-        app.get_as(&format!("/images/{id}/view"), &bob).await.status,
-        StatusCode::NOT_FOUND
-    );
-    let edits = [
+    let public = format!("http://app.test/a/{share}");
+    assert_eq!(editor.header("location"), public);
+    for (uri, body) in [
+        (format!("/albums/{album}/meta"), json!({ "title": "mine" })),
+        (format!("/albums/{album}/order"), json!({ "ids": [id] })),
+        (format!("/albums/{album}/cover/{id}"), json!({})),
+        (format!("/albums/{album}/delete"), json!({})),
+        (format!("/albums/{album}/shares"), json!({})),
         (
-            "POST",
-            format!("/albums/{album}/meta"),
-            json!({ "title": "mine" }),
+            format!("/shares/{share}/gives"),
+            json!({ "originals": true }),
         ),
+        (format!("/shares/{share}/end"), json!({})),
         (
-            "POST",
-            format!("/albums/{album}/order"),
-            json!({ "ids": [id] }),
+            "/api/uploads".into(),
+            json!({ "album": album, "files": [{ "name": "x", "size": 1 }] }),
         ),
-        ("POST", format!("/albums/{album}/delete"), json!({})),
-        (
-            "POST",
-            format!("/images/{id}/caption"),
-            json!({ "caption": "mine" }),
-        ),
-        (
-            "POST",
-            format!("/api/albums/{album}/uploads"),
-            json!({ "files": [{ "name": "x", "size": 1 }] }),
-        ),
-    ];
-    for (method, uri, body) in edits {
-        let reply = app.write(method, &uri, body, Some(&bob)).await;
-        assert_eq!(
-            reply.status,
-            StatusCode::NOT_FOUND,
-            "{uri}: {}",
-            reply.text()
-        );
+    ] {
+        let reply = app.write("POST", &uri, body, Some(&bob)).await;
+        let text = reply.text();
+        assert_eq!(reply.status, StatusCode::NOT_FOUND, "{uri}: {text}");
     }
-    let moved = app
-        .submit(
-            "/images/move",
-            &[("ids", id.as_str()), ("to", ""), ("title", "stolen")],
-            Some(&bob),
-        )
-        .await;
-    assert!(moved.text().contains("Moved 0 images."), "{}", moved.text());
-    assert_eq!(app.state.db.images(&album).await.unwrap().len(), 1);
-    let deleted = app
-        .write(
-            "POST",
-            &format!("/images/{id}/delete"),
-            json!({}),
-            Some(&bob),
-        )
-        .await;
-    assert_eq!(deleted.status, StatusCode::OK);
+    let taken = [("ids", id.as_str()), ("to", ""), ("title", "stolen")];
+    let taken = app.submit("/photos/move", &taken, Some(&bob)).await;
+    assert!(taken.text().contains("Added 0 photos."), "{}", taken.text());
+    for uri in [
+        format!("/albums/{album}/remove/{id}"),
+        format!("/photos/{id}/trash"),
+    ] {
+        let reply = app.write("POST", &uri, json!({}), Some(&bob)).await;
+        assert_eq!(reply.status, StatusCode::OK, "{uri}");
+    }
     // Everything is still where it was.
-    assert_eq!(app.get(&format!("/{id}.jpg")).await.status, StatusCode::OK);
-    assert_eq!(
-        app.state.db.album(&album).await.unwrap().unwrap().title,
-        "trip"
-    );
-}
-
-#[tokio::test]
-async fn a_new_album_names_where_its_uploads_go() {
-    let app = app().await;
-    let made = app.write("POST", "/api/albums", json!({}), None).await;
-    assert_eq!(made.status, StatusCode::OK);
-    let answer = made.json();
-    let id = answer["id"].as_str().unwrap();
-    assert_eq!(answer["uploads"], format!("/api/albums/{id}/uploads"));
+    assert_eq!(app.listed(&album).await, std::slice::from_ref(&id));
+    let file = app.get_anonymous(&format!("/a/{share}/{id}.jpg")).await;
+    assert_eq!(file.status, StatusCode::OK);
+    let kept = app.state.db.album(app.dev.id, &album).await.unwrap();
+    assert_eq!(kept.unwrap().title, "trip");
+    let share = app.state.db.share(&share).await.unwrap().unwrap();
+    assert!(!share.metadata && !share.originals);
 }
 
 #[tokio::test]
@@ -98,139 +65,129 @@ async fn making_an_album_leads_to_it() {
 }
 
 #[tokio::test]
-async fn deleting_an_album_deletes_its_files() {
+async fn deleting_an_album_leaves_its_photos_in_the_library() {
     let app = app().await;
     let (album, done) = app.upload(&[&jpeg(40, 30), &jpeg(30, 40)]).await;
-    let ids: Vec<String> = done.iter().map(image_id).collect();
-    assert_eq!(
-        app.get(&format!("/p/{}.jpg", ids[0])).await.status,
-        StatusCode::OK
-    );
+    let ids: Vec<String> = done.iter().map(photo_id).collect();
+    let share = app.share(&album).await;
+    let file = format!("/a/{share}/{}.jpg", ids[0]);
+    assert_eq!(app.get_anonymous(&file).await.status, StatusCode::OK);
     let deleted = app
         .post(&format!("/albums/{album}/delete"), json!({}))
         .await;
     // The page it was asked on is gone, so the browser goes to the albums.
     assert_eq!(deleted.status, StatusCode::SEE_OTHER);
     assert_eq!(deleted.header("location"), "/");
+    // Its links open for nobody, and its photos are where they were.
+    for uri in [&file, &format!("/a/{share}")] {
+        assert_eq!(app.get(uri).await.status, StatusCode::NOT_FOUND);
+    }
+    let library = app.get("/library").await.text();
     for id in &ids {
-        assert_eq!(
-            app.get(&format!("/{id}.jpg")).await.status,
-            StatusCode::NOT_FOUND
-        );
-        for v in [Variant::Original, Variant::Thumb, Variant::Preview] {
-            assert!(
-                app.state
-                    .store
-                    .read(&store::key(v, id))
-                    .await
-                    .unwrap()
-                    .is_none()
-            );
-        }
+        assert!(library.contains(&format!("data-id=\"{id}\"")), "{library}");
+        let mine = app.get(&format!("/photos/{id}/clean.jpg")).await;
+        assert_eq!(mine.status, StatusCode::OK);
     }
 }
 
 #[tokio::test]
-async fn images_reorder_move_and_take_captions() {
+async fn photos_reorder_move_and_take_captions() {
     let app = app().await;
-    let (album, done) = app
-        .upload(&[&jpeg(40, 30), &jpeg(30, 40), &jpeg(20, 20)])
-        .await;
-    let ids: Vec<String> = done.iter().map(image_id).collect();
-    let order = app
-        .post(
-            &format!("/albums/{album}/order"),
-            json!({ "ids": [ids[2], ids[0]] }),
-        )
-        .await;
+    let files = [&jpeg(40, 30)[..], &jpeg(30, 40), &jpeg(20, 20)];
+    let (album, done) = app.upload(&files).await;
+    let ids: Vec<String> = done.iter().map(photo_id).collect();
+    let order = json!({ "ids": [ids[2], ids[0]] });
+    let order = app.post(&format!("/albums/{album}/order"), order).await;
     assert_eq!(order.status, StatusCode::NO_CONTENT);
-    let now: Vec<String> = app
-        .state
-        .db
-        .images(&album)
-        .await
-        .unwrap()
-        .into_iter()
-        .map(|i| i.id)
-        .collect();
-    assert_eq!(now, [ids[2].clone(), ids[0].clone(), ids[1].clone()]);
+    let expected = [&ids[2], &ids[0], &ids[1]].map(Clone::clone);
+    assert_eq!(app.listed(&album).await, expected);
 
-    app.post(
-        &format!("/images/{}/caption", ids[0]),
-        json!({ "caption": "the first one\nwith a second line" }),
-    )
-    .await;
-    let page = app.get(&format!("/a/{album}")).await.text();
-    assert!(page.contains("the first one\nwith a second line"));
-    assert!(
-        page.contains("<meta property=\"og:description\" content=\"the first one\">"),
-        "{page}"
-    );
-
-    let moved = app
-        .submit(
-            "/images/move",
-            &[("ids", ids[1].as_str()), ("to", ""), ("title", "elsewhere")],
-            None,
-        )
+    let caption = json!({ "caption": "the first one\nwith a second line" });
+    app.post(&format!("/photos/{}/caption", ids[0]), caption)
         .await;
-    assert!(moved.text().contains("Moved 1 image."), "{}", moved.text());
-    let to = moved_to(&moved);
-    assert_eq!(
-        app.state.db.album(&to).await.unwrap().unwrap().title,
-        "elsewhere"
-    );
-    assert_eq!(app.state.db.images(&album).await.unwrap().len(), 2);
+    let share = app.share(&album).await;
+    let page = app.get(&format!("/a/{share}")).await.text();
+    assert!(page.contains("the first one\nwith a second line"));
+    let said = "<meta property=\"og:description\" content=\"the first one\">";
+    assert!(page.contains(said), "{page}");
+
+    let to = |album: &str, more: &[(&'static str, &'static str)]| {
+        let mut form = vec![
+            ("ids", ids[1].clone()),
+            ("to", String::new()),
+            ("from", album.to_string()),
+        ];
+        form.extend(more.iter().map(|(k, v)| (*k, v.to_string())));
+        form
+    };
+    // Kept where it is as well, then moved.
+    for (more, says, left) in [
+        (
+            &[("title", "best"), ("keep", "true")][..],
+            "Added 1 photo.",
+            3,
+        ),
+        (&[("title", "elsewhere")][..], "Moved 1 photo.", 2),
+    ] {
+        let form = to(&album, more);
+        let form: Vec<_> = form.iter().map(|(k, v)| (*k, v.as_str())).collect();
+        let moved = app.submit("/photos/move", &form, None).await;
+        assert!(moved.text().contains(says), "{}", moved.text());
+        let made = moved_to(&moved);
+        assert_eq!(app.listed(&made).await, [ids[1].clone()]);
+        let made = app.state.db.album(app.dev.id, &made).await.unwrap();
+        assert_eq!(made.unwrap().title, more[0].1);
+        assert_eq!(app.listed(&album).await.len(), left);
+    }
+    // Taken out of an album, it is in the library and the other albums still.
+    let remove = format!("/albums/{album}/remove/{}", ids[0]);
+    let removed = app.post(&remove, json!({})).await;
+    assert!(removed.text().contains("dither-gone"), "{}", removed.text());
+    assert_eq!(app.listed(&album).await, [ids[2].clone()]);
+    assert!(app.photo(&ids[0]).await.unwrap().trashed_at.is_none());
 }
 
 #[tokio::test]
 async fn the_app_pages_draw_and_carry_their_policy() {
     let app = app().await;
     let (album, done) = app.upload(&[&jpeg(40, 30)]).await;
-    let id = image_id(&done[0]);
-    let library = app.get("/").await;
-    assert_eq!(library.status, StatusCode::OK);
-    assert!(
-        library
-            .text()
-            .contains(&format!("href=\"/albums/{album}\""))
-    );
-    let csp = library.header("content-security-policy");
+    let id = photo_id(&done[0]);
+    let share = app.share(&album).await;
+    let albums = app.get("/").await;
+    assert_eq!(albums.status, StatusCode::OK);
+    let link = format!("href=\"/albums/{album}\"");
+    assert!(albums.text().contains(&link));
+    let csp = albums.header("content-security-policy");
     assert!(
         csp.contains("frame-ancestors 'none'") && !csp.contains("unsafe-inline"),
         "{csp}"
     );
-    assert_eq!(library.header("x-frame-options"), "DENY");
+    assert_eq!(albums.header("x-frame-options"), "DENY");
 
-    let page = app.get(&format!("/albums/{album}")).await;
-    assert!(page.text().contains(&format!("data-id=\"{id}\"")));
+    let page = app.get(&format!("/albums/{album}")).await.text();
+    assert!(page.contains(&format!("data-id=\"{id}\"")));
+    assert!(page.contains(&format!("http://app.test/a/{share}")));
     // The signed-in pages say what they run; the public ones do not.
     let version = format!("dïther {}", env!("CARGO_PKG_VERSION"));
-    assert!(page.text().contains(&version));
-    assert!(
-        !app.get(&format!("/a/{album}"))
-            .await
-            .text()
-            .contains(&version)
-    );
-    assert!(page.text().contains(&format!("http://app.test/a/{album}")));
+    assert!(page.contains(&version));
+    let public = app.get(&format!("/a/{share}")).await.text();
+    assert!(!public.contains(&version));
 
-    let viewer = app.get(&format!("/images/{id}/view")).await;
-    let html = viewer.text();
+    let viewer = format!("/photos/{id}/view?album={album}");
+    let html = app.get(&viewer).await.text();
     assert!(html.contains("id=\"viewer-body\""));
-    // Each image's caption is its own element, so the next image's does not
+    // Each photo's caption is its own element, so the next one's does not
     // inherit what was typed into this one's.
     assert!(html.contains(&format!("id=\"caption-{id}\"")), "{html}");
-    assert!(
-        html.contains(&format!("[img]http://app.test/{id}.jpg[/img]")),
-        "{html}"
-    );
+    let snippet = format!("[img]http://app.test/a/{share}/{id}.jpg[/img]");
+    assert!(html.contains(&snippet), "{html}");
 }
 
 #[tokio::test]
 async fn an_albums_app_address_sends_anyone_but_its_owner_to_its_link() {
     let app = app().await;
     let (album, _) = app.upload(&[&jpeg(64, 48)]).await;
+    let share = app.share(&album).await;
     // Its owner gets the editor.
     let own = app.get(&format!("/albums/{album}")).await;
     assert_eq!(own.status, StatusCode::OK);
@@ -241,7 +198,7 @@ async fn an_albums_app_address_sends_anyone_but_its_owner_to_its_link() {
     assert_eq!(other.status, StatusCode::SEE_OTHER);
     assert_eq!(
         other.header("location"),
-        format!("http://app.test/a/{album}")
+        format!("http://app.test/a/{share}")
     );
     // Not the app's own requests, which a redirect would swap a page into.
     let fetched = app
@@ -287,10 +244,10 @@ async fn an_albums_app_address_sends_anyone_but_its_owner_to_its_link() {
 /// The album page's selection sends the boxes ticked as its form's `ids`
 /// fields: the cover takes one, and delete every one.
 #[tokio::test]
-async fn the_selection_sends_the_images_ticked() {
+async fn the_selection_sends_the_photos_ticked() {
     let app = app().await;
     let (album, done) = app.upload(&[&jpeg(40, 30), &jpeg(30, 40)]).await;
-    let (a, b) = (image_id(&done[0]), image_id(&done[1]));
+    let (a, b) = (photo_id(&done[0]), photo_id(&done[1]));
     // A reload restores no ticks behind the script's back.
     let page = app.get(&format!("/albums/{album}")).await.text();
     let at = page.find("data-kit-selection").unwrap();
@@ -298,49 +255,42 @@ async fn the_selection_sends_the_images_ticked() {
     let form = &form[..form.find('>').unwrap()];
     assert!(form.contains("autocomplete=\"off\""), "{form}");
     let cover = format!("/albums/{album}/cover");
-    let two = app
-        .submit(&cover, &[("ids", a.as_str()), ("ids", b.as_str())], None)
-        .await;
+    let both = [("ids", a.as_str()), ("ids", b.as_str())];
+    let two = app.submit(&cover, &both, None).await;
     assert!(two.text().contains("data: status 400"), "{}", two.text());
-    let one = app.submit(&cover, &[("ids", b.as_str())], None).await;
+    let one = app.submit(&cover, &both[1..], None).await;
     assert_eq!(one.status, StatusCode::OK, "{}", one.text());
     assert!(one.text().contains("dither-done"), "the choice ends");
-    assert_eq!(
-        app.state.db.album(&album).await.unwrap().unwrap().cover,
-        Some(b.clone())
-    );
-    let deleted = app
-        .submit(
-            "/images/delete",
-            &[("ids", a.as_str()), ("ids", b.as_str())],
-            None,
-        )
-        .await;
-    assert_eq!(deleted.status, StatusCode::OK);
+    let now = app.state.db.album(app.dev.id, &album).await.unwrap();
+    assert_eq!(now.unwrap().cover, Some(b.clone()));
+    let removed = format!("/albums/{album}/remove");
+    let removed = app.submit(&removed, &both[..1], None).await;
+    assert!(removed.text().contains("dither-done"), "the choice ends");
+    assert_eq!(app.listed(&album).await, std::slice::from_ref(&b));
+    let deleted = app.submit("/photos/trash", &both, None).await;
     assert!(deleted.text().contains("dither-done"), "the choice ends");
-    assert!(app.state.db.images(&album).await.unwrap().is_empty());
+    assert!(app.listed(&album).await.is_empty());
+    let trash = app.get("/trash").await.text();
+    assert!(trash.contains(&a) && trash.contains(&b), "{trash}");
 }
 
 #[tokio::test]
 async fn a_picture_effect_is_reversible_and_leaves_the_file_alone() {
     let app = app().await;
     let (album, done) = app.upload(&[&jpeg(60, 40)]).await;
-    let id = image_id(&done[0]);
+    let id = photo_id(&done[0]);
     let url = paths::effect(&id);
-    let file = paths::original(&id, "jpg");
+    let share = app.share(&album).await;
+    let file = format!("/a/{share}/{id}.jpg");
     let original = app.get_anonymous(&file).await;
     assert_eq!(original.status, StatusCode::OK);
     assert_eq!(
         app.post(&url, json!({"effect":"unknown"})).await.status,
         StatusCode::BAD_REQUEST
     );
-    assert!(
-        !app.state
-            .db
-            .set_effect("bob", &id, Effect::Paper, Some(6), None)
-            .await
-            .unwrap()
-    );
+    let bob = app.session("bob").await;
+    let theirs = app.write("POST", &url, json!({"effect":"st"}), Some(&bob));
+    assert_eq!(theirs.await.status, StatusCode::NOT_FOUND);
     for size in [1, 17] {
         assert_eq!(
             app.post(&url, json!({"effect":"st","dot_size":size}))
@@ -373,7 +323,7 @@ async fn a_picture_effect_is_reversible_and_leaves_the_file_alone() {
             .status,
         StatusCode::NO_CONTENT
     );
-    let viewer = app.get(&format!("/images/{id}/view")).await.text();
+    let viewer = app.get(&format!("/photos/{id}/view")).await.text();
     for &preset in Effect::ALL.iter().rev() {
         assert_eq!(
             app.post(&url, json!({"effect":preset})).await.status,
@@ -385,7 +335,10 @@ async fn a_picture_effect_is_reversible_and_leaves_the_file_alone() {
             "{preset}"
         );
         let filtered = preset != Effect::Original;
-        for page in [paths::public_album(&album), paths::image_page(&id)] {
+        for page in [
+            paths::shared_album(&share),
+            paths::shared_in_album(&share, &id),
+        ] {
             let shown = app.get_anonymous(&page).await;
             assert_eq!(
                 shown

@@ -1,6 +1,6 @@
 //! Every page, whole, in place and sent again, and every region a page reads, drawn with markup-shaped text in every field a person controls: an
-//! album's title and description, an image's caption and the name it was
-//! uploaded under, and a username. Each answer must carry that text escaped
+//! album's title and description, a photo's caption, the name it was uploaded
+//! under and what its file says of the camera, and a username. Each answer must carry that text escaped
 //! exactly once, and no markup of the templates' own may come out escaped:
 //! that is a fragment spliced in as text, which shows a page of raw HTML.
 //!
@@ -13,17 +13,24 @@ use axum::body::Body;
 use axum::http::{Request, StatusCode, header};
 use serde_json::json;
 
-use super::fixture::{App, app, jpeg, made};
+use super::fixture::{App, app, jpeg, photo_id};
 use super::page::account::Account;
 use super::page::accounts::Accounts;
+use super::page::album::Album;
 use super::page::album::actions::Cover;
-use super::page::album::{Album, mover, viewer};
 use super::page::albums::Albums;
+use super::page::library::Library;
+use super::page::trash::Trash;
+use super::page::{mover, photo, share};
 use super::paths;
 use crate::auth::cookie::SESSION_COOKIE;
+use crate::db::Target;
+use crate::details::tests::{Value, block};
 
 /// Text shaped like markup, with every character escaping changes.
 const HOSTILE: &str = r#"<em>hostile "q" & 'x'</em>"#;
+/// A camera's name, which a file says and nobody has to have typed.
+const CAMERA: &str = r#"<u>camera</u> & "co" 'x'"#;
 /// A username shaped like markup: one may hold anything but spaces.
 const NAME: &str = r#"<b>who</b>"&'"#;
 /// The account an admin makes on the accounts page.
@@ -59,7 +66,7 @@ async fn reopened(app: &App, uri: &str, cookie: &str) -> (StatusCode, String) {
 /// `answer` without the value of the viewer's HTML snippet. The snippet is
 /// markup shown as text, to be pasted into another page, so the caption in
 /// its `alt` is escaped as the snippet's attribute and again as the copy
-/// field's: twice, by right. `viewer::tests` checks the snippet itself.
+/// field's: twice, by right. `photo::tests` checks the snippet itself.
 fn without_html_snippet(answer: &str) -> String {
     let Some(name) = answer.find(r#"name="html""#) else {
         return answer.to_string();
@@ -71,6 +78,33 @@ fn without_html_snippet(answer: &str) -> String {
     format!("{}{}", &answer[..start], &answer[end..])
 }
 
+/// A photo whose file says markup of its camera and lens.
+fn hostile_jpeg() -> Vec<u8> {
+    let camera = [(0x0110, Value::Text(CAMERA))];
+    let lens = [(0xa434, Value::Text(CAMERA))];
+    let exif = [b"Exif\0\0", block(true, &camera, &lens, &[]).as_slice()].concat();
+    let length = (exif.len() as u16 + 2).to_be_bytes();
+    let plain = jpeg(40, 30);
+    [b"\xff\xd8\xff\xe1", &length[..], &exif, &plain[2..]].concat()
+}
+
+impl App {
+    /// One file sent by whoever `cookie` is, once its photo is made: the
+    /// photo.
+    async fn send_as(&self, cookie: &str, album: Option<&str>, name: &str, file: &[u8]) -> String {
+        let done = self.send_named(album, &[(name, file)], false).await;
+        let id = photo_id(&done[0]);
+        for _ in 0..3000 {
+            let uri = paths::api_photo(&id);
+            if self.get_as(&uri, cookie).await.json()["photo"]["status"] == "ready" {
+                return id;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        panic!("{name} was never made");
+    }
+}
+
 #[tokio::test]
 async fn markup_from_people_is_escaped_once_everywhere() {
     let mut app = app().await;
@@ -79,41 +113,30 @@ async fn markup_from_people_is_escaped_once_everywhere() {
     let owner = app.session(NAME).await;
     app.cookie = owner.clone();
 
-    let album = app.post("/api/albums", json!({ "title": "" })).await.json()["id"]
-        .as_str()
-        .unwrap()
-        .to_string();
-    let file = jpeg(40, 30);
-    let begun = app
-        .post(
-            &format!("/api/albums/{album}/uploads"),
-            json!({ "files": [{ "name": format!("{HOSTILE}.jpg"), "size": file.len() }] }),
-        )
+    let album = app.new_album().await;
+    let name = format!("{HOSTILE}.jpg");
+    let photo = app
+        .send_as(&owner, Some(&album), &name, &hostile_jpeg())
         .await;
-    let upload = begun.json()["uploads"][0]["id"]
-        .as_str()
-        .unwrap()
-        .to_string();
-    app.chunk(&upload, &file, 0, file.len()).await;
-    let finished = app
-        .post(&format!("/api/uploads/{upload}/finish"), json!({}))
-        .await;
-    let image = finished.json()["image"]["id"].as_str().unwrap().to_string();
-    made(&app, &image).await;
     for (uri, body) in [
         (
             paths::album_meta(&album),
             json!({ "title": HOSTILE, "description": HOSTILE }),
         ),
-        (paths::caption(&image), json!({ "caption": HOSTILE })),
+        (paths::caption(&photo), json!({ "caption": HOSTILE })),
     ] {
         let edited = app.post(&uri, body).await;
         assert!(edited.status.is_success(), "{uri}: {}", edited.status);
     }
+    let binned = app.send_as(&owner, None, &name, &jpeg(20, 20)).await;
+    app.post(&paths::caption(&binned), json!({ "caption": HOSTILE }))
+        .await;
+    app.post("/api/photos/trash", json!({ "ids": [binned] }))
+        .await;
     // A second album, for the move dialog to offer.
     app.post("/api/albums", json!({ "title": HOSTILE })).await;
 
-    let guard = Guard::new(&[HOSTILE, NAME, INVITED])
+    let guard = Guard::new(&[HOSTILE, CAMERA, NAME, INVITED])
         .templates(concat!(env!("CARGO_MANIFEST_DIR"), "/templates"))
         .expect("templates/")
         // The kit's components write these.
@@ -141,10 +164,13 @@ async fn markup_from_people_is_escaped_once_everywhere() {
         Accounts::at().to_string(),
     );
     let album_page = Album::at(&album).to_string();
+    let (library, trash) = (Library::at().to_string(), Trash::at().to_string());
     // Each signed-in page, as whom, and what it must show.
-    let pages: [(&str, &str, &[&str]); 4] = [
+    let pages: [(&str, &str, &[&str]); 6] = [
         (&albums_page, &owner, &[HOSTILE, NAME]),
         (&album_page, &owner, &[HOSTILE, NAME]),
+        (&library, &owner, &[HOSTILE, NAME]),
+        (&trash, &owner, &[HOSTILE, NAME]),
         (&account_page, &owner, &[NAME]),
         (&accounts_page, &admin, &[NAME]),
     ];
@@ -159,7 +185,7 @@ async fn markup_from_people_is_escaped_once_everywhere() {
             );
         }
     }
-    for uri in [&albums_page, &album_page] {
+    for uri in [&albums_page, &album_page, &library, &trash] {
         let (status, text) = reopened(&app, uri, &owner).await;
         check(
             &format!("{uri} (sent again)"),
@@ -168,20 +194,36 @@ async fn markup_from_people_is_escaped_once_everywhere() {
             &[HOSTILE, NAME],
         );
     }
-    // The regions the album page reads.
+    // The regions those pages read.
     let regions = [
-        (viewer::Open::at(&image).to_string(), &[HOSTILE][..]),
+        (photo::Open::at(&photo).to_string(), &[HOSTILE, CAMERA][..]),
         (
-            mover::Choose::at(&album).ids(&image).to_string(),
-            &[HOSTILE][..],
+            photo::Open::at(&photo).album(&album).to_string(),
+            &[HOSTILE, CAMERA],
+        ),
+        (
+            mover::Choose::at().ids(&photo).from(&album).to_string(),
+            &[HOSTILE],
         ),
     ];
     for (uri, shows) in regions {
         let (status, text) = get(&app, &uri, &owner, true).await;
         check(&uri, status, &text, shows);
     }
-    // What anyone with the link sees.
-    for uri in [paths::public_album(&album), paths::image_page(&image)] {
+    // What anyone with a link sees, of a photo given with its files' names.
+    let db = &app.state.db;
+    let who = db.account_named(NAME).await.unwrap().unwrap().id;
+    let listed = db.album(who, &album).await.unwrap().unwrap().share.unwrap();
+    let target = Target::Photo(photo.clone());
+    let link = db.create_share(who, target, true, true).await;
+    let link = link.unwrap().unwrap().id;
+    let gives = db.edit_share(who, &listed, Some(true), Some(true)).await;
+    assert!(gives.unwrap().is_some());
+    for uri in [
+        paths::shared_album(&listed),
+        paths::shared_in_album(&listed, &photo),
+        paths::shared_photo(&link),
+    ] {
         let (status, text) = get(&app, &uri, "", false).await;
         check(&uri, status, &text, &[HOSTILE]);
     }
@@ -195,7 +237,7 @@ async fn markup_from_people_is_escaped_once_everywhere() {
         .await;
     check("making an account", made.status, &made.text(), &[INVITED]);
     let covered = app
-        .submit(&Cover::at(&album, &image).to_string(), &[], Some(&owner))
+        .submit(&Cover::at(&album, &photo).to_string(), &[], Some(&owner))
         .await;
     check(
         "setting the cover",
@@ -203,14 +245,18 @@ async fn markup_from_people_is_escaped_once_everywhere() {
         &covered.text(),
         &[HOSTILE],
     );
+    // The links drawn again, with a photo's name and caption in them.
+    let shared = share::SharePhoto::at(&photo).to_string();
+    let shared = app.submit(&shared, &[], Some(&owner)).await;
+    check("sharing a photo", shared.status, &shared.text(), &[HOSTILE]);
     let moved = app
         .submit(
             &mover::Move::at().to_string(),
-            &[("ids", image.as_str()), ("to", ""), ("title", HOSTILE)],
+            &[("ids", photo.as_str()), ("to", ""), ("title", HOSTILE)],
             Some(&owner),
         )
         .await;
-    check("moving an image", moved.status, &moved.text(), &[]);
+    check("moving a photo", moved.status, &moved.text(), &[]);
     // Joining: the page, and one refused, which names the invited account.
     let (status, page) = get(&app, paths::JOIN, "", false).await;
     check(paths::JOIN, status, &page, &[]);

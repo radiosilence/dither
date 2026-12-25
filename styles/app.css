@@ -158,6 +158,15 @@
     @apply mt-6 mb-2 flex min-h-10 items-center gap-3;
   }
 
+  /* The library's photos, a day at a time. */
+  .days {
+    @apply grid gap-6;
+  }
+
+  .days h2 {
+    @apply mt-0 mb-2 text-meta text-muted tabular-nums;
+  }
+
   .tiles {
     @apply grid grid-cols-3 gap-[3px] wide:grid-cols-[repeat(auto-fill,minmax(168px,1fr))] wide:gap-1;
   }
@@ -168,7 +177,7 @@
     touch-action: manipulation;
   }
 
-  /* The whole tile opens the image; its box sits over it, after it. */
+  /* The whole tile opens the photo; its box sits over it, after it. */
   .tile-open {
     @apply absolute inset-0 block size-full cursor-pointer border-0 bg-transparent p-0 normal-case hover:bg-transparent;
   }

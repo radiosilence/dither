@@ -1,11 +1,13 @@
-//! dither: an image host. Albums of images with captions, behind the estate's
-//! sign-in, shared by unlisted links that preview anywhere a link can.
+//! dither: a photo library and image host. Photos and videos kept as they came, behind a sign-in, and albums of them
+//! shared by unlisted links that preview anywhere a link can.
 
 mod auth;
 mod config;
 mod db;
+mod details;
 mod disk;
 mod error;
+mod format;
 mod hex;
 mod i18n;
 mod id;
@@ -14,6 +16,7 @@ mod markdown;
 mod media;
 mod metrics;
 mod mp4;
+mod raw;
 mod sandbox;
 mod sanitize;
 mod snapshot;
@@ -48,9 +51,9 @@ async fn main() -> anyhow::Result<()> {
     let mut args = std::env::args().skip(1);
     match args.next().as_deref() {
         None | Some("serve") => serve().await,
-        // Make uploads' copies, for a `serve` reached at QUEUE_URL.
+        // Make photos' pictures, for a `serve` reached at QUEUE_URL.
         Some("worker") => worker::run(&Config::for_worker()?).await,
-        // Move every image and the database from one store to another: how a
+        // Move every file and the database from one store to another: how a
         // disk store becomes a bucket. Safe to repeat; it resumes.
         Some("copy-store") => {
             let (Some(from), Some(to)) = (args.next(), args.next()) else {
@@ -106,7 +109,6 @@ async fn serve() -> anyhow::Result<()> {
         .context("restoring the database")?;
     let db = Db::open(&db_path).await.context("opening the database")?;
     let jobs = Arc::new(jobs::Hub::new(db.clone(), store.clone(), &config)?);
-    jobs.adopt(&config.state_dir);
     {
         let listener = tokio::net::TcpListener::bind(&config.worker_addr)
             .await
@@ -199,10 +201,10 @@ async fn serve() -> anyhow::Result<()> {
         let router = Router::new().route(
             "/metrics",
             get(move || async move {
-                let (albums, images, bytes) = state.db.totals().await.unwrap_or_default();
+                let (albums, photos, bytes) = state.db.totals().await.unwrap_or_default();
                 metrics::render(&metrics::Totals {
                     albums,
-                    images,
+                    photos,
                     bytes,
                     free: store::disk(&state.config.state_dir).map(|(free, _)| free),
                 })

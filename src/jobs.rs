@@ -1,16 +1,16 @@
 //! The processing queue, as the web process keeps it, and what it and a
 //! worker say to each other.
 //!
-//! An upload that finishes is a job: its image's row, added as processing,
-//! and its file moved to `STATE_DIR/jobs/<id>`. Workers (`dither worker`,
-//! `worker.rs`) may run anywhere: beside the web process, or on other
-//! machines. They reach the web process over its worker API
-//! (`web::work`) and nothing else, so the database and the store have one
+//! A file that arrives is kept, and its photo has a job: a row in `jobs`, to
+//! read what the photo's files say and make the pictures shown of it.
+//! Workers (`dither worker`, `worker.rs`) may run anywhere: beside the web
+//! process, or on other machines. They reach the web process over its worker
+//! API (`web::work`) and nothing else, so the database and the store have one
 //! owner, and any number of workers pull from one queue.
 //!
 //! A worker asks for a job and is held until one is waiting. Its claim is a
 //! lease on the row, renewed while it works; a worker that stops renewing
-//! loses the job to the next to ask. It fetches the upload, reports its
+//! loses the job to the next to ask. It fetches the files, reports its
 //! progress (each report renews the lease, and is answered with whether to
 //! carry on), sends what it made, and says how the job ended, which the web
 //! process records: made, refused, failed for good, or put back for later.
@@ -24,8 +24,9 @@ use std::time::{Duration, Instant};
 
 use tokio::sync::{Notify, broadcast};
 
-use crate::db::{Db, Made};
-use crate::store::{self, Store};
+use crate::db::{Db, Held, Made};
+use crate::details::Details;
+use crate::store::{self, RECIPE, Store};
 use crate::topics::Topic;
 
 /// Why a job failed, as its row records it: keys the pages word.
@@ -78,21 +79,6 @@ impl Failure {
         }
     }
 
-    /// The words the API gives for it, which the pages word through gettext
-    /// instead (`templates/macros.html`).
-    pub fn reason(self) -> &'static str {
-        match self {
-            Failure::Unreadable => {
-                "it can't be read: it may be damaged, or of a kind this server doesn't take"
-            }
-            Failure::TooLong => "it's longer than this server takes",
-            Failure::TooLarge => "it's larger than this server takes",
-            Failure::Unsupported => "this server can't process videos",
-            Failure::Unattended => "the server had nothing running to process it; try again later",
-            Failure::Other => "it couldn't be processed",
-        }
-    }
-
     /// The file was at fault, rather than this side.
     pub fn refused(self) -> bool {
         !matches!(self, Failure::Other | Failure::Unattended)
@@ -137,18 +123,6 @@ pub fn work(state_dir: &Path, id: &str) -> PathBuf {
     dir(state_dir).join(format!("{id}.work"))
 }
 
-/// Job `id`'s upload in the store, until the job ends. Ids are checked by
-/// [`crate::id`] or made by it.
-pub fn upload(id: &str) -> object_store::path::Path {
-    object_store::path::Path::from(format!("upload/{id}"))
-}
-
-/// Where job `id`'s file waits for a worker: a TIFF where it is kept once the
-/// job ends, so it is never moved, and any other at [`upload`].
-pub fn queued(id: &str, tiff: bool) -> object_store::path::Path {
-    if tiff { store::tiff(id) } else { upload(id) }
-}
-
 /// Where worker `name` puts job `id`'s copy of `variant` before it is moved
 /// into place.
 fn aside(id: &str, name: &str, variant: store::Variant) -> object_store::path::Path {
@@ -164,29 +138,43 @@ const SIGNED: Duration = Duration::from_secs(3600);
 pub struct Job {
     pub id: String,
     pub video: bool,
-    /// The upload's length.
-    pub bytes: u64,
     /// A video to keep as recorded rather than convert.
     pub as_recorded: bool,
     /// The web process's limits, which a worker holds the job to.
     pub max_pixels: u64,
     pub max_seconds: u64,
-    /// A signed URL to fetch the upload from the store directly; without
-    /// one, the worker API serves it.
+    /// The file to make the photo's pictures of.
+    pub shown: String,
+    /// All of the photo's, each read for what it says.
+    pub files: Vec<Source>,
+}
+
+/// A file a worker reads.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Source {
+    pub id: String,
+    pub format: crate::format::Format,
+    pub bytes: u64,
+    /// A signed URL to fetch it from the store directly; without one, the
+    /// worker API serves it.
     #[serde(default)]
-    pub source: Option<String>,
+    pub url: Option<String>,
 }
 
 /// How a job ended, as its worker says.
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(tag = "outcome", rename_all = "snake_case")]
 pub enum Outcome {
-    /// Made, and its copies sent. Its original's length and SHA-256 are what
-    /// the web process stored, not what the worker says.
+    /// Made, and its copies sent.
     Made { made: Made },
     /// The file is at fault: failed at once, with a `FAILED_*` key and what
-    /// to log.
-    Refused { key: String, detail: String },
+    /// to log. What its files say of it may be known all the same.
+    Refused {
+        key: String,
+        detail: String,
+        #[serde(default)]
+        details: Box<Details>,
+    },
     /// Something on the worker's side failed: tried again later, up to a
     /// point.
     Failed { why: String },
@@ -221,8 +209,8 @@ pub enum Placed {
 /// A job's progress, for the app's feed.
 #[derive(Debug, Clone)]
 pub struct Tick {
-    pub owner: Arc<str>,
-    pub id: String,
+    pub library: Arc<str>,
+    pub photo: String,
     /// Thousandths.
     pub done: u16,
 }
@@ -235,12 +223,10 @@ struct Seen {
     videos: bool,
 }
 
-/// The last word of a job's progress: how far along, when it came, and
-/// whose job it is.
+/// The last word of a photo's progress: how far along, and when it came.
 struct Report {
     done: u16,
     at: Instant,
-    owner: Arc<str>,
 }
 
 /// The web process's side of the queue.
@@ -249,16 +235,13 @@ pub struct Hub {
     store: Store,
     max_pixels: u64,
     max_seconds: u64,
-    /// The last word of each job's progress.
+    /// The last word of each photo's progress.
     progress: parking_lot::Mutex<HashMap<String, Report>>,
     ticks: broadcast::Sender<Tick>,
-    /// Each job as it ends: its id, and whether it was made.
+    /// Each photo as its job ends, and whether it was made.
     ended: broadcast::Sender<(String, bool)>,
     /// Workers waiting for a job hear one may be.
     waiting: Notify,
-    /// Whether uploads an earlier version left are in the store yet: no job
-    /// is handed out until they are.
-    adopted: tokio::sync::watch::Sender<bool>,
     /// Each worker heard from: when, and what it makes.
     workers: parking_lot::Mutex<HashMap<String, Seen>>,
     /// When a worker that makes pictures, and one that makes videos, was last
@@ -285,7 +268,6 @@ impl Hub {
             ticks: broadcast::channel(1024).0,
             ended: broadcast::channel(1024).0,
             waiting: Notify::new(),
-            adopted: tokio::sync::watch::Sender::new(true),
             workers: Default::default(),
             attended: parking_lot::Mutex::new([Instant::now(); 2]),
         })
@@ -349,8 +331,8 @@ impl Hub {
         alive.is_empty() || alive.iter().any(|seen| seen.videos)
     }
 
-    /// Wait up to `limit` for job `id` to end: whether it was made, or `None`
-    /// when it has not ended by then. Ask before the job can end, as
+    /// Wait up to `limit` for photo `id`'s job to end: whether it was made, or
+    /// `None` when it has not ended by then. Ask before the job can end, as
     /// [`ends`](Self::ends) does.
     pub async fn ended(
         mut ends: broadcast::Receiver<(String, bool)>,
@@ -389,13 +371,6 @@ impl Hub {
     ) -> crate::db::Result<Option<Job>> {
         self.heard(name, Some((want.makes_pictures, want.makes_videos)));
         let deadline = tokio::time::Instant::now() + limit;
-        let mut adopted = self.adopted.subscribe();
-        if tokio::time::timeout_at(deadline, adopted.wait_for(|done| *done))
-            .await
-            .is_err()
-        {
-            return Ok(None);
-        }
         loop {
             // Listening before looking, so a job queued in between is heard.
             let waiting = self.waiting.notified();
@@ -411,47 +386,49 @@ impl Hub {
                 let Some(claimed) = self.db.claim(name, video, until(), &want.making).await? else {
                     continue;
                 };
-                let image = claimed.image;
-                // A job that has killed workers before is not tried again.
-                if image.attempts > ATTEMPTS {
+                // One that has killed workers before is not tried again, and
+                // one with nothing but a sidecar shows nothing.
+                let refused = if claimed.attempts > ATTEMPTS {
+                    let detail = format!("claimed {} times without ending", claimed.attempts - 1);
+                    Some((FAILED, detail))
+                } else if claimed.file.is_empty() {
+                    Some((FAILED_UNREADABLE, "none of its files is a picture".into()))
+                } else {
+                    None
+                };
+                if let Some((key, detail)) = refused {
                     again = true;
-                    let detail = format!("claimed {} times without ending", image.attempts - 1);
-                    self.end(
-                        name,
-                        &image.id,
-                        Outcome::Refused {
-                            key: FAILED.into(),
-                            detail,
-                        },
-                        0,
-                    )
-                    .await?;
+                    let refused = Outcome::Refused {
+                        key: key.into(),
+                        detail,
+                        details: Box::default(),
+                    };
+                    self.end(name, &claimed.id, refused, 0).await?;
                     continue;
                 }
-                self.started(&claimed.owner, &image.id);
-                // The upload's length is its object's: the row's becomes
-                // the original's once a worker has stored one.
-                let bytes = match self.store.size(&queued(&image.id, image.tiff())).await {
-                    Ok(Some(size)) => size,
-                    _ => image.bytes,
-                };
-                let source = self
-                    .store
-                    .sign(
-                        axum::http::Method::GET,
-                        &queued(&image.id, image.tiff()),
-                        SIGNED,
-                    )
-                    .await
-                    .map(String::from);
+                self.moved(&claimed.library, &claimed.photo, 0);
+                let mut files = Vec::with_capacity(claimed.files.len());
+                for file in claimed.files {
+                    let url = self
+                        .store
+                        .sign(axum::http::Method::GET, &store::file(&file.id), SIGNED)
+                        .await
+                        .map(String::from);
+                    files.push(Source {
+                        id: file.id,
+                        format: file.format,
+                        bytes: file.bytes,
+                        url,
+                    });
+                }
                 return Ok(Some(Job {
-                    source,
-                    video: image.is_video(),
-                    bytes,
-                    as_recorded: image.as_recorded,
+                    id: claimed.id,
+                    video,
+                    as_recorded: claimed.as_recorded,
                     max_pixels: self.max_pixels,
                     max_seconds: self.max_seconds,
-                    id: image.id,
+                    shown: claimed.file,
+                    files,
                 }));
             }
             if again {
@@ -465,70 +442,47 @@ impl Hub {
         }
     }
 
-    /// Job `id` of `owner`'s is being made, from nothing so far.
-    fn started(&self, owner: &str, id: &str) {
-        let owner: Arc<str> = owner.into();
-        self.progress.lock().insert(
-            id.to_string(),
-            Report {
-                done: 0,
-                at: Instant::now(),
-                owner: owner.clone(),
-            },
-        );
-        self.moved(owner, id, 0);
+    /// Photo `photo` of `library` is `done` thousandths made: tells the pages
+    /// that show it, and the app's feed.
+    fn moved(&self, library: &str, photo: &str, done: u16) {
+        {
+            let mut progress = self.progress.lock();
+            // What no word has come of for a while (a worker stopped
+            // mid-job) goes.
+            progress.retain(|_, r| r.at.elapsed() < STALE);
+            let at = Instant::now();
+            progress.insert(photo.to_string(), Report { done, at });
+        }
+        self.say(library, photo, done);
     }
 
-    /// Job `id` of `owner`'s is `done` thousandths made: tells the pages that
-    /// show it, and the app's feed.
-    fn moved(&self, owner: Arc<str>, id: &str, done: u16) {
-        let id = id.to_string();
-        self.db.topics().changed([Topic::Progress(id.clone())]);
-        let _ = self.ticks.send(Tick { owner, id, done });
+    fn say(&self, library: &str, photo: &str, done: u16) {
+        self.db
+            .topics()
+            .changed([Topic::Progress(photo.to_string())]);
+        let _ = self.ticks.send(Tick {
+            library: library.into(),
+            photo: photo.into(),
+            done,
+        });
     }
 
     /// Worker `name` still makes job `id`: its lease renewed, and `done`
-    /// thousandths of it made, if it says. False when the job is no longer
+    /// thousandths of it made, if it says. `None` when the job is no longer
     /// its own (deleted, or taken by another after its lease lapsed), and it
     /// should stop.
-    pub async fn renew(&self, name: &str, id: &str, done: Option<u16>) -> crate::db::Result<bool> {
+    pub async fn renew(
+        &self,
+        name: &str,
+        id: &str,
+        done: Option<u16>,
+    ) -> crate::db::Result<Option<Held>> {
         self.heard(name, None);
-        if !self.db.renew(name, id, until()).await? {
-            return Ok(false);
+        let held = self.db.renew(name, id, until()).await?;
+        if let (Some(held), Some(done)) = (&held, done) {
+            self.moved(&held.library, &held.photo, done);
         }
-        if let Some(done) = done {
-            // Whose it is was noted when it was claimed, unless the web
-            // process has started again since.
-            let known = self.progress.lock().get(id).map(|r| r.owner.clone());
-            let owner = match known {
-                Some(owner) => owner,
-                None => match self.db.image(id).await? {
-                    Some((_, album)) => album.owner.into(),
-                    None => return Ok(false),
-                },
-            };
-            {
-                let mut progress = self.progress.lock();
-                // What no word has come of for a while (a worker stopped
-                // mid-job) goes.
-                progress.retain(|_, r| r.at.elapsed() < STALE);
-                progress.insert(
-                    id.to_string(),
-                    Report {
-                        done,
-                        at: Instant::now(),
-                        owner: owner.clone(),
-                    },
-                );
-            }
-            self.moved(owner, id, done);
-        }
-        Ok(true)
-    }
-
-    /// Whether job `id`'s upload is a TIFF.
-    pub async fn tiff(&self, id: &str) -> crate::db::Result<bool> {
-        Ok(self.db.image(id).await?.is_some_and(|(i, _)| i.tiff()))
+        Ok(held)
     }
 
     /// Job `id`'s copy of `variant`, from worker `name`, sent through the
@@ -544,13 +498,13 @@ impl Hub {
     where
         E: std::error::Error + Send + Sync + 'static,
     {
-        if !self.renew(name, id, None).await? {
+        if self.renew(name, id, None).await?.is_none() {
             return Ok(false);
         }
         let aside = aside(id, name, variant);
-        let (bytes, sha256) = self.store.put_stream(&aside, body).await?;
+        let (bytes, _) = self.store.put_stream(&aside, body).await?;
         // Already on this machine's disk, if it caches: written as it came.
-        self.place(name, id, variant, bytes, sha256, false).await
+        self.place(name, id, variant, bytes, false).await
     }
 
     /// A signed URL for worker `name` to put job `id`'s copy of `variant`
@@ -562,7 +516,7 @@ impl Hub {
         id: &str,
         variant: store::Variant,
     ) -> anyhow::Result<Result<Option<String>, ()>> {
-        if !self.renew(name, id, None).await? {
+        if self.renew(name, id, None).await?.is_none() {
             return Ok(Err(()));
         }
         let url = self
@@ -573,56 +527,47 @@ impl Hub {
     }
 
     /// Worker `name` put job `id`'s copy of `variant` straight into the
-    /// store, `bytes` long with `sha256`: placed, once the store holds that
-    /// length. The SHA-256 is the worker's word, as the copy is; the length
-    /// is checked.
+    /// store, `bytes` long: placed, once the store holds that length.
     pub async fn put_done(
         &self,
         name: &str,
         id: &str,
         variant: store::Variant,
         bytes: u64,
-        sha256: [u8; 32],
     ) -> anyhow::Result<Placed> {
-        if !self.renew(name, id, None).await? {
+        if self.renew(name, id, None).await?.is_none() {
             return Ok(Placed::NotYours);
         }
         let held = self.store.size(&aside(id, name, variant)).await?;
         if held != Some(bytes) {
             return Ok(Placed::Short(held));
         }
-        Ok(
-            if self.place(name, id, variant, bytes, sha256, true).await? {
-                Placed::Yes
-            } else {
-                Placed::NotYours
-            },
-        )
+        Ok(if self.place(name, id, variant, bytes, true).await? {
+            Placed::Yes
+        } else {
+            Placed::NotYours
+        })
     }
 
     /// Move job `id`'s copy of `variant` from where worker `name` put it
     /// into place, only if the job is still the worker's once it has
     /// arrived, so a worker that lost the job cannot replace what the one
-    /// that took it stored. An original's length and SHA-256 go on the
-    /// job's row for when it is made.
+    /// that took it stored.
     async fn place(
         &self,
         name: &str,
         id: &str,
         variant: store::Variant,
         bytes: u64,
-        sha256: [u8; 32],
         warm: bool,
     ) -> anyhow::Result<bool> {
         let aside = aside(id, name, variant);
-        let still = self.renew(name, id, None).await?
-            && (variant != store::Variant::Original
-                || self.db.record_original(name, id, bytes, sha256).await?);
-        if !still {
+        let file = self.renew(name, id, None).await?.and_then(|h| h.file);
+        let Some(file) = file else {
             let _ = self.store.delete(&aside).await;
             return Ok(false);
-        }
-        let key = store::key(variant, id);
+        };
+        let key = store::key(variant, &file, RECIPE);
         self.store.rename(&aside, &key).await?;
         // On this machine's disk too, if it caches and the copy did not pass
         // through it: its owner looks next.
@@ -632,9 +577,29 @@ impl Hub {
         Ok(true)
     }
 
+    /// What the store holds of the copies `made` says were sent of `file`:
+    /// how long the clean one is, or which is missing.
+    async fn arrived(&self, file: &str, made: &Made) -> Result<u64, String> {
+        let mut clean = 0;
+        for variant in store::VARIANTS {
+            if variant == store::Variant::Display && !made.display {
+                continue;
+            }
+            match self.store.size(&store::key(variant, file, RECIPE)).await {
+                Ok(Some(bytes)) if variant == store::Variant::Clean => clean = bytes,
+                Ok(Some(_)) => {}
+                Ok(None) => {
+                    return Err(format!("made, but its {} never arrived", variant.name()));
+                }
+                Err(e) => return Err(e.to_string()),
+            }
+        }
+        Ok(clean)
+    }
+
     /// Record how worker `name`'s job `id` ended, after `ms`: made, refused,
-    /// put back for later, or not its to record. Its upload and, unless it
-    /// was made, its copies go once it has ended.
+    /// put back for later, or not its to record. The photo's files stay
+    /// whichever it was.
     pub async fn end(
         &self,
         name: &str,
@@ -643,122 +608,92 @@ impl Hub {
         ms: u64,
     ) -> crate::db::Result<()> {
         self.heard(name, None);
-        let Some((image, album)) = self.db.image(id).await? else {
-            // Deleted: whatever was stored of it goes.
-            self.gone(id, false).await;
+        let Some(job) = self.db.renew(name, id, until()).await? else {
+            // Deleted, or another worker's since this one's lease lapsed: the
+            // copies are that worker's now, or strays that the sweep removes.
+            self.wake();
             return Ok(());
         };
-        let owner = album.owner;
-        let video = image.is_video();
-        // The original's length and SHA-256 are what was stored, recorded
-        // on the row as it arrived, not what the worker says.
-        let outcome = match outcome {
-            Outcome::Made { .. } if image.sha256.is_empty() => Outcome::Failed {
-                why: "made, but its original never arrived".into(),
-            },
-            Outcome::Made { mut made } => {
-                made.bytes = image.bytes;
-                made.sha256 = image.sha256.clone();
-                Outcome::Made { made }
-            }
-            outcome => outcome,
+        let file = job.file.clone().unwrap_or_default();
+        let arrived = match &outcome {
+            Outcome::Made { made } => self.arrived(&file, made).await,
+            _ => Ok(0),
         };
-        let (recorded, made, failure) = match outcome {
+        let outcome = match &arrived {
+            Err(why) => Outcome::Failed { why: why.clone() },
+            Ok(_) => outcome,
+        };
+        let (recorded, failure) = match outcome {
             Outcome::Made { made } => {
-                let bytes = made.bytes;
-                let recorded = self.db.finish_job(&owner, name, id, made).await?;
+                let recorded = self.db.finish_job(name, id, made).await?;
                 if recorded {
-                    tracing::info!(job = %id, video, ms, "made");
+                    tracing::info!(job = %id, video = job.video, ms, "made");
                 }
-                (recorded, Some(bytes), None)
+                (recorded, None)
             }
-            Outcome::Stopped => (false, None, None),
-            Outcome::Failed { why } if image.attempts < ATTEMPTS => {
-                tracing::warn!(job = %id, worker = %name, attempt = image.attempts, error = %why, "a job failed; it will be tried again");
-                self.later(name, id, &owner, image.attempts).await?;
+            // Stopped while still this worker's, or tried again later, and
+            // later with each attempt: it waits, rather than being shown
+            // stuck part way.
+            Outcome::Stopped => {
+                self.back(name, id, &job, Duration::ZERO).await?;
+                return Ok(());
+            }
+            Outcome::Failed { why } if job.attempts < ATTEMPTS => {
+                tracing::warn!(job = %id, worker = %name, attempt = job.attempts, error = %why, "a job failed; it will be tried again");
+                let wait = Duration::from_secs(30) * job.attempts.max(1);
+                self.back(name, id, &job, wait).await?;
                 return Ok(());
             }
             Outcome::Failed { why } => {
                 tracing::error!(job = %id, worker = %name, error = %why, "a job failed for good");
-                (
-                    self.db.fail_job(&owner, name, id, Failure::Other).await?,
-                    None,
-                    Some(Failure::Other),
-                )
+                let failed = self.db.fail_job(name, id, Failure::Other, None).await?;
+                (failed, Some(Failure::Other))
             }
-            Outcome::Refused { key, detail } => {
+            Outcome::Refused {
+                key,
+                detail,
+                details,
+            } => {
                 let failure = Failure::of(&key);
-                tracing::info!(job = %id, worker = %name, reason = %detail, "a job's file was refused");
-                (
-                    self.db.fail_job(&owner, name, id, failure).await?,
-                    None,
-                    Some(failure),
-                )
+                tracing::info!(job = %id, worker = %name, reason = %detail, "nothing can be made of a file");
+                // None were read when the files could not be.
+                let details = Some(*details).filter(|d| *d != Details::default());
+                let failed = self.db.fail_job(name, id, failure, details).await?;
+                (failed, Some(failure))
             }
         };
         if recorded {
-            self.progress.lock().remove(id);
+            self.progress.lock().remove(&job.photo);
             // A refusal is the file's; a failure on this side is not.
             crate::metrics::processed(
-                made.is_some(),
+                failure.is_none(),
                 failure.is_some_and(Failure::refused),
-                video,
+                job.video,
                 Duration::from_millis(ms),
-                made.unwrap_or(0),
+                arrived.unwrap_or(0),
             );
-            self.gone(id, made.is_some()).await;
-            let _ = self.ended.send((id.to_string(), made.is_some()));
-            return Ok(());
+            let _ = self.ended.send((job.photo, failure.is_none()));
         }
-        // Not this worker's to record. Deleted: everything goes. Taken by
-        // another worker after this one's lease lapsed: everything stays,
-        // the copies included, which are that worker's now. Stopped while
-        // still this worker's: given back at once, for whichever worker asks
-        // next.
-        match self.db.image(id).await? {
-            None => self.gone(id, false).await,
-            Some(_) => {
-                if self.db.release(name, id, 0).await? {
-                    self.waits(id, &owner);
-                }
-            }
-        }
+        // A file that came while it was made has it queued again.
         self.wake();
         Ok(())
     }
 
-    /// Put job `id` back to be tried again, later with each attempt, and say
-    /// it waits, so its album does not show it stuck part way.
-    async fn later(
+    /// Put job `id` back, to be tried again after `wait`.
+    async fn back(
         &self,
         name: &str,
         id: &str,
-        owner: &str,
-        attempts: u32,
+        job: &Held,
+        wait: Duration,
     ) -> crate::db::Result<()> {
-        let wait = Duration::from_secs(30) * attempts.max(1);
         let after = now() + wait.as_millis() as i64;
-        // Not this worker's to put back: another holds it, or it ended.
         if self.db.release(name, id, after).await? {
-            self.waits(id, owner);
+            self.progress.lock().remove(&job.photo);
+            self.say(&job.library, &job.photo, 0);
         }
+        self.wake();
         Ok(())
-    }
-
-    /// Job `id` of `owner`'s was put back: its album shows it waiting, not
-    /// stuck part way.
-    fn waits(&self, id: &str, owner: &str) {
-        self.progress.lock().remove(id);
-        self.moved(owner.into(), id, 0);
-    }
-
-    /// Job `id` has ended, or its image is gone: its upload goes, and its
-    /// copies with it unless they were `kept`.
-    async fn gone(&self, id: &str, kept: bool) {
-        let _ = self.store.delete(&upload(id)).await;
-        if !kept {
-            store::discard(&self.store, &self.db, vec![id.to_string()]).await;
-        }
     }
 
     /// Fail the jobs that have waited `limit` with no worker heard from in that
@@ -771,24 +706,19 @@ impl Hub {
             if attended() {
                 continue;
             }
-            for (id, owner) in self.db.waiting(video, before).await? {
+            for id in self.db.waiting(video, before).await? {
                 // A worker that came back since makes the rest.
                 if attended() {
                     break;
                 }
                 // Or it has come for this one already.
-                if !self
-                    .db
-                    .fail_waiting(&owner, &id, Failure::Unattended)
-                    .await?
-                {
+                let Some(photo) = self.db.fail_waiting(&id, Failure::Unattended).await? else {
                     continue;
-                }
+                };
                 tracing::error!(job = %id, video, "a job failed: no worker came for it");
-                self.progress.lock().remove(&id);
+                self.progress.lock().remove(&photo);
                 crate::metrics::processed(false, false, video, Duration::ZERO, 0);
-                self.gone(&id, false).await;
-                let _ = self.ended.send((id, false));
+                let _ = self.ended.send((photo, false));
             }
         }
         Ok(())
@@ -803,62 +733,7 @@ impl Hub {
         Ok(())
     }
 
-    /// Images `ids` were deleted: the files of any still waiting go. A worker
-    /// making one finds out when it next renews its claim.
-    pub async fn forget(&self, ids: &[String]) {
-        use futures_util::StreamExt as _;
-        for id in ids {
-            self.progress.lock().remove(id);
-        }
-        // Only those still waiting have an upload in the store; trying the
-        // rest costs a request each, so it is done behind the response, a
-        // few at a time. The sweep removes whatever this misses.
-        let (store, ids) = (self.store.clone(), ids.to_vec());
-        tokio::spawn(async move {
-            futures_util::stream::iter(ids)
-                .for_each_concurrent(8, |id| {
-                    let store = store.clone();
-                    async move {
-                        let _ = store.delete(&upload(&id)).await;
-                    }
-                })
-                .await;
-        });
-    }
-
-    /// Move uploads an earlier version left waiting in `state_dir`'s jobs
-    /// directory into the store, where workers now fetch them, in the
-    /// background, so the process serves (and answers its probes) at once;
-    /// no job is handed out until they are moved. Entries with a dot in
-    /// their names are a worker's scratch, its own to tidy.
-    pub fn adopt(self: &Arc<Self>, state_dir: &Path) {
-        self.adopted.send_replace(false);
-        let (this, dir) = (self.clone(), dir(state_dir));
-        tokio::spawn(async move {
-            if let Ok(mut entries) = tokio::fs::read_dir(&dir).await {
-                while let Ok(Some(entry)) = entries.next_entry().await {
-                    let name = entry.file_name().to_string_lossy().into_owned();
-                    if name.contains('.') || !crate::id::valid(&name) {
-                        continue;
-                    }
-                    let path = entry.path();
-                    match this.store.put_file(&upload(&name), &path).await {
-                        Ok(_) => {
-                            let _ = tokio::fs::remove_file(&path).await;
-                            tracing::info!(job = %name, "moved a waiting upload into the store");
-                        }
-                        Err(e) => {
-                            tracing::warn!(job = %name, error = %e, "moving a waiting upload into the store failed")
-                        }
-                    }
-                }
-            }
-            this.adopted.send_replace(true);
-            this.wake();
-        });
-    }
-
-    /// Thousandths done of job `id`, while a worker reports on it.
+    /// Thousandths done of photo `id`, while a worker reports on it.
     pub fn progress(&self, id: &str) -> Option<u16> {
         self.progress
             .lock()
@@ -867,30 +742,14 @@ impl Hub {
             .map(|r| r.done)
     }
 
-    /// Every job's progress as it moves, for the app's feed.
+    /// Every photo's progress as it moves, for the app's feed.
     pub fn ticks(&self) -> broadcast::Receiver<Tick> {
         self.ticks.subscribe()
     }
 
-    /// Remove what jobs left in the store a day ago and nothing is being
-    /// made of: an upload whose job ended without tidying it (a crash in
-    /// between, or a row deleted while it waited), and copies a worker put
-    /// aside and never had placed.
+    /// Remove copies a worker put aside a day ago and never had placed.
     pub async fn sweep(&self) {
-        let before = crate::db::now() - 24 * 3600 * 1000;
-        if let Ok(uploads) = self.store.older("upload/", before).await {
-            for key in uploads {
-                let id = key.filename().unwrap_or_default().to_string();
-                let waiting = match self.db.image(&id).await {
-                    Ok(Some((image, _))) => image.status == crate::db::Status::Processing,
-                    Ok(None) => false,
-                    Err(_) => true,
-                };
-                if !waiting {
-                    let _ = self.store.delete(&key).await;
-                }
-            }
-        }
+        let before = now() - 24 * 3600 * 1000;
         if let Ok(aside) = self.store.older("work/", before).await {
             for key in aside {
                 let _ = self.store.delete(&key).await;

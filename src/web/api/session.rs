@@ -161,7 +161,7 @@ pub async fn sign_out(State(state): State<AppState>, headers: HeaderMap) -> Resp
 
 /// Who the app is signed in as, and what this server takes, so an app can
 /// refuse a file before sending it and know where share links point. `links`
-/// names the addresses no album or image does, so an app knows only this
+/// names the addresses no album or photo does, so an app knows only this
 /// one and `/api/session`.
 pub async fn me(State(state): State<AppState>, Extension(session): Extension<Session>) -> Json<Me> {
     let videos = state.uploads.max_video_bytes();
@@ -172,9 +172,14 @@ pub async fn me(State(state): State<AppState>, Extension(session): Extension<Ses
         links: MeLinks {
             broadcast: (session.admin() && state.config.live.is_some())
                 .then(|| paths::API_BROADCAST.to_string()),
+            uploads: paths::API_UPLOADS.to_string(),
             albums: paths::API_ALBUMS.to_string(),
-            move_images: paths::API_IMAGES_MOVE.to_string(),
-            delete: paths::API_IMAGES_DELETE.to_string(),
+            photos: paths::API_PHOTOS.to_string(),
+            known: paths::API_PHOTOS_KNOWN.to_string(),
+            trash: paths::API_PHOTOS_TRASH.to_string(),
+            restore: paths::API_PHOTOS_RESTORE.to_string(),
+            purge: paths::API_PHOTOS_PURGE.to_string(),
+            library: paths::API_LIBRARY.to_string(),
             changes: paths::API_CHANGES.to_string(),
             session: paths::API_SESSION.to_string(),
             renew: paths::API_SESSION_RENEW.to_string(),

@@ -3,18 +3,18 @@
 <div
   id="viewer-body"
   class="viewer-body"
-  data-image="{{ id }}"
+  data-photo="{{ id }}"
   data-place="{{ place.at }}"
-  data-url="{{ self.image_url() }}"{% if let Some(wash) = wash %} data-wash="{{ wash }}"{% endif %}
+  data-url="{{ self.photo_url() }}"{% if let Some(wash) = wash %} data-wash="{{ wash }}"{% endif %}
 >
   <div class="viewer-bar">
     <span class="text-meta text-muted">{{ __("%{n} of %{total}").with("n", &place.at).with("total", &place.total) }}</span>
     <span class="flex-1"></span>
-    {% if progress.is_none() && failure.is_none() %}
+    {% if self.shows() %}
       {{
-          kit::Button::quiet(__("download"))
+          kit::Button::quiet(__("download without metadata"))
               .icon_only(kit::icon::DOWNLOAD)
-              .href(file)
+              .href(clean)
               .attr("download", download)
       }}{% endif %}
     {{
@@ -27,9 +27,11 @@
     {% if let Some(c) = clip.as_ref() %}
       {% call player::clip(c) %}{% endcall %}
     {% else if let Some(done) = progress %}
-      <div class="stage-wait"><p>{{ __("Processing. It can be shared once it's done.") }}</p>{{ kit::Meter::new(done, 1000).data("progress-of", id) }}</div>
+      <div class="stage-wait"><p>{{ __("Processing. It is kept already; this makes what is shown of it.") }}</p>{{ kit::Meter::new(done, 1000).data("progress-of", id) }}</div>
     {% else if let Some(why) = failure %}
-      <div class="stage-wait bad">{{ kit::icon::WARNING.svg(22) }}<p>{% call m::failure(why) %}{% endcall %}</p></div>
+      <div class="stage-wait bad">{{ kit::icon::WARNING.svg(22) }}<p>{% call m::failure(why) %}{% endcall %} {{ __("The files are kept as they came.") }}</p>{{
+          kit::Button::bordered(__("try again")).post(Again::at(id))
+      }}</div>
     {% else %}
       <img
         data-look="{{ look_data(look) }}"
@@ -43,24 +45,24 @@
     {% endif %}
     {% if let Some(prev) = &place.prev %}
       {{
-          kit::Button::over(__("previous image"))
+          kit::Button::over(__("previous photo"))
               .icon_only(kit::icon::CHEVRON_LEFT)
-              .get(Open::at(prev))
+              .get(self.open(prev))
               .class("nav prev")
               .data("key", "ArrowLeft")
       }}{% endif %}
     {% if let Some(next) = &place.next %}
       {{
-          kit::Button::over(__("next image"))
+          kit::Button::over(__("next photo"))
               .icon_only(kit::icon::CHEVRON_RIGHT)
-              .get(Open::at(next))
+              .get(self.open(next))
               .class("nav next")
               .data("key", "ArrowRight")
       }}
     {% endif %}
   </div>
   <div class="viewer-panel">
-    {#- Its own id per image: morphed into the next image's, a textarea that
+    {#- Its own id per photo: morphed into the next photo's, a textarea that
         has been typed in keeps what was typed, whatever the new one holds.
         Leaving it, as moving on does, saves at once. -#}
     {{
@@ -79,106 +81,80 @@
             )
             .datastar("on:change", "@post(el.dataset.url, {payload: {caption: el.value}})")
     }}
-    {% if progress.is_none() && failure.is_none() %}
-      {%- let copied = __p("A copy button, after copying", "copied") %}
-      {%- let copy = __p("A copy button", "copy") %}
-      {%-
-          let page = kit::Pairs::new()
-              .pair(
-                  __p("Share link: the image's page", "page"),
-                  kit::CopyField::new(__("link to the image's page"), links.page, copy.clone())
-                      .copied(copied.clone())
-                      .name("page")
-                      .icon_only()
-                      .compact()
-                      .grows(),
-              )
-              .pair(
-                  __p("Share link: the image file", "image"),
-                  kit::CopyField::new(__("link to the image file"), links.file, copy.clone())
-                      .copied(copied.clone())
-                      .name("file")
-                      .icon_only()
-                      .compact()
-                      .grows(),
-              )
-      %}
-      {%- if video %}
-        {{
-            page.pair(
-                __p("Share link: the image in HTML", "html"),
-                kit::CopyField::new(__("the image in HTML"), links.html, copy)
-                    .copied(copied)
-                    .name("html")
-                    .icon_only()
-                    .compact()
-                    .grows(),
-            )
-        }}
-      {%- else %}
-        {{
-            page.pair(
-                __p("Share link: the image in Markdown", "markdown"),
-                kit::CopyField::new(__("the image in Markdown"), links.markdown, copy.clone())
-                    .copied(copied.clone())
-                    .name("markdown")
-                    .icon_only()
-                    .compact()
-                    .grows(),
-            )
-            .pair(
-                __p("Share link: the image in forum BBCode", "bbcode"),
-                kit::CopyField::new(__("the image in BBCode"), links.bbcode, copy.clone())
-                    .copied(copied.clone())
-                    .name("bbcode")
-                    .icon_only()
-                    .compact()
-                    .grows(),
-            )
-            .pair(
-                __p("Share link: the image in HTML", "html"),
-                kit::CopyField::new(__("the image in HTML"), links.html, copy)
-                    .copied(copied)
-                    .name("html")
-                    .icon_only()
-                    .compact()
-                    .grows(),
-            )
-        }}
-      {%- endif %}
+    {{ shares }}
+    {% if facts.any() %}
+      {{
+          kit::Pairs::new()
+              .dense()
+              .optional(__p("When a photo was taken", "taken"), facts.taken.as_str())
+              .optional(__("camera"), facts.camera.as_str())
+              .optional(__("lens"), facts.lens.as_str())
+              .optional(__p("A camera's settings", "settings"), facts.settings.as_str())
+              .optional(__p("Where a photo was taken", "place"), facts.place.as_str())
+      }}
+    {% endif %}
+    {#- Each as it came, to download. #}
+    <ul class="rows compact m-0 text-fine">
+      {% for f in files %}
+        <li>
+          <span class="grow truncate{% if f.replaced %} text-muted{% endif %}" title="{{ f.name }}">{{ f.name }}</span>
+          <span class="text-muted">{% if f.replaced %}{{ __p("A file with a newer version", "replaced") }} · {% endif %}{{ f.size }}</span>
+          {{
+              kit::Button::quiet(__("download %{name} as it came").with("name", &f.name))
+                  .icon_only(kit::icon::DOWNLOAD)
+                  .href(crate::web::paths::file(&f.id))
+                  .attr("download", "")
+          }}
+        </li>
+      {% endfor %}
+    </ul>
+    {% if !albums.is_empty() %}
+      <p class="m-0 text-fine text-muted">
+        {% if album.is_some() %}{{ __("Also in") }}{% else %}{{ __("In") }}{% endif %}
+        {% for a in albums %}<a href="{{ Album::at(&a.id) }}">{% if a.title.is_empty() %}{{ __("untitled") }}{% else %}{{ a.title }}{% endif %}</a>{% if !loop.last %}, {% endif %}{% endfor %}
+      </p>
     {% endif %}
     <div class="compact flex flex-wrap gap-2">
-      {% if is_cover %}
-        {{ kit::Button::bordered(__("album cover")).disabled(true) }}{% else %}
-        {{ kit::Button::bordered(__("make cover")).post(self.make_cover()) }}{% endif %}
-      {{
-          kit::Button::bordered(__p("Button: move images to another album", "move"))
-              .icon(kit::icon::ALBUM)
-              .opens("mover")
-              .data("mover", self.mover_url())
-      }}
-      {% if tiff %}{{
-          kit::Button::bordered(__("download TIFF"))
-              .icon(kit::icon::DOWNLOAD)
-              .href(self.tiff_url())
-              .attr("download", "")
-      }}{% endif %}
+      {% if let Some(album) = album %}
+        {% if is_cover %}
+          {{ kit::Button::bordered(__("album cover")).disabled(true) }}{% else if self.shows() %}
+          {{ kit::Button::bordered(__("make cover")).post(Cover::at(album, id)) }}{% endif %}
+        {{
+            kit::Button::bordered(__p("Button: move photos to another album", "move"))
+                .icon(kit::icon::ALBUM)
+                .opens("mover")
+                .data("mover", self.mover_url())
+        }}
+        {{
+            kit::Button::bordered(__p("Button: take photos out of the album", "remove"))
+                .icon(kit::icon::CLOSE)
+                .post(RemoveOne::at(album, id))
+                .attr("title", __("Out of this album. It stays in your library."))
+        }}
+      {% else %}
+        {{
+            kit::Button::bordered(__("add to album"))
+                .icon(kit::icon::ALBUM)
+                .opens("mover")
+                .data("mover", self.mover_url())
+        }}
+      {% endif %}
       {{
           kit::Button::bordered(__p("Button", "delete"))
               .bad()
               .icon(kit::icon::TRASH)
-              .post(self.delete())
+              .post(TrashOne::at(id))
               .confirm(
                   __n(
-                      "Delete this image? Links to it stop working. This can't be undone.",
-                      "Delete these %{n} images? Links to them stop working. This can't be undone.",
+                      "Delete this photo? Links to it stop working. It stays in the trash for 30 days.",
+                      "Delete these %{n} photos? Links to them stop working. They stay in the trash for 30 days.",
                       1,
                   ),
                   __p("Button", "delete"),
               )
       }}
     </div>
-    {% if !video && !animated && progress.is_none() && failure.is_none() %}
+    {% if !video && !animated && self.shows() %}
       <div
         class="effects compact"
         data-effects="{{ crate::web::paths::effect(id) }}"
@@ -293,10 +269,10 @@
     {% endif %}
     {{ views }}
     {% if converted %}{{ kit::Notice::warn(__("Converted: this video couldn't be kept as recorded.")) }}{% endif %}
-    <p class="m-0 text-fine break-all text-muted">
-      {{ name }}{% if progress.is_none() && failure.is_none() %} · {{ width_full }}×{{ height_full }}{% endif %}{% if let Some(length) = length.as_ref() %} ·
-        {{ length }}{% endif %} · {{ size }}{% if animated %} · {{ __("animated") }}
-      {% endif %}
-    </p>
+    {% if self.shows() %}
+      <p class="m-0 text-fine text-muted">
+        {{ width_full }}×{{ height_full }}{% if let Some(length) = length.as_ref() %} · {{ length }}{% else if animated %} · {{ __("animated") }}{% endif %}
+      </p>
+    {% endif %}
   </div>
 </div>

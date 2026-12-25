@@ -8,7 +8,7 @@
     <header class="mb-6 px-[22px]">
       {% if !title.is_empty() %}<h1 class="normal-case">{{ title }}</h1>{% endif %}
       {% if !description.is_empty() %}<div class="prose">{{ description }}</div>{% endif %}
-      <p class="text-meta text-muted">{{ __n("%{count} image", "%{count} images", *count) }}</p>
+      <p class="text-meta text-muted">{{ __n("%{count} photo", "%{count} photos", *count) }}</p>
       {% if let Some(url) = heart.as_ref() %}
         <div class="compact flex items-center gap-2">
           {{

@@ -1,10 +1,11 @@
-//! From uploaded bytes to what is stored: the original with its metadata
-//! removed, a thumbnail for grids, a display copy for pictures too large to
-//! send whole to a phone, and a JPEG for link previews.
+//! From a picture to what is shown of it: a copy with its metadata removed, a
+//! thumbnail for grids, a display copy for pictures too large to send whole to
+//! a phone, and a JPEG for link previews.
 //!
 //! A TIFF becomes a PNG of the same pixels first, since most browsers cannot
-//! draw one, and is a PNG from there on. The TIFF itself is kept too, as it
-//! came, for its owner alone (`store::tiff`).
+//! draw one, and is a PNG from there on. A HEIC comes as the PNG ffmpeg makes
+//! of it, and becomes a JPEG, which is nearer its size. A raw comes as a JPEG
+//! the camera put in it (`raw`).
 //!
 //! Derived copies are lossy WebP: a third smaller than JPEG at the same
 //! quality, and they keep transparency. They carry the original's colour
@@ -18,7 +19,6 @@ use fast_image_resize::{FilterType, PixelType, ResizeAlg, ResizeOptions, Resizer
 use image::metadata::Orientation;
 use image::{DynamicImage, ImageDecoder, ImageReader};
 use koan_kit_web::wash::Field;
-use sha2::{Digest, Sha256};
 
 use crate::sanitize::{self, Source};
 
@@ -48,11 +48,11 @@ pub struct Processed {
     pub width: u32,
     pub height: u32,
     pub animated: bool,
-    pub original: Vec<u8>,
+    /// The picture at its own size, with nothing else in it.
+    pub clean: Vec<u8>,
     pub thumb: Vec<u8>,
     pub display: Option<Vec<u8>>,
     pub preview: Vec<u8>,
-    pub sha256: [u8; 32],
     pub wash: Option<Field>,
 }
 
@@ -211,10 +211,28 @@ pub fn stills(frame: &[u8], max_pixels: u64) -> Result<Stills, Reject> {
     })
 }
 
-pub fn process(bytes: &[u8], max_pixels: u64) -> Result<Processed, Reject> {
+/// The quality of a HEIC's JPEG: what is lost does not show.
+const DEVELOPED_QUALITY: u8 = 93;
+
+/// A JPEG of `png`, which is upright, for [`process`] to take from there.
+pub fn developed(png: &[u8], max_pixels: u64) -> Result<Vec<u8>, Reject> {
+    let upright = Some(Orientation::NoTransforms);
+    let (img, icc) = decoded(png, Source::Png, max_pixels, upright)?;
+    Ok(jpeg(&on_white(img), DEVELOPED_QUALITY, icc.as_deref()))
+}
+
+/// A JPEG of `tiff`'s first picture, turned as it was.
+pub fn developed_tiff(tiff: &[u8], max_pixels: u64) -> Result<Vec<u8>, Reject> {
+    developed(&tiff_to_png(tiff, max_pixels)?, max_pixels)
+}
+
+/// What is made of a picture. `turned` is how it is turned, as Exif numbers it,
+/// where its own bytes do not say.
+pub fn process(bytes: &[u8], max_pixels: u64, turned: Option<u8>) -> Result<Processed, Reject> {
     let mut source = sanitize::sniff(bytes).map_err(Reject::Unsupported)?;
-    let orientation = decoder(bytes, source)?
-        .orientation()
+    let orientation = turned
+        .and_then(Orientation::from_exif)
+        .or_else(|| decoder(bytes, source).ok()?.orientation().ok())
         .unwrap_or(Orientation::NoTransforms);
     let png;
     let bytes = if source == Source::Tiff {
@@ -251,8 +269,7 @@ pub fn process(bytes: &[u8], max_pixels: u64) -> Result<Processed, Reject> {
         width,
         height,
         animated: clean.animated,
-        sha256: Sha256::digest(&clean.bytes).into(),
-        original: clean.bytes,
+        clean: clean.bytes,
         wash: wash(&thumb),
         thumb: webp(&thumb, THUMB_QUALITY, icc.as_deref()),
         display: display.map(|d| webp(&d, DISPLAY_QUALITY, icc.as_deref())),
@@ -296,7 +313,24 @@ fn decoded(
 }
 
 fn jpeg_preview(img: &DynamicImage, size: (u32, u32), icc: Option<&[u8]>) -> Vec<u8> {
-    let rgb = match resize(img, size) {
+    let rgb = on_white(resize(img, size));
+    let mut out = Vec::new();
+    for quality in PREVIEW_QUALITIES {
+        out = jpeg(&rgb, quality, icc);
+        if out.len() <= PREVIEW_BYTES {
+            return out;
+        }
+    }
+    tracing::warn!(
+        bytes = out.len(),
+        "a link preview is over its size at the lowest quality"
+    );
+    out
+}
+
+/// `img` as a JPEG can hold it: what is transparent shows white behind it.
+fn on_white(img: DynamicImage) -> image::RgbImage {
+    match img {
         DynamicImage::ImageRgba8(b) => {
             let mut flat = image::RgbImage::new(b.width(), b.height());
             for (to, from) in flat.pixels_mut().zip(b.pixels()) {
@@ -309,30 +343,23 @@ fn jpeg_preview(img: &DynamicImage, size: (u32, u32), icc: Option<&[u8]>) -> Vec
         }
         DynamicImage::ImageRgb8(b) => b,
         _ => unreachable!("eight_bit makes every image RGB or RGBA"),
-    };
-    let mut out = Vec::new();
-    for quality in PREVIEW_QUALITIES {
-        out.clear();
-        let mut encoder = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, quality);
-        if let Some(profile) = icc {
-            let _ = image::ImageEncoder::set_icc_profile(&mut encoder, profile.to_vec());
-        }
-        image::ImageEncoder::write_image(
-            encoder,
-            rgb.as_raw(),
-            rgb.width(),
-            rgb.height(),
-            image::ExtendedColorType::Rgb8,
-        )
-        .expect("an RGB buffer of its own size encodes");
-        if out.len() <= PREVIEW_BYTES {
-            return out;
-        }
     }
-    tracing::warn!(
-        bytes = out.len(),
-        "a link preview is over its size at the lowest quality"
-    );
+}
+
+fn jpeg(rgb: &image::RgbImage, quality: u8, icc: Option<&[u8]>) -> Vec<u8> {
+    let mut out = Vec::new();
+    let mut encoder = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, quality);
+    if let Some(profile) = icc {
+        let _ = image::ImageEncoder::set_icc_profile(&mut encoder, profile.to_vec());
+    }
+    image::ImageEncoder::write_image(
+        encoder,
+        rgb.as_raw(),
+        rgb.width(),
+        rgb.height(),
+        image::ExtendedColorType::Rgb8,
+    )
+    .expect("an RGB buffer of its own size encodes");
     out
 }
 
