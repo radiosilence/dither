@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.29.1
+
+### Changed
+
+- **The app's bar is clear at the top of a page.** Its blur comes in as the page scrolls, where it was always at full strength and drew what was just below the bar into it.
+
+### Internal
+
+- **The README begins with the logo.** It is the application's own icon, so the repository can be told by it on GitHub.
+- **`mise run dev` shows each change in the open page.** It runs the web process under `sdo dev`, with its images in a directory for the run, which a debug build takes as `STORAGE=file:///path`, so that they outlast a restart.
+- **Templates are formatted with askama-analyzer 0.9.0, and CI requires it.** The check was advisory until they were.
+- **Tests no longer depend on where a template's lines break.** Formatting split two tags the tests matched whole, and a check that a tile is absent could not fail.
+- **The app passes Rust 1.101's lints.**
+- **The web app's files are named for their addresses.** What answers at a typed address is in the file of `src/web/routes/` named for it, the folder says who may ask, and `sdo` writes the router from them.
+
 ## 0.29.0
 
 ### Changed
