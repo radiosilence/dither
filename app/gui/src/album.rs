@@ -238,7 +238,30 @@ impl AlbumPage {
             }
             header = header.action(CopyButton::new("copy-link", "copy link", share));
         }
+        let select = Button::new("select", ButtonKind::Bordered)
+            .label(if self.picking.is_some() {
+                "done"
+            } else {
+                "select"
+            })
+            .on_click(cx.listener(|page, _, _, cx| {
+                page.picking = match page.picking {
+                    Some(_) => None,
+                    None => Some(Vec::new()),
+                };
+                cx.notify();
+            }));
         if !writes {
+            if EXPORTS {
+                let page = cx.entity().downgrade();
+                let export = Button::new("export", ButtonKind::Bordered)
+                    .label("export files…")
+                    .on_click(move |_, _, cx| {
+                        let all = page.read_with(cx, |page, cx| page.photos(cx));
+                        export::choose(all.unwrap_or_default(), cx);
+                    });
+                header = header.action(select).action(export);
+            }
             return header;
         }
         if !album.private {
@@ -269,21 +292,7 @@ impl AlbumPage {
                 library(cx).update(cx, |lib, cx| lib.edit_album(&id, edit, cx));
             },
         ));
-        header = header.action(
-            Button::new("select", ButtonKind::Bordered)
-                .label(if self.picking.is_some() {
-                    "done"
-                } else {
-                    "select"
-                })
-                .on_click(cx.listener(|page, _, _, cx| {
-                    page.picking = match page.picking {
-                        Some(_) => None,
-                        None => Some(Vec::new()),
-                    };
-                    cx.notify();
-                })),
-        );
+        header = header.action(select);
         let (id, name, description) = (
             self.id.clone(),
             album.title.clone(),
@@ -632,6 +641,15 @@ impl AlbumPage {
         if n == 0 {
             return Some(bar);
         }
+        if EXPORTS {
+            let (page, picked) = (cx.entity().downgrade(), picked.clone());
+            bar = bar.verb("export-picked", "export files…", move |_, _, cx| {
+                export::choose(photos(&page, &picked, cx), cx);
+            });
+        }
+        if !self.library.read(cx).writes() {
+            return Some(bar);
+        }
         let here = self.id.clone();
         let others: Vec<(String, String)> = self
             .library
@@ -705,12 +723,6 @@ impl AlbumPage {
                 })
                 .child(Button::new("move-to-button", ButtonKind::Text).label("move to…")),
         );
-        if EXPORTS {
-            let (page, picked) = (cx.entity().downgrade(), picked.clone());
-            bar = bar.verb("export-picked", "export files…", move |_, _, cx| {
-                export::choose(photos(&page, &picked, cx), cx);
-            });
-        }
         let entity = cx.entity().downgrade();
         bar = bar.verb("delete-picked", "delete…", move |_, window, cx| {
             let (ids, done) = (picked.clone(), entity.clone());

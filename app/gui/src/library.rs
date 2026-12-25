@@ -451,6 +451,7 @@ impl Library {
         self.session = None;
         self.uploads = None;
         self.sending.clear();
+        self.exporting.clear();
         self.albums = None;
         self.details.clear();
         self.photos.clear();

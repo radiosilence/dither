@@ -231,6 +231,67 @@ fn an_export_again_writes_what_is_missing_and_leaves_an_editors_work() {
 }
 
 #[test]
+fn an_edit_of_a_numbered_photo_stays_with_it() {
+    let to = tempfile::tempdir().unwrap();
+    let library = library(&[&[
+        ("original", "a.RAF", "raw"),
+        ("sidecar", "a.xmp", "as sent"),
+        ("sidecar*", "a 2.xmp", "edited beside a 2.RAF"),
+    ]]);
+    library.export(to.path());
+    let files = [("a.RAF", "raw"), ("a.xmp", "edited beside a 2.RAF")];
+    assert_eq!(held(to.path()), pairs(&files));
+}
+
+#[test]
+fn a_sidecar_nobody_changed_gives_way_to_a_later_one() {
+    let to = tempfile::tempdir().unwrap();
+    let library = library(&[&[
+        ("original", "a.RAF", "raw"),
+        ("sidecar", "a.xmp", "as sent"),
+        ("sidecar*", "a.xmp", "edited elsewhere"),
+    ]]);
+    // As an export before the edit left them.
+    std::fs::write(to.path().join("a.RAF"), "raw").unwrap();
+    std::fs::write(to.path().join("a.xmp"), "as sent").unwrap();
+    let done = library.export(to.path());
+    assert_eq!((done.photos, done.left, done.failed), (1, 0, vec![]));
+    let files = [("a.RAF", "raw"), ("a.xmp", "edited elsewhere")];
+    assert_eq!(held(to.path()), pairs(&files));
+}
+
+#[test]
+fn a_jpeg_an_editor_wrote_to_does_not_bring_its_raw_again() {
+    let to = tempfile::tempdir().unwrap();
+    let library = library(&[&[("original", "a.RAF", "raw"), ("original", "a.JPG", "jpeg")]]);
+    library.export(to.path());
+    std::fs::write(to.path().join("a.JPG"), "jpeg, rated").unwrap();
+    let done = library.export(to.path());
+    assert_eq!((done.photos, done.left), (1, 1));
+    let files = [("a.JPG", "jpeg, rated"), ("a.RAF", "raw")];
+    assert_eq!(held(to.path()), pairs(&files));
+}
+
+#[test]
+fn exports_of_a_photo_to_one_folder_at_once_write_it_once() {
+    let to = tempfile::tempdir().unwrap();
+    let raw = "raw".repeat(1 << 20);
+    let library = library(&[&[("original", "a.RAF", &raw), ("sidecar", "a.xmp", "edit")]]);
+    let done: Vec<Exported> = std::thread::scope(|threads| {
+        let exports = [(); 4].map(|()| threads.spawn(|| library.export(to.path())));
+        exports.map(|e| e.join().unwrap()).into()
+    });
+    assert!(
+        done.iter().all(|d| d.photos == 1 && d.failed.is_empty()),
+        "{done:?}"
+    );
+    assert_eq!(
+        held(to.path()),
+        pairs(&[("a.RAF", &raw), ("a.xmp", "edit")])
+    );
+}
+
+#[test]
 fn a_photo_that_cannot_be_had_is_named_and_the_rest_are_written() {
     let to = tempfile::tempdir().unwrap();
     let library = library(&[
@@ -276,8 +337,10 @@ fn a_stopped_export_leaves_nothing_half_written() {
 
 #[test]
 fn a_name_stays_inside_the_folder_and_apart_from_the_others() {
+    // Files of no original, which keep the names they have.
     let named = |name: &str| PhotoFile {
         id: "f1".into(),
+        role: "export".into(),
         name: name.into(),
         ..PhotoFile::default()
     };

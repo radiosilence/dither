@@ -4,6 +4,8 @@
 //!
 //! Not on a phone, where an app can write only to a folder of its own.
 
+use std::sync::atomic::{AtomicU64, Ordering};
+
 use dither_client::Stop;
 use dither_client::api::Photo;
 use dither_client::export::{self, Exported, Progress};
@@ -22,11 +24,19 @@ pub const EXPORTS: bool = cfg!(not(target_os = "ios"));
 
 /// An export under way.
 pub struct Exporting {
+    /// Unlike any other's in this run of the app.
     id: u64,
     /// The folder's name.
     folder: String,
     at: Progress,
     stop: Stop,
+}
+
+impl Drop for Exporting {
+    /// Let go of, as when its account signs out, it goes no further.
+    fn drop(&mut self) {
+        self.stop.stop();
+    }
 }
 
 /// Asks for a folder and writes the files of `photos` into it.
@@ -58,9 +68,14 @@ pub fn choose(photos: Vec<Photo>, cx: &mut App) {
             .to_string_lossy()
             .into_owned();
         let stop = Stop::new();
-        let id = cx.update(|cx| {
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        let id = NEXT.fetch_add(1, Ordering::Relaxed);
+        let begun = cx.update(|cx| {
             lib.update(cx, |l, cx| {
-                let id = l.exporting.last().map_or(0, |e| e.id + 1);
+                // Signed out while the folder was being chosen.
+                if !(l.session.as_ref()).is_some_and(|s| s.same_account(&session)) {
+                    return false;
+                }
                 l.exporting.push(Exporting {
                     id,
                     folder: folder.clone(),
@@ -72,9 +87,12 @@ pub fn choose(photos: Vec<Photo>, cx: &mut App) {
                     stop: stop.clone(),
                 });
                 cx.notify();
-                id
+                true
             })
         });
+        if !begun {
+            return;
+        }
         let (tx, mut rx) = mpsc::unbounded::<Progress>();
         let done = {
             let stop = stop.clone();
@@ -103,11 +121,18 @@ pub fn choose(photos: Vec<Photo>, cx: &mut App) {
         let (done, ()) = futures::join!(done, heard);
         cx.update(|cx| {
             lib.update(cx, |l, cx| {
-                l.exporting.retain(|e| e.id != id);
-                match done {
-                    Some(done) => (l.notice, l.problem) = said(&done, &folder, stop.stopped()),
-                    None => l.problem = Some("the export failed here".into()),
-                }
+                let Some(at) = l.exporting.iter().position(|e| e.id == id) else {
+                    return;
+                };
+                let stopped = stop.stopped();
+                l.exporting.remove(at);
+                let (notice, problem) = match done {
+                    Some(done) => said(&done, &folder, stopped),
+                    None => (None, Some("the export failed here".into())),
+                };
+                // What is being said of something else stays.
+                l.notice = notice.or(l.notice.take());
+                l.problem = problem.or(l.problem.take());
                 cx.notify();
             })
         });
@@ -124,9 +149,9 @@ fn said(done: &Exported, folder: &str, stopped: bool) -> (Option<String>, Option
     );
     match done.left {
         0 => {}
-        1 => notice.push_str(". one sidecar there had changed, and was left as it is"),
+        1 => notice.push_str(". one file there had been changed, and was left as it is"),
         n => notice.push_str(&format!(
-            ". {n} sidecars there had changed, and were left as they are"
+            ". {n} files there had been changed, and were left as they are"
         )),
     }
     let problem = done
@@ -179,7 +204,7 @@ mod tests {
         let (notice, problem) = said(&done, "for lightroom", false);
         assert_eq!(
             notice.unwrap(),
-            "12 pictures exported to for lightroom. one sidecar there had changed, and was left as it is"
+            "12 pictures exported to for lightroom. one file there had been changed, and was left as it is"
         );
         assert_eq!(problem, None);
         let none = Exported {
