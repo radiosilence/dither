@@ -1,0 +1,1 @@
+- **A trash.** Deleted photos can be put back for 30 days, and deleting an album leaves its photos in the library.
