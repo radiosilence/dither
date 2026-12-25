@@ -83,8 +83,10 @@
     </div></li>
     <li class="pl-1"><div class="grid gap-3">
       <p class="m-0">{{
-          __("Once it is connected, choose %{menu}, and type the six digits it shows here within five minutes.")
-              .with("menu", "GET PAIRING CODE")
+          __(
+              "Once it is connected, choose %{menu}, and type the six digits it shows here within five minutes.",
+          )
+          .with("menu", "GET PAIRING CODE")
       }}</p>
       <form{{ Pair::at().form() }} class="flex flex-wrap items-end gap-3">
         {{
