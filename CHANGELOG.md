@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.31.0
+
+### Added
+
+- **Cameras can send photos to the library by themselves.** A camera with Frame.io Camera to Cloud, such as Fujifilm's X-H2, uploads to dïther over Wi-Fi as it takes them. The *cameras* page has the certificate for its memory card, the network settings to enter and a field for its pairing code. A raw and its JPEG arrive as one photo. Set `CAMERA_IP` to turn it on (`cameras` in the Pulumi package).
+
+### Changed
+
+- **A list that changes order moves on the page.** Its rows are no longer sent again, so each keeps its focus, what is typed in it and what is open.
+
 ## 0.30.1
 
 ### Internal
