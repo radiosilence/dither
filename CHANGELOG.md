@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.32.0
+
+### Added
+
+- **What a photo's files say, where it was taken, and new versions of it.** A photo's page, on the web and in the app, shows its camera, lens and settings, what an editor wrote in its sidecar, and every file it has. The place comes with links to larger maps and, once someone in the library turns maps on, a small one from OpenStreetMap, which the server fetches. *new version…* takes an edited `.xmp` or picture for a photo, an `.xmp` uploaded by itself finds its photo by name, and an exported folder dropped back on the app sends only the files that changed.
+
 ## 0.31.0
 
 ### Added
