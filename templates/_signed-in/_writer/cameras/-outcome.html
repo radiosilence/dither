@@ -4,8 +4,9 @@
     {% when Paired::Wrong %}{{
         kit::Notice::bad(
             __(
-                "No camera is showing that code. Codes last five minutes: get another one on the camera.",
-            ),
+                "No camera is showing that code. Codes last five minutes: get another with %{menu}.",
+            )
+            .with("menu", "GET PAIRING CODE"),
         )
     }}
     {% when Paired::TooMany %}{{ kit::Notice::bad(__("Too many wrong codes. Wait a minute and try again.")) }}

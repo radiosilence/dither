@@ -5,26 +5,34 @@
 <h1>{{ __("cameras") }}</h1>
 <p class="text-meta text-muted">{{
     __(
-        "A camera that has Frame.io Camera to Cloud, such as Fujifilm's X-H2, can send photos to your library over Wi-Fi by itself.",
+        "A Fujifilm with Frame.io Camera to Cloud, such as the X-H2, can send photos to your library over Wi-Fi by itself.",
     )
 }}</p>
 {{ list }}
-<h2 class="section-title">{{ __("set a camera up") }}</h2>
+<h2 class="section-title">{{ __("set a Fujifilm up") }}</h2>
 <p class="text-meta text-muted">{{
     __(
-        "The names in capitals are a Fujifilm's, in its network and USB settings, under Frame.io Camera to Cloud.",
+        "What is in capitals is a menu on the camera, by the X-H2's names. Unless a step says otherwise, press MENU/OK and look in the network/USB tab, under Frame.io Camera to Cloud.",
     )
 }}</p>
 <ol class="mt-0 mb-8 grid max-w-form list-decimal gap-6 pl-6">
     <li class="pl-1"><div class="grid gap-3">
-      <p class="m-0">{{ __("Check the camera's date and time. If they are wrong, it refuses the certificate.") }}</p>
+      <p class="m-0">{{
+          __(
+              "In the set-up tab, under %{menu}, check %{clock} and %{zone}. If they are wrong, the camera refuses the certificate.",
+          )
+          .with("menu", "USER SETTING")
+          .with("clock", "DATE/TIME")
+          .with("zone", "AREA SETTING")
+      }}</p>
+      <p class="m-0">{{ __("In the network/USB tab, turn %{menu} off.").with("menu", "AIRPLANE MODE") }}</p>
     </div></li>
     <li class="pl-1"><div class="grid gap-3">
       <p class="m-0">{{
           __(
               "Copy this certificate to a memory card, outside any folder, and load it in the camera with %{menu}. It lets the camera trust this server in Frame.io's place, and nothing else.",
           )
-          .with("menu", "ROOT CERTIFICATE › LOAD FROM MEMORY CARD")
+          .with("menu", "UPLOAD SETTING › ROOT CERTIFICATE › LOAD FROM MEMORY CARD")
       }}</p>
       <div>{{
           kit::Button::bordered(__("download the certificate"))
@@ -36,9 +44,10 @@
     <li class="pl-1"><div class="grid gap-3">
       <p class="m-0">{{
           __(
-              "Connect the camera to Wi-Fi with %{menu}, and enter these for the network it is on. The camera remembers one for each network.",
+              "Choose %{menu}, then enter these with %{address}. The camera keeps them for each network, so home and a hotspot are each set up once.",
           )
-          .with("menu", "CONNECT › CREATE NEW › WIRELESS LAN › IP ADDRESS SETTING › MANUAL")
+          .with("menu", "CONNECT › CREATE NEW › WIRELESS LAN")
+          .with("address", "IP ADDRESS SETTING › MANUAL")
       }}</p>
       <p class="m-0">{{ __("Through an iPhone's personal hotspot:") }}</p>
       {{
@@ -61,11 +70,20 @@
               .pair("GATEWAY ADDRESS", __("the router's address, often 192.168.0.1 or 192.168.1.1"))
               .pair("DNS SERVER ADDRESS", dns.as_str())
       }}
+      <p class="m-0">{{
+          __("Then pick the network with %{menu}, type its password and press MENU/OK.")
+              .with("menu", "ACCESS POINT SETTING › MANUAL SETUP")
+      }}</p>
+      <p class="m-0">{{
+          __(
+              "If the camera cannot find an iPhone, keep Personal Hotspot open in the phone's settings with Maximise Compatibility on.",
+          )
+      }}</p>
       <p class="m-0">{{ __("Wi-Fi that asks for a sign-in page doesn't work: use the hotspot there.") }}</p>
     </div></li>
     <li class="pl-1"><div class="grid gap-3">
       <p class="m-0">{{
-          __("Choose %{menu}, and type the six digits it shows here within five minutes.")
+          __("Once it is connected, choose %{menu}, and type the six digits it shows here within five minutes.")
               .with("menu", "GET PAIRING CODE")
       }}</p>
       <form{{ Pair::at().form() }} class="flex flex-wrap items-end gap-3">
@@ -88,17 +106,26 @@
     <li class="pl-1"><div class="grid gap-3">
       <p class="m-0">{% if takes_videos %}{{
           __(
-              "Choose what it sends with %{types}: raws, JPEGs, HEIFs and videos are all taken. To send everything as you take it, turn on %{auto}.",
+              "Choose what it sends with %{types}. RAW, JPEG, HEIF, TIFF and videos are all taken, and a shot's RAW and JPEG become one photo.",
           )
           .with("types", "SELECT FILE TYPE")
-          .with("auto", "UPLOAD SETTING › AUTO IMAGE TRANSFER ORDER")
       }}{% else %}{{
           __(
-              "Choose what it sends with %{types}: raws, JPEGs and HEIFs are taken, and videos are not. To send everything as you take it, turn on %{auto}.",
+              "Choose what it sends with %{types}. RAW, JPEG, HEIF and TIFF are taken and videos are not, and a shot's RAW and JPEG become one photo.",
           )
           .with("types", "SELECT FILE TYPE")
-          .with("auto", "UPLOAD SETTING › AUTO IMAGE TRANSFER ORDER")
       }}{% endif %}</p>
+      <p class="m-0">{{
+          __(
+              "To send everything as you take it, turn on %{auto}. To send only some, choose them with %{select}.",
+          )
+          .with("auto", "UPLOAD SETTING › AUTO IMAGE TRANSFER ORDER")
+          .with("select", "UPLOAD SETTING › SELECT IMAGE & TRANSFER")
+      }}</p>
+      <p class="m-0">{{
+          __("With %{menu} on, it goes on sending after you switch it off.")
+              .with("menu", "UPLOAD SETTING › IMAGE TRANSFER WHILE POWER OFF")
+      }}</p>
     </div></li>
 </ol>
 {% if let Some(steps) = steps %}

@@ -1,0 +1,1 @@
+- **The steps for setting a camera up go by a Fujifilm's menus.** The cameras page names each menu as the X-H2 does, says where the clock and airplane mode are, how to join the Wi-Fi network and how to send single shots, and has the right place for the certificate, `UPLOAD SETTING › ROOT CERTIFICATE`.
