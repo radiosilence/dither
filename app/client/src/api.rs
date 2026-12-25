@@ -113,6 +113,8 @@ pub struct Links {
     /// Where files are declared, into an album or none.
     pub uploads: String,
     pub albums: String,
+    /// Where every photo of the library is, the newest first.
+    pub photos: String,
     /// Where it is asked which files the library has.
     pub known: String,
     pub trash: String,
@@ -137,7 +139,7 @@ pub struct Me {
 impl Me {
     /// Whether the server that said this speaks the API this app does.
     pub fn current(&self) -> bool {
-        !self.links.uploads.is_empty()
+        !self.links.uploads.is_empty() && !self.links.photos.is_empty()
     }
 }
 
@@ -313,6 +315,10 @@ impl Details {
             ("settings", settings.join(" · ")),
             ("title", text(&self.title)),
             ("description", text(&self.caption)),
+            (
+                "rating",
+                "★".repeat(self.stars().unwrap_or_default().into()),
+            ),
             ("label", text(&self.label)),
             ("keywords", self.keywords.join(", ")),
         ]
@@ -386,6 +392,9 @@ pub struct Photo {
     /// A video asked to be kept as recorded and converted instead, since the
     /// original could not be kept (MP4 cannot hold it, or it did not decode cleanly): [`Photo::converted_note`].
     pub converted_from_recorded: bool,
+    /// When it was taken by its camera's clock, or came where its files do not say: what the library is in order of,
+    /// in milliseconds.
+    pub at: i64,
     pub added_at: i64,
     pub status: Status,
     /// A video being made: thousandths done.
@@ -415,6 +424,11 @@ impl Photo {
         self.kind == "video"
     }
 
+    /// The day it was taken, as `2026-05-01`.
+    pub fn day(&self) -> String {
+        date(self.at)
+    }
+
     /// The picture to draw it large by: a picture's display copy, a video's
     /// poster, or its thumbnail where it has neither.
     pub fn still(&self) -> Option<&str> {
@@ -432,6 +446,24 @@ impl Photo {
         (self.is_video() && self.converted_from_recorded)
             .then_some("converted: this video couldn't be kept as recorded")
     }
+}
+
+/// The date a time in milliseconds falls on, as the server works it out (`details::date`).
+fn date(ms: i64) -> String {
+    let z = ms.div_euclid(86_400_000) + 719_468;
+    let era = z.div_euclid(146_097);
+    let of_era = z.rem_euclid(146_097);
+    let year = (of_era - of_era / 1460 + of_era / 36_524 - of_era / 146_096) / 365;
+    let of_year = of_era - (365 * year + year / 4 - year / 100);
+    let shifted = (5 * of_year + 2) / 153;
+    let day = of_year - (153 * shifted + 2) / 5 + 1;
+    let month = if shifted < 10 {
+        shifted + 3
+    } else {
+        shifted - 9
+    };
+    let year = year + era * 400 + i64::from(month <= 2);
+    format!("{year:04}-{month:02}-{day:02}")
 }
 
 /// A failure key as the app words it, as dither's pages word it.
@@ -471,6 +503,15 @@ pub struct AlbumDetail {
     pub views: Views,
 }
 
+/// Photos of the library, the newest first.
+#[derive(Debug, Clone, Default, Deserialize, PartialEq, Serialize)]
+#[serde(default)]
+pub struct Photos {
+    pub photos: Vec<Photo>,
+    /// Where the ones after these are; `None` once there are none.
+    pub next: Option<String>,
+}
+
 impl AlbumDetail {
     /// The photos that came to the library since the album was made: sent
     /// into it, where the others were in the library already.
@@ -486,6 +527,8 @@ impl AlbumDetail {
 pub struct PhotoDetail {
     pub photo: Photo,
     pub files: Vec<PhotoFile>,
+    /// The albums it is in, by id.
+    pub albums: Vec<String>,
     pub views: Views,
     /// Where it was taken, when its files say and the library is shown on maps.
     pub map: Option<Map>,
@@ -976,6 +1019,22 @@ impl Client {
         self.get(href)
     }
 
+    /// The library's first photos, `least` of them or more where it has as many.
+    pub fn photos(&self, me: &Me, least: usize) -> Result<Photos> {
+        let mut read: Photos = self.get(&me.links.photos)?;
+        while let Some(next) = read.next.take_if(|_| read.photos.len() < least) {
+            let more = self.more_photos(&next)?;
+            read.photos.extend(more.photos);
+            read.next = more.next;
+        }
+        Ok(read)
+    }
+
+    /// The photos at `next`, where an earlier answer said there are more.
+    pub fn more_photos(&self, next: &str) -> Result<Photos> {
+        self.get(next)
+    }
+
     pub fn create_album(&self, me: &Me, title: &str) -> Result<NewAlbum> {
         self.write(
             reqwest::Method::POST,
@@ -1335,6 +1394,7 @@ mod tests {
         agrees::<Albums>("albums", &[]);
         agrees::<AlbumDetail>("album", &[]);
         agrees::<PhotoDetail>("photo", &[]);
+        agrees::<Photos>("photos", &[]);
         agrees::<NewAlbum>("made-album", &[]);
         agrees::<Share>("share", &[]);
         agrees::<Ids>("ids", &[]);
@@ -1369,6 +1429,23 @@ mod tests {
         );
         assert_eq!(details.stars(), None);
         assert_eq!(Details::default().facts(), []);
+    }
+
+    #[test]
+    fn a_photo_is_of_the_day_its_camera_said() {
+        let day = |at| {
+            Photo {
+                at,
+                ..Photo::default()
+            }
+            .day()
+        };
+        assert_eq!(day(0), "1970-01-01");
+        assert_eq!(day(-1), "1969-12-31");
+        assert_eq!(day(1_700_000_050_000), "2023-11-14");
+        assert_eq!(day(951_782_400_000), "2000-02-29");
+        assert_eq!(day(1_777_679_999_999), "2026-05-01");
+        assert_eq!(day(1_777_680_000_000), "2026-05-02");
     }
 
     #[test]

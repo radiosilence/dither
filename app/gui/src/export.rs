@@ -205,7 +205,7 @@ mod tests {
         let (notice, problem) = said(&done, "for lightroom", false);
         assert_eq!(
             notice.unwrap(),
-            "12 pictures exported to for lightroom. one file there had been changed, and was left as it is"
+            "12 photos exported to for lightroom. one file there had been changed, and was left as it is"
         );
         assert_eq!(problem, None);
         let none = Exported {

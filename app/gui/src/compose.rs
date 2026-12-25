@@ -420,7 +420,7 @@ impl Render for ComposePage {
                 ),
             );
         }
-        let mut things = FormSection::titled("pictures and videos");
+        let mut things = FormSection::titled("photos and videos");
         let posted = share.posted.is_some();
         for image in &holding.photos {
             things = things.row(if posted {
@@ -436,7 +436,7 @@ impl Render for ComposePage {
         if !posted && !gone {
             form = form.section(self.destination(&title_field, window, cx));
             let words = match (n, self.existing) {
-                (1, _) => Some(("caption", "the picture or video's, on its page too")),
+                (1, _) => Some(("caption", "the photo or video's, on its page too")),
                 (_, false) => Some(("description", "the album's, under its title")),
                 _ => None,
             };

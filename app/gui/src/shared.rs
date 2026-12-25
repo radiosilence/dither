@@ -623,7 +623,7 @@ fn start(name: &str, files: Vec<PathBuf>, cx: &mut App) {
         return;
     };
     let items = uploads.add(
-        &album.id,
+        Some(&album.id),
         Files {
             paths: files,
             owned: true,
@@ -840,9 +840,12 @@ fn finish(share: Share, cx: &mut App) {
                 remove(&folder).map_err(|e| Error::Answer(e.to_string()))?;
                 // What it was posted to is read back before it shows.
                 let touched = match &route {
-                    Some(Route::Album(id) | Route::Image { album: id, .. }) => {
-                        vec![album_at(id).href]
-                    }
+                    Some(
+                        Route::Album(id)
+                        | Route::Image {
+                            album: Some(id), ..
+                        },
+                    ) => vec![album_at(id).href],
                     _ => Vec::new(),
                 };
                 Ok((route, touched))
@@ -883,7 +886,7 @@ fn posted(s: &Session, album: &str, intent: &Intent) -> Result<Option<Route>, Er
             }
             Ok(Some(match detail.photos.as_slice() {
                 [one] => Route::Image {
-                    album: detail.album.id.clone(),
+                    album: Some(detail.album.id.clone()),
                     image: one.id.clone(),
                 },
                 _ => Route::Album(detail.album.id.clone()),
@@ -917,7 +920,9 @@ fn finished(name: &str, route: Option<Route>, cx: &mut App) {
     // A new album was shown as soon as it was posted: its one picture or
     // video takes its place once there.
     let posted_into = match &route {
-        Route::Image { album, .. } => here == Some(Route::Album(album.clone())),
+        Route::Image {
+            album: Some(album), ..
+        } => here == Some(Route::Album(album.clone())),
         _ => false,
     };
     if here == Some(Route::Compose(name.to_string())) || posted_into {
@@ -1097,7 +1102,7 @@ mod tests {
         let item = |id: u64, phase: Phase| Item {
             version_of: None,
             id,
-            album: "w1xn5c".into(),
+            album: Some("w1xn5c".into()),
             name: format!("{id}.jpg"),
             sent: 0,
             size: 0,

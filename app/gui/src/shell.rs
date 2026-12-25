@@ -1,7 +1,8 @@
-//! The window: the toolbar with back and Settings, the page the route names,
-//! a problem's banner over it, and the sheet and question over everything.
-//! Files dropped on the window go to the album showing, or to a new album
-//! from the albums page.
+//! The window: the toolbar with back, the photos and the albums to go to and
+//! Settings, the page the route names, a problem's banner over it, and the
+//! sheet and question over everything. Files dropped on the window go to the
+//! album showing, into the library from its photos, or to a new album from
+//! the albums page.
 //!
 //! On a touch screen the pages are a navigation stack (koan-kit's
 //! `PageStack`): a page opened slides in over the one it left, back slides it
@@ -18,9 +19,9 @@ use dither_client::upload::within;
 use koan_kit::app::*;
 use koan_kit::components::sheet::{self, Layer};
 use koan_kit::components::{
-    Banner, BlurHeader, Clear, DropTarget as _, Elastic, PageBehind, PageStack, Refresh, Stacked,
-    Toolbar, ToolbarButton, ToolbarTitle, bar_inset, draws_decorations, landed, moves_window,
-    page_shown, system_insets, window_buttons,
+    Banner, BlurHeader, Clear, DropTarget as _, Elastic, PageBehind, PageStack, Refresh, Segmented,
+    Stacked, Toolbar, ToolbarButton, ToolbarTitle, bar_inset, draws_decorations, landed,
+    moves_window, page_shown, system_insets, window_buttons,
 };
 use koan_kit::theme::wash::{Wash, WindowWash};
 use koan_kit::theme::{Icon, KoanTheme, Look, Tone};
@@ -33,15 +34,19 @@ use crate::library::{Library, library};
 use crate::pictures::pictures;
 use crate::settings::SettingsPage;
 use crate::sign_in::SignInPage;
+use crate::timeline::PhotosPage;
 use crate::work::blocking;
 
 /// Where the window is.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Route {
+    /// Every photo of the library.
+    Photos,
     Albums,
     Album(String),
+    /// A photo, in an album or in the library.
     Image {
-        album: String,
+        album: Option<String>,
         image: String,
     },
     Settings,
@@ -53,9 +58,10 @@ pub enum Route {
 impl Route {
     fn title(&self) -> &'static str {
         match self {
-            Route::Albums => "albums",
+            // Their own headers say which they are.
+            Route::Photos | Route::Albums => "dïther",
             Route::Album(_) => "album",
-            Route::Image { .. } => "picture",
+            Route::Image { .. } => "photo",
             Route::Settings => "settings",
             Route::Broadcast => "live broadcast",
             Route::Compose(_) => "new post",
@@ -63,21 +69,39 @@ impl Route {
     }
 
     /// A route named on the command line or for a screenshot:
-    /// `albums`, `settings`, `album:<id>`, `image:<album>:<id>`.
+    /// `photos`, `albums`, `settings`, `album:<id>`, `photo:<id>`,
+    /// `image:<album>:<id>`.
     pub fn named(name: &str) -> Option<Route> {
         let mut parts = name.split(':');
         match (parts.next()?, parts.next(), parts.next()) {
+            ("photos", None, None) => Some(Route::Photos),
             ("albums", None, None) => Some(Route::Albums),
             ("settings", None, None) => Some(Route::Settings),
             ("album", Some(id), None) => Some(Route::Album(id.into())),
+            ("photo", Some(image), None) => Some(Route::Image {
+                album: None,
+                image: image.into(),
+            }),
             ("image", Some(album), Some(image)) => Some(Route::Image {
-                album: album.into(),
+                album: Some(album.into()),
                 image: image.into(),
             }),
             _ => None,
         }
     }
+
+    /// Which of [`PLACES`] it is in; past the last for one that is in neither.
+    fn place(&self) -> usize {
+        match self {
+            Route::Photos | Route::Image { album: None, .. } => 0,
+            Route::Albums | Route::Album(_) | Route::Image { .. } => 1,
+            Route::Settings | Route::Broadcast | Route::Compose(_) => PLACES.len(),
+        }
+    }
 }
+
+/// Where the toolbar goes: the library's photos and its albums.
+const PLACES: [(&str, Route); 2] = [("photos", Route::Photos), ("albums", Route::Albums)];
 
 /// How long one picture's wash dissolves into the next: shorter than
 /// kōan's between records, since pictures pass as fast as a finger moves.
@@ -85,6 +109,7 @@ const DISSOLVE: Duration = Duration::from_millis(1200);
 
 #[derive(Clone)]
 enum Showing {
+    Photos,
     Albums,
     Album(Entity<AlbumPage>),
     Image(Entity<ImagePage>),
@@ -110,6 +135,7 @@ pub struct Shell {
     washed: Option<String>,
     library: Entity<Library>,
     sign_in: Entity<SignInPage>,
+    photos: Entity<PhotosPage>,
     albums: Entity<AlbumsPage>,
     settings: Entity<SettingsPage>,
     _watch: Vec<Subscription>,
@@ -132,8 +158,8 @@ pub fn showing(cx: &App) -> Option<Route> {
     Some(shell.read(cx).route())
 }
 
-/// Shows `route` in place of what shows now: stepping between an album's
-/// pictures, which back leaves together.
+/// Shows `route` in place of what shows now: stepping between photos, which
+/// back leaves together.
 pub fn step(route: Route, cx: &mut App) {
     if let Some(shell) = cx.try_global::<Handle>().and_then(|h| h.0.upgrade()) {
         shell.update(cx, |shell, cx| {
@@ -166,6 +192,7 @@ impl Shell {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let library = library(cx);
         let sign_in = cx.new(|cx| SignInPage::new(window, cx));
+        let photos = cx.new(PhotosPage::new);
         let albums = cx.new(AlbumsPage::new);
         let settings = cx.new(SettingsPage::new);
         let asking = sheet::asking(cx);
@@ -193,9 +220,9 @@ impl Shell {
                 let session = library.read(cx).session.clone();
                 pictures(cx).update(cx, |p, _| p.set_session(session));
                 // Signed out: the next session starts at its albums.
-                if !signed_in && shell.history.len() > 1 {
-                    shell.history.truncate(1);
-                    shell.history[0] = (Route::Albums, Showing::Albums);
+                if !signed_in && (shell.history.len() > 1 || shell.route() != Route::Albums) {
+                    shell.history = vec![(Route::Albums, Showing::Albums)];
+                    shell.stack = PageStack::new();
                 }
                 shell.follow_picture(cx);
                 cx.notify();
@@ -212,6 +239,7 @@ impl Shell {
             washed: None,
             library,
             sign_in,
+            photos,
             albums,
             settings,
             _watch: watch,
@@ -244,6 +272,17 @@ impl Shell {
         self.arrived_at(cx);
     }
 
+    /// Shows `route`, one of [`PLACES`], with nothing before it to go back to.
+    fn start_at(&mut self, route: Route, cx: &mut Context<Self>) {
+        if self.route() == route {
+            return;
+        }
+        let page = self.page(&route, cx);
+        self.history = vec![(route, page)];
+        self.stack = PageStack::new();
+        self.arrived_at(cx);
+    }
+
     /// Back to the page before: on a touch screen the page slides away
     /// first.
     pub fn back(&mut self, cx: &mut Context<Self>) {
@@ -257,6 +296,7 @@ impl Shell {
     /// The page drawn for `route`, made for it.
     fn page(&mut self, route: &Route, cx: &mut Context<Self>) -> Showing {
         match route {
+            Route::Photos => Showing::Photos,
             Route::Albums => Showing::Albums,
             Route::Album(id) => {
                 let id = id.clone();
@@ -289,9 +329,10 @@ impl Shell {
     }
 
     /// The page showing has come to the front, opened or gone back to: the
-    /// albums are read again and Settings looks for the tools.
+    /// photos or the albums are read again and Settings looks for the tools.
     fn arrived_at(&mut self, cx: &mut Context<Self>) {
         match self.route() {
+            Route::Photos => self.library.update(cx, |lib, cx| lib.read_timeline(cx)),
             Route::Albums => self.library.update(cx, |lib, cx| lib.read_albums(cx)),
             Route::Settings => self.library.update(cx, |lib, cx| lib.look_for_tools(cx)),
             Route::Album(_) | Route::Image { .. } | Route::Compose(_) | Route::Broadcast => {}
@@ -300,8 +341,9 @@ impl Shell {
         cx.notify();
     }
 
-    /// The path of the picture in front: the one open, or an album's leading
-    /// as it scrolls, its cover at its top. `None` on a page of no picture.
+    /// The path of the picture in front: the one open, or the photos' or an
+    /// album's leading as it scrolls, an album's cover at its top. `None` on a
+    /// page of no picture.
     fn picture(&self, cx: &App) -> Option<String> {
         let library = self.library.read(cx);
         if !library.signed_in() {
@@ -314,6 +356,7 @@ impl Shell {
                     .or_else(|| library.album(page.id())?.thumb.clone())
             }
             Showing::Image(page) => page.read(cx).thumb(cx),
+            Showing::Photos => self.photos.read(cx).leading(cx),
             Showing::Albums | Showing::Compose(_) | Showing::Settings | Showing::Broadcast(_) => {
                 None
             }
@@ -343,7 +386,8 @@ impl Shell {
     }
 
     /// Files dropped on the window, and those in folders dropped on it: to the
-    /// album showing, or to a new album opened for them.
+    /// album showing, into the library from its photos, or to a new album
+    /// opened for them.
     fn dropped(&mut self, paths: Vec<PathBuf>, cx: &mut Context<Self>) {
         if !self.library.read(cx).writes() {
             return;
@@ -362,9 +406,16 @@ impl Shell {
 
     fn take(&mut self, route: Route, files: Vec<PathBuf>, cx: &mut Context<Self>) {
         match route {
-            Route::Album(id) | Route::Image { album: id, .. } => {
+            Route::Album(id)
+            | Route::Image {
+                album: Some(id), ..
+            } => {
                 self.library
-                    .update(cx, |lib, cx| lib.upload(&id, files, cx));
+                    .update(cx, |lib, cx| lib.upload(Some(&id), files, cx));
+            }
+            Route::Photos | Route::Image { album: None, .. } => {
+                self.library
+                    .update(cx, |lib, cx| lib.upload(None, files, cx));
             }
             _ => self.library.update(cx, |lib, cx| {
                 lib.create_album(String::new(), files, cx, |id, cx| go(Route::Album(id), cx))
@@ -375,7 +426,34 @@ impl Shell {
     fn toolbar(&self, window: &mut Window, cx: &mut Context<Self>) -> Toolbar {
         let route = self.route();
         let signed_in = self.library.read(cx).signed_in();
-        let title = if signed_in { route.title() } else { "sign in" };
+        let stands = match self.history.last() {
+            Some((_, Showing::Image(page))) if signed_in => page.read(cx).stands(cx),
+            _ => None,
+        };
+        let title = match stands {
+            Some(stands) => stands,
+            None if signed_in => route.title().to_string(),
+            None => "sign in".to_string(),
+        };
+        let place = route.place();
+        let mut places = signed_in.then(|| {
+            Segmented::new("places", PLACES.iter().map(|(name, _)| name), place)
+                .named("go to")
+                .on_change(cx.listener(|shell, at: &usize, _, cx| {
+                    if let Some((_, route)) = PLACES.get(*at) {
+                        shell.start_at(route.clone(), cx);
+                    }
+                }))
+        });
+        // A phone has room for them only in the title's place, on the pages
+        // they go to.
+        let compact = Look::of(window, cx).compact;
+        let middle = match places.take_if(|_| compact) {
+            Some(places) if matches!(route, Route::Photos | Route::Albums) => {
+                places.into_any_element()
+            }
+            _ => ToolbarTitle::new(title).into_any_element(),
+        };
         let strip = moves_window(
             div()
                 .id("title")
@@ -383,7 +461,7 @@ impl Shell {
                 .flex()
                 .items_center()
                 .justify_center()
-                .child(ToolbarTitle::new(title)),
+                .child(middle),
             window,
             cx,
         );
@@ -394,6 +472,9 @@ impl Shell {
                     .help("back")
                     .on_click(cx.listener(|shell, _, _, cx| shell.back(cx))),
             );
+        }
+        if let Some(places) = places {
+            toolbar = toolbar.trailing(places);
         }
         if signed_in {
             toolbar = toolbar.trailing(
@@ -448,6 +529,7 @@ fn key(route: &Route) -> u64 {
 /// A page as the window draws it.
 fn view(showing: &Showing, shell: &Shell) -> AnyView {
     match showing {
+        Showing::Photos => shell.photos.clone().into(),
         Showing::Albums => shell.albums.clone().into(),
         Showing::Album(page) => page.clone().into(),
         Showing::Image(page) => page.clone().into(),
@@ -461,18 +543,17 @@ impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let look = Look::of(window, cx);
         self.touch = look.touch;
-        // The albums and an album are read again when pulled down from the
-        // top.
+        // The photos, the albums and an album are read again when pulled down
+        // from the top.
         let route = self.route();
         let pull = {
             let library = self.library.read(cx);
-            (library.signed_in() && matches!(route, Route::Albums | Route::Album(_))).then(|| {
-                Refresh {
-                    top: bar_inset(window, cx),
-                    busy: library.reading > 0,
-                    color: look.palette.muted.hsla(),
-                    start: std::rc::Rc::new(|_, cx| read_again(cx)),
-                }
+            let reads = matches!(route, Route::Photos | Route::Albums | Route::Album(_));
+            (library.signed_in() && reads).then(|| Refresh {
+                top: bar_inset(window, cx),
+                busy: library.reading > 0,
+                color: look.palette.muted.hsla(),
+                start: std::rc::Rc::new(|_, cx| read_again(cx)),
             })
         };
         page_shown(key(&route), window, cx);

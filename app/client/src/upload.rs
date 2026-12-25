@@ -77,7 +77,7 @@ pub struct Item {
     pub id: u64,
     /// The album it is going to, or that the photo it is a new version of
     /// was looked at in.
-    pub album: String,
+    pub album: Option<String>,
     /// The photo it is a new version of.
     pub version_of: Option<String>,
     /// The name it is sent under: its own, or with the extension of what it
@@ -436,9 +436,10 @@ impl Uploads {
         self.shared.lock().items.clone()
     }
 
-    /// Send `files` to the album `album`, in this order, as one import. The
-    /// items' ids, in the same order, for following how each goes.
-    pub fn add(&self, album: &str, files: impl Into<Files>) -> Vec<u64> {
+    /// Send `files` to the album `album`, or into the library alone, in this
+    /// order, as one import. The items' ids, in the same order, for following
+    /// how each goes.
+    pub fn add(&self, album: Option<&str>, files: impl Into<Files>) -> Vec<u64> {
         let files = files.into();
         if files.paths.is_empty() {
             return Vec::new();
@@ -479,7 +480,7 @@ impl Uploads {
                     .unwrap_or_else(|| "file".into());
                 state.items.push(Item {
                     id,
-                    album: album.to_string(),
+                    album: album.map(str::to_string),
                     version_of: files.version_of.clone(),
                     name,
                     sent: 0,
@@ -493,7 +494,9 @@ impl Uploads {
                         edited: files.version_of.is_some() && !is_sidecar(&path),
                         path,
                         owned: files.owned,
-                        album: files.version_of.is_none().then(|| album.to_string()),
+                        album: album
+                            .filter(|_| files.version_of.is_none())
+                            .map(str::to_string),
                         said: said.entry(photo.clone()).or_default().clone(),
                         photo: whole.contains(&photo).then_some(photo),
                         import: import.clone(),

@@ -15,7 +15,7 @@ pub fn rows(album: Option<&str>, cx: &App) -> Vec<AnyElement> {
         .read(cx)
         .sending
         .iter()
-        .filter(|item| album.is_none_or(|a| item.album == a))
+        .filter(|item| album.is_none() || item.album.as_deref() == album)
         .cloned()
         .collect();
     let fetching = lib.read(cx).fetching;

@@ -23,11 +23,15 @@ use std::time::SystemTime;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
-use crate::api::{AlbumDetail, Albums, Me};
+use crate::api::{AlbumDetail, Albums, Me, Photos};
 
 /// How much the kept pictures may take before the oldest-read are let go:
 /// some thousands of thumbnails and the display copies last looked at.
 pub const PICTURES_BUDGET: u64 = 256 * 1024 * 1024;
+
+/// How many of the library's photos are kept, the newest: as many as the
+/// server answers with at a time.
+const PHOTOS_KEPT: usize = 200;
 
 /// One account's kept library.
 #[derive(Debug, Clone)]
@@ -60,6 +64,20 @@ impl Cache {
 
     pub fn keep_albums(&self, albums: &Albums) {
         write_json(&self.dir.join("albums.json"), albums);
+    }
+
+    pub fn photos(&self) -> Option<Photos> {
+        read(&self.dir.join("photos.json"))
+    }
+
+    /// Keeps the newest [`PHOTOS_KEPT`] of `photos`. Where the rest are is
+    /// asked of the server again.
+    pub fn keep_photos(&self, photos: &Photos) {
+        let kept = Photos {
+            photos: photos.photos.iter().take(PHOTOS_KEPT).cloned().collect(),
+            next: None,
+        };
+        write_json(&self.dir.join("photos.json"), &kept);
     }
 
     /// Every album kept, by id.
@@ -221,7 +239,7 @@ fn write_in(dir: &Path, file: &Path, bytes: &[u8]) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::api::Album;
+    use crate::api::{Album, Photo};
 
     fn cache(root: &Path) -> Cache {
         Cache::new(root, "https://dither.example/", "ada")
@@ -251,6 +269,26 @@ mod tests {
         assert_eq!(cache.details().get("abc"), Some(&detail));
         cache.forget_album("abc");
         assert!(cache.details().is_empty());
+    }
+
+    #[test]
+    fn keeps_the_newest_photos() {
+        let root = tempfile::tempdir().unwrap();
+        let cache = cache(root.path());
+        assert!(cache.photos().is_none());
+        let photos: Vec<Photo> = (0..PHOTOS_KEPT + 1)
+            .map(|n| Photo {
+                id: n.to_string(),
+                ..Photo::default()
+            })
+            .collect();
+        cache.keep_photos(&Photos {
+            photos: photos.clone(),
+            next: Some("/api/photos?after=1.x".into()),
+        });
+        let kept = cache.photos().unwrap();
+        assert_eq!(kept.photos, photos[..PHOTOS_KEPT]);
+        assert_eq!(kept.next, None);
     }
 
     #[test]

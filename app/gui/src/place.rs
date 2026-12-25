@@ -7,10 +7,10 @@ use dither_client::api::{Map, Photo, Place};
 use dither_client::effects::Look as Drawn;
 use koan_kit::app::*;
 use koan_kit::components::{
-    Button, ButtonKind, Cover, CoverArt, FormRow, FormSection, KoanContextMenu as _, Menu,
-    MenuEntry, Text, form_buttons,
+    Button, ButtonKind, Cover, CoverArt, FormSection, KoanContextMenu as _, Menu, MenuEntry, Stack,
+    Text, form_buttons,
 };
-use koan_kit::theme::{Icon, Look, Tone, TypeRole};
+use koan_kit::theme::{Icon, Look, Space, Tone, TypeRole};
 
 use crate::library::library;
 use crate::pictures::pictures;
@@ -47,36 +47,33 @@ pub fn section(
             .id("map")
             .cursor_pointer()
             .koan_menu_on_press("map-menu", window, cx, move |menu, _, _| links(menu, place));
-        section = section.row(
-            FormRow::new("map")
-                .stacked()
-                .control(div().flex().flex_col().child(drawn).child(credit)),
-        );
+        section = section.row(Stack::column().space(Space::Xs).child(drawn).child(credit));
     }
-    section = section.row(FormRow::new("coordinates").value(reading));
+    let reading = Text::new(TypeRole::Fine).tone(Tone::Ink).child(reading);
     let open = div()
         .id("place-open")
         .koan_menu_on_press("place-menu", window, cx, move |menu, _, _| {
             links(menu, place)
         })
         .child(
-            Button::new("open-in-maps", ButtonKind::Bordered)
+            Button::new("open-in-maps", ButtonKind::Text)
                 .icon(Icon::OpenExternal)
                 .label("open in…"),
         );
     let on = map.is_some();
     let href = photo.href.clone();
-    let shown = Button::new("show-maps", ButtonKind::Bordered)
+    let shown = Button::new("show-maps", ButtonKind::Text)
         .label(if on { "hide maps" } else { "show maps" })
         .help("maps come from OpenStreetMap, which learns roughly where your photos were taken")
         .on_click(move |_, _, cx| {
             let href = href.clone();
             library(cx).update(cx, |lib, cx| lib.set_maps(!on, href, cx));
         });
-    let buttons = std::iter::once(open.into_any_element())
+    let row = [reading.into_any_element(), open.into_any_element()]
+        .into_iter()
         .chain(writes.then(|| shown.into_any_element()))
         .collect();
-    section = section.row(FormRow::new("").control(form_buttons(buttons, look)));
+    section = section.row(form_buttons(row, look));
     Some(if on || !writes {
         section
     } else {

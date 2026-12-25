@@ -1,10 +1,10 @@
-//! dither's app: the albums, their pictures and share links, and uploads
+//! dither's app: the library's photos, its albums and share links, and uploads
 //! that convert videos and HEIC here before sending them, drawn with
 //! kōan's koan-kit. The work is `dither-client`'s; this is its window.
 //!
 //! `DITHER_APP_DEMO=1` runs it on made-up albums, asking no server.
-//! `DITHER_APP_ROUTE` opens it at a page: `albums`, `settings`,
-//! `album:<id>`, `image:<album>:<id>`.
+//! `DITHER_APP_ROUTE` opens it at a page: `photos`, `albums`, `settings`,
+//! `album:<id>`, `photo:<id>`, `image:<album>:<id>`.
 
 pub mod album;
 pub mod albums;
@@ -23,6 +23,7 @@ pub mod share_out;
 pub mod shared;
 pub mod shell;
 pub mod sign_in;
+mod timeline;
 #[cfg(not(target_os = "ios"))]
 pub mod updates;
 pub mod work;

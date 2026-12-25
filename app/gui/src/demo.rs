@@ -4,8 +4,8 @@
 use std::io::Cursor;
 
 use dither_client::api::{
-    Album, AlbumDetail, Albums, Details, Map, MapPiece, Photo, PhotoDetail, PhotoFile, Place,
-    ShareLinks, Status, Usage,
+    Album, AlbumDetail, Albums, Details, Map, MapPiece, Photo, PhotoDetail, PhotoFile, Photos,
+    Place, ShareLinks, Status, Usage,
 };
 use dither_client::upload::{Item, Phase};
 
@@ -23,7 +23,7 @@ const ALBUMS: [(&str, &str, &str, usize, bool); 5] = [
     (
         "w1xn5c",
         "gig at the windmill",
-        "brixton, from the back",
+        "brixton, from the back. four bands and one of them had brought their own fog, so most of these are of a shape that may be a drummer. the last one is the taxi queue, which was the best lit thing all night, and somebody has already asked for a copy of it",
         4,
         false,
     ),
@@ -31,8 +31,12 @@ const ALBUMS: [(&str, &str, &str, usize, bool); 5] = [
     ("h2ve6s", "cat", "", 12, false),
 ];
 
+/// The first of the days the photos were taken on, in milliseconds: 2026-05-01.
+const FIRST_DAY: i64 = 1_777_593_600_000;
+
 pub fn fill(lib: &mut Library) {
     let mut albums = Vec::new();
+    let mut timeline = Vec::new();
     for (n, (id, title, description, count, private)) in ALBUMS.into_iter().enumerate() {
         let photos: Vec<Photo> = (0..count)
             .map(|i| {
@@ -86,6 +90,8 @@ pub fn fill(lib: &mut Library) {
                         html: format!("<img src=\"https://dither.example/f/{image}.jpg\">"),
                     }),
                     details: details(i),
+                    // Each album's over a day or two, one after another.
+                    at: FIRST_DAY + (n * 2 + i / 7) as i64 * 86_400_000 + i as i64 * 60_000,
                     ..Photo::default()
                 }
             })
@@ -95,6 +101,7 @@ pub fn fill(lib: &mut Library) {
             title: title.into(),
             description: description.into(),
             private,
+            cover: Some(format!("{id}00")),
             thumb: Some(format!("/demo/{id}00")),
             count: count as u64,
             bytes: photos.iter().map(|i| i.bytes).sum(),
@@ -103,8 +110,17 @@ pub fn fill(lib: &mut Library) {
             ..Album::default()
         };
         for (i, image) in photos.iter().enumerate() {
-            lib.photos.insert(image.id.clone(), detail(image, i));
+            let detail = PhotoDetail {
+                albums: vec![id.into()],
+                ..detail(image, i)
+            };
+            lib.photos.insert(image.id.clone(), detail);
         }
+        // A list of the library's names no links.
+        timeline.extend(photos.iter().map(|photo| Photo {
+            links: None,
+            ..photo.clone()
+        }));
         lib.details.insert(
             id.into(),
             AlbumDetail {
@@ -115,6 +131,11 @@ pub fn fill(lib: &mut Library) {
         );
         albums.push(album);
     }
+    timeline.sort_by_key(|photo| std::cmp::Reverse(photo.at));
+    lib.timeline = Some(Photos {
+        photos: timeline,
+        next: None,
+    });
     lib.albums = Some(Albums {
         usage: Usage {
             photos: albums.iter().map(|a| a.count).sum(),
@@ -125,7 +146,7 @@ pub fn fill(lib: &mut Library) {
     lib.sending = vec![
         Item {
             id: 1,
-            album: "w1xn5c".into(),
+            album: Some("w1xn5c".into()),
             version_of: None,
             name: "IMG_4190.mp4".into(),
             sent: 0,
@@ -135,7 +156,7 @@ pub fn fill(lib: &mut Library) {
         },
         Item {
             id: 2,
-            album: "w1xn5c".into(),
+            album: Some("w1xn5c".into()),
             version_of: None,
             name: "IMG_4191.jpg".into(),
             sent: 3_100_000,

@@ -1,26 +1,28 @@
-//! One picture or video: drawn large, its caption to edit, its share links
-//! to copy, and what the server knows of it. A video plays in the browser:
-//! GPUI draws no video, so its picture opens the file's page there.
+//! One photo or video, laid out as the web's is: the picture as large as the
+//! window leaves it, and beside it (under it in a narrow window) a panel with
+//! its caption to edit, its links to copy and what its files say. A video plays
+//! in the browser: GPUI draws no video, so its picture opens the file's page
+//! there.
 
 use dither_client::api::{Photo, PhotoDetail, Status, failure};
 use dither_client::effects::{Effect, Look as Drawn, Pattern, Screen, Tweaks};
 use dither_client::upload::{Phase, clock, human};
 use koan_kit::app::*;
-use koan_kit::components::sheet::{self, Confirm};
+use koan_kit::components::sheet;
 use koan_kit::components::{
-    Button, ButtonKind, CopyText, Cover, CoverArt, Disclosure, EmptyState, FieldState, Form,
-    FormRow, FormSection, InputEvent, Picker, ProgressBar, ProgressRow, Slider, Spinner, Stack,
-    Stars, Text, TextArea, form_buttons,
+    Button, ButtonKind, Clear, CopyText, Cover, CoverArt, DetailGroup, Disclosure, EmptyState,
+    FieldState, Form, FormRow, FormSection, InputEvent, KoanContextMenu as _, Picker, ProgressBar,
+    ProgressRow, Slider, Spinner, Stack, Text, TextArea, bar_inset, form_buttons, system_insets,
 };
 use koan_kit::theme::{Icon, Look, Space, Tone, TypeRole};
 
-use crate::albums::art;
+use crate::albums::{art, delete, into_album, title};
 use crate::export::{self, EXPORTS};
 use crate::library::{Library, library};
 use crate::pictures::pictures;
 use crate::sending;
 use crate::share_out::{self, SHARES, outbound};
-use crate::shell::{Route, back, showing, step};
+use crate::shell::{Route, back, go, showing, step};
 use crate::{photos, place};
 
 /// How often a picture or video the server is still making is read again
@@ -32,8 +34,22 @@ const POLL: std::time::Duration = std::time::Duration::from_secs(5);
 const STAND_IN: f32 = 256.0;
 
 /// The side, in points, of an effect's preview over its button: as wide as the
-/// longest name's button, so the columns line up.
-const PREVIEW: f32 = 108.0;
+/// longest name's button, so the columns line up, and three to the panel.
+const PREVIEW: f32 = 106.0;
+
+/// The panel's width beside the picture, in points, and the narrowest window
+/// that has room for both.
+const PANEL: f32 = 380.0;
+const BESIDE: f32 = 720.0;
+
+/// The most of the window's height a picture takes with its panel under it.
+const TALLEST: f32 = 0.62;
+
+/// How near the end of the photos read of the library the next are asked for.
+const AHEAD: usize = 10;
+
+/// The room for an effect's adjustment's name, in points.
+const ADJUSTMENT: f32 = 96.0;
 
 /// The effects as the page offers them.
 const GROUPS: &[(&str, &[(&str, Effect)])] = &[
@@ -81,7 +97,8 @@ const GROUPS: &[(&str, &[(&str, Effect)])] = &[
 ];
 
 pub struct ImagePage {
-    album: String,
+    /// The album it was opened in; `None` for the library.
+    album: Option<String>,
     id: String,
     library: Entity<Library>,
     caption: Option<Entity<FieldState>>,
@@ -113,24 +130,38 @@ impl RenderOnce for Effects {
         let effects = |page: &mut ImagePage, cx: &mut Context<ImagePage>| {
             page.effects(&self.image, &look, window, cx)
         };
-        div().w_full().children(self.page.update(cx, effects))
+        div()
+            .w_full()
+            .pt(look.space(Space::S))
+            .children(self.page.update(cx, effects))
     }
 }
 
 impl ImagePage {
     /// Reads the picture again from the server: it is showing once more.
     pub fn reload(&self, cx: &mut App) {
-        read_photo(&self.library, &self.album, &self.id, cx);
+        read_photo(&self.library, self.album.as_deref(), &self.id, cx);
     }
 
-    pub fn new(album: String, id: String, cx: &mut Context<Self>) -> Self {
+    pub fn new(album: Option<String>, id: String, cx: &mut Context<Self>) -> Self {
         let library = library(cx);
         let watch = vec![
             cx.observe(&library, |_, _, cx| cx.notify()),
             cx.observe(&pictures(cx), |_, _, cx| cx.notify()),
             cx.observe(&outbound(cx), |_, _, cx| cx.notify()),
         ];
-        read_photo(&library, &album, &id, cx);
+        read_photo(&library, album.as_deref(), &id, cx);
+        if album.is_none() {
+            library.update(cx, |lib, cx| {
+                let Some(photos) = lib.photos_of(None) else {
+                    return lib.read_timeline(cx);
+                };
+                let at = photos.iter().position(|p| p.id == id);
+                if at.is_some_and(|at| at + AHEAD >= photos.len()) {
+                    lib.read_on(cx);
+                }
+            });
+        }
         Self {
             album,
             id,
@@ -150,11 +181,20 @@ impl ImagePage {
     pub fn thumb(&self, cx: &App) -> Option<String> {
         let lib = self.library.read(cx);
         let here = lib.photos.get(&self.id).map(|d| &d.photo);
-        let image = here.or_else(|| {
-            let album = lib.details.get(&self.album)?;
-            album.photos.iter().find(|i| i.id == self.id)
-        })?;
-        image.thumb.clone()
+        here.or_else(|| self.listed(lib))?.thumb.clone()
+    }
+
+    /// The photo as the album or the library it is looked at in lists it.
+    fn listed<'a>(&self, lib: &'a Library) -> Option<&'a Photo> {
+        let photos = lib.photos_of(self.album.as_deref())?;
+        photos.iter().find(|p| p.id == self.id)
+    }
+
+    fn route(&self, image: String) -> Route {
+        Route::Image {
+            album: self.album.clone(),
+            image,
+        }
     }
 
     /// Holds the picture as it shows now, to draw while the page slides
@@ -165,11 +205,7 @@ impl ImagePage {
             .photos
             .get(&self.id)
             .map(|d| (d.photo.clone(), Some(d.clone())))
-            .or_else(|| {
-                let album = lib.details.get(&self.album)?;
-                let image = album.photos.iter().find(|i| i.id == self.id)?;
-                Some((image.clone(), None))
-            });
+            .or_else(|| Some((self.listed(lib)?.clone(), None)));
     }
 
     /// Reads the picture again every [`POLL`] while the server is making
@@ -186,11 +222,7 @@ impl ImagePage {
             loop {
                 cx.background_executor().timer(POLL).await;
                 let read = this.update(cx, |page, cx| {
-                    let here = Route::Image {
-                        album: page.album.clone(),
-                        image: page.id.clone(),
-                    };
-                    if showing(cx) == Some(here) {
+                    if showing(cx) == Some(page.route(page.id.clone())) {
                         page.reload(cx);
                     }
                 });
@@ -252,60 +284,33 @@ impl ImagePage {
         ))
     }
 
-    /// The pictures before and after this one in its album's order.
-    fn neighbours(&self, cx: &App) -> (Option<String>, Option<String>, usize, usize) {
-        let Some(album) = self.library.read(cx).details.get(&self.album) else {
-            return (None, None, 0, 0);
+    /// The photos before and after this one in its album's order or the
+    /// library's.
+    fn neighbours(&self, cx: &App) -> (Option<String>, Option<String>) {
+        let lib = self.library.read(cx);
+        let photos = lib.photos_of(self.album.as_deref()).unwrap_or_default();
+        let Some(at) = photos.iter().position(|p| p.id == self.id) else {
+            return (None, None);
         };
-        let ids: Vec<&String> = album.photos.iter().map(|i| &i.id).collect();
-        let Some(at) = ids.iter().position(|id| **id == self.id) else {
-            return (None, None, 0, ids.len());
-        };
-        let before = at.checked_sub(1).map(|i| ids[i].clone());
-        let after = ids.get(at + 1).map(|id| (*id).clone());
-        (before, after, at + 1, ids.len())
+        let before = at.checked_sub(1).and_then(|at| photos.get(at));
+        let id = |p: &Photo| p.id.clone();
+        (before.map(id), photos.get(at + 1).map(id))
     }
 
-    /// To the picture beside this one, `forward` or back.
+    /// Where it stands in its album or in the library, for the toolbar.
+    pub fn stands(&self, cx: &App) -> Option<String> {
+        let lib = self.library.read(cx);
+        let album = self.album.as_deref();
+        let at = lib.photos_of(album)?.iter().position(|p| p.id == self.id)?;
+        Some(format!("{} of {}", at + 1, lib.count_of(album)))
+    }
+
+    /// To the photo beside this one, `forward` or back.
     fn turn(&self, forward: bool, cx: &mut App) {
-        let (before, after, ..) = self.neighbours(cx);
+        let (before, after) = self.neighbours(cx);
         if let Some(image) = if forward { after } else { before } {
-            step(
-                Route::Image {
-                    album: self.album.clone(),
-                    image,
-                },
-                cx,
-            );
+            step(self.route(image), cx);
         }
-    }
-
-    /// Previous and next, with where this one stands between them.
-    fn pager(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
-        let (before, after, at, of) = self.neighbours(cx);
-        if of < 2 || at == 0 {
-            return None;
-        }
-        Some(
-            Stack::row()
-                .space(Space::S)
-                .items_center()
-                .child(
-                    Button::icon_only("previous", Icon::Back, "previous (←)")
-                        .disabled(before.is_none())
-                        .on_click(cx.listener(|page, _, _, cx| page.turn(false, cx))),
-                )
-                .child(
-                    Text::new(TypeRole::Meta)
-                        .tone(Tone::Muted)
-                        .child(format!("{at} of {of}")),
-                )
-                .child(
-                    Button::icon_only("next", Icon::Forward, "next (→)")
-                        .disabled(after.is_none())
-                        .on_click(cx.listener(|page, _, _, cx| page.turn(true, cx))),
-                ),
-        )
     }
 
     /// The caption's field, made once the picture has been read.
@@ -321,8 +326,8 @@ impl ImagePage {
         let field = cx.new(|cx| {
             // Markdown, so several lines: Return makes a new line.
             FieldState::new(window, cx)
-                .rows(5)
-                .placeholder("a caption")
+                .rows(3)
+                .placeholder("add a caption")
                 .default_value(image.caption.clone())
         });
         let id = self.id.clone();
@@ -426,9 +431,17 @@ impl ImagePage {
                 );
             }
             section = section.row(
-                FormRow::new(name)
-                    .stacked()
-                    .control(form_buttons(buttons, look)),
+                Stack::column()
+                    .space(Space::S)
+                    .child(Text::new(TypeRole::Fine).tone(Tone::Muted).child(*name))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .gap_x(look.space(Space::Xs))
+                            .gap_y(look.space(Space::S))
+                            .children(buttons),
+                    ),
             );
         }
         let off = self.saving || effect == Effect::Original;
@@ -503,7 +516,7 @@ impl ImagePage {
                     set(&mut look, ((low + f * (high - low)) / step).round() * step);
                     page.try_look(look, cx);
                 }));
-            section = section.row(FormRow::new(name).control(div().w_full().child(slider)));
+            section = section.row(adjustment(name, slider, look));
         }
         let patterns = Picker::new(
             "pattern",
@@ -536,8 +549,8 @@ impl ImagePage {
             page.try_look(look, cx);
         }));
         section = section
-            .row(FormRow::new("pattern").control(patterns))
-            .row(FormRow::new("screen").control(screens));
+            .row(adjustment("pattern", patterns, look))
+            .row(adjustment("screen", screens, look));
         let mut controls = Vec::new();
         controls.push(
             Button::new("save-effect", ButtonKind::Bordered)
@@ -553,7 +566,6 @@ impl ImagePage {
                 )
                 .on_click(cx.listener(move |page, _, _, cx| {
                     let id = page.id.clone();
-                    let album = page.album.clone();
                     let url = url.clone();
                     let this = cx.entity().downgrade();
                     let failed = this.clone();
@@ -564,16 +576,7 @@ impl ImagePage {
                             cx,
                             move |s| s.client.set_effect(&url, drawn),
                             move |lib, (), cx| {
-                                if let Some(detail) = lib.photos.get_mut(&id) {
-                                    detail.photo.set_look(drawn);
-                                }
-                                if let Some(image) = lib
-                                    .details
-                                    .get_mut(&album)
-                                    .and_then(|a| a.photos.iter_mut().find(|i| i.id == id))
-                                {
-                                    image.set_look(drawn);
-                                }
+                                lib.set_look(&id, drawn);
                                 this.update(cx, |page, cx| {
                                     page.saving = false;
                                     page.preview = None;
@@ -626,6 +629,206 @@ impl ImagePage {
         )
     }
 
+    /// What stands beside the picture, in the order the web has it. `said` is
+    /// what is still to come of a picture that is already shown.
+    #[allow(clippy::too_many_arguments)]
+    fn panel(
+        &mut self,
+        image: &Photo,
+        detail: Option<&PhotoDetail>,
+        said: Option<AnyElement>,
+        writes: bool,
+        look: &Look,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        let mut panel = Vec::new();
+        if writes {
+            let caption = self.caption(image, window, cx);
+            panel.push(TextArea::new(&caption).label("caption").into_any_element());
+        } else if !image.caption.trim().is_empty() {
+            let caption = Text::new(TypeRole::Body).tone(Tone::Ink);
+            panel.push(caption.child(image.caption.clone()).into_any_element());
+        }
+        panel.extend(said);
+        panel.extend(self.share(image, look, cx));
+        panel.push(self.links(image, writes, look).into_any_element());
+        let facts = image.details.facts();
+        if !facts.is_empty() {
+            panel.push(DetailGroup::new("details").rows(facts).into_any_element());
+        }
+        let map = detail.and_then(|d| d.map.as_ref());
+        if let Some(place) = place::section(image, map, writes, look, window, cx) {
+            panel.push(place.into_any_element());
+        }
+        let files = self.files(image, detail, writes, look, cx);
+        panel.push(files.into_any_element());
+        panel.extend(self.found_in(detail, look, cx));
+        if writes {
+            panel.push(self.verbs(image, look, window, cx));
+        }
+        if writes && image.set_effect.is_some() && image.thumb.is_some() {
+            panel.push(
+                Disclosure::new("effects", "picture effect")
+                    .child(Effects {
+                        page: cx.entity(),
+                        image: image.clone(),
+                    })
+                    .into_any_element(),
+            );
+        }
+        panel.push(about(image, detail).into_any_element());
+        panel
+    }
+
+    /// The links to it, or the way to make one.
+    fn links(&self, image: &Photo, writes: bool, look: &Look) -> FormSection {
+        let Some(to) = &image.links else {
+            let id = self.id.clone();
+            let make = Button::new("make-link", ButtonKind::Bordered)
+                .label("make a link")
+                .disabled(!writes || image.status != Status::Ready)
+                .on_click(move |_, _, cx| {
+                    library(cx).update(cx, |lib, cx| lib.share_photo(&id, cx));
+                });
+            return FormSection::titled("links")
+                .row(form_buttons(vec![make.into_any_element()], look))
+                .footer("only you can see it. anyone with a link could, even in a private album");
+        };
+        let link = |name: &'static str, text: &str| {
+            let id = SharedString::from(format!("link-{name}"));
+            FormRow::new(name)
+                .compact()
+                .stacked()
+                .control(CopyText::new(id, text.to_string()))
+        };
+        FormSection::titled("links")
+            .row(link("page", &to.page))
+            .row(link("file", &to.file))
+            .row(link("markdown", &to.markdown))
+            .row(link("bbcode", &to.bbcode))
+            .row(link("html", &to.html))
+            .footer("anyone with a link can see it")
+    }
+
+    /// The albums it is in, besides the one it is looked at in.
+    fn found_in(&self, detail: Option<&PhotoDetail>, look: &Look, cx: &App) -> Option<AnyElement> {
+        let lib = self.library.read(cx);
+        let albums: Vec<AnyElement> = detail?
+            .albums
+            .iter()
+            .filter(|id| Some(*id) != self.album.as_ref())
+            .filter_map(|id| lib.album(id))
+            .map(|album| {
+                let id = album.id.clone();
+                Button::new(SharedString::from(format!("in-{id}")), ButtonKind::Link)
+                    .text(title(album))
+                    .on_click(move |_, _, cx| go(Route::Album(id.clone()), cx))
+                    .into_any_element()
+            })
+            .collect();
+        if albums.is_empty() {
+            return None;
+        }
+        let word = if self.album.is_some() {
+            "also in"
+        } else {
+            "in"
+        };
+        let word = Text::new(TypeRole::Fine).tone(Tone::Muted).child(word);
+        let row = std::iter::once(word.into_any_element()).chain(albums);
+        Some(form_buttons(row.collect(), look))
+    }
+
+    /// What can be done with it here.
+    fn verbs(
+        &self,
+        image: &Photo,
+        look: &Look,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let mut verbs = Vec::new();
+        let here = self.route(self.id.clone());
+        // Back from it once it is out of the album, unless another page shows
+        // by then.
+        let left = move |cx: &mut App| {
+            if showing(cx).as_ref() == Some(&here) {
+                back(cx);
+            }
+        };
+        if let Some(album) = &self.album {
+            let covers = self.library.read(cx).album(album);
+            let is_cover = covers.is_some_and(|a| a.cover.as_ref() == Some(&self.id));
+            let (album, id) = (album.clone(), self.id.clone());
+            verbs.push(
+                Button::new("set-cover", ButtonKind::Bordered)
+                    .label(if is_cover {
+                        "album cover"
+                    } else {
+                        "make cover"
+                    })
+                    .disabled(is_cover || image.status != Status::Ready)
+                    .on_click(move |_, _, cx| {
+                        let (album, id) = (album.clone(), id.clone());
+                        library(cx).update(cx, |lib, cx| lib.set_cover(&album, id, cx));
+                    })
+                    .into_any_element(),
+            );
+        }
+        let (from, ids) = (self.album.clone(), vec![self.id.clone()]);
+        let moved = {
+            let (left, moves) = (left.clone(), from.is_some());
+            move |cx: &mut App| {
+                if moves {
+                    left(cx)
+                }
+            }
+        };
+        verbs.push(
+            div()
+                .id("into-album")
+                .koan_menu_on_press("into-album-menu", window, cx, move |menu, _, cx| {
+                    into_album(menu, from.as_deref(), &ids, moved.clone(), cx)
+                })
+                .child(
+                    Button::new("into-album-button", ButtonKind::Bordered)
+                        .icon(Icon::Album)
+                        .label(if self.album.is_some() {
+                            "move…"
+                        } else {
+                            "add to album…"
+                        }),
+                )
+                .into_any_element(),
+        );
+        if let Some(album) = self.album.clone() {
+            let id = self.id.clone();
+            verbs.push(
+                Button::new("remove", ButtonKind::Bordered)
+                    .label("remove")
+                    .help("out of this album. it stays in your library")
+                    .on_click(move |_, _, cx| {
+                        let (ids, left) = (vec![id.clone()], left.clone());
+                        library(cx).update(cx, |lib, cx| lib.take_out(&album, ids, cx, left));
+                    })
+                    .into_any_element(),
+            );
+        }
+        let this = cx.entity().downgrade();
+        verbs.push(
+            Button::new("delete", ButtonKind::Bordered)
+                .label("delete…")
+                .destructive(true)
+                .on_click(move |_, window, cx| {
+                    let page = this.clone();
+                    sheet::confirm(delete(1), window, cx, move |cx| trash(&page, cx));
+                })
+                .into_any_element(),
+        );
+        form_buttons(verbs, look)
+    }
+
     /// The files it has as they came, what is being sent for it, and the ways
     /// to add to them and to take them away.
     fn files(
@@ -636,29 +839,39 @@ impl ImagePage {
         look: &Look,
         cx: &App,
     ) -> FormSection {
-        let mut section = FormSection::titled("files");
+        let row = |name: &str, said: Option<String>, old: bool| {
+            let tone = if old { Tone::Muted } else { Tone::Ink };
+            Stack::row()
+                .space(Space::M)
+                .child(
+                    div().flex_1().min_w_0().child(
+                        Text::new(TypeRole::Fine)
+                            .tone(tone)
+                            .truncate()
+                            .child(name.to_string()),
+                    ),
+                )
+                .children(said.map(|said| Text::new(TypeRole::Fine).tone(Tone::Muted).child(said)))
+        };
+        let mut files = Stack::column().space(Space::S);
         match detail {
-            // Only its album's word for it so far, or kept by an app that did
-            // not read them.
-            None => section = section.row(FormRow::data(image.name.clone())),
-            Some(detail) if detail.files.is_empty() => {
-                section = section.row(FormRow::data(image.name.clone()));
-            }
-            Some(detail) => {
+            Some(detail) if !detail.files.is_empty() => {
                 let latest: Vec<&str> = detail.latest().map(|f| f.id.as_str()).collect();
-                section = section.rows(detail.files.iter().map(|file| {
-                    let size = human(file.bytes);
-                    let said = if latest.contains(&file.id.as_str()) {
-                        size
+                files = files.children(detail.files.iter().map(|file| {
+                    let (size, old) = (human(file.bytes), !latest.contains(&file.id.as_str()));
+                    let said = if old {
+                        format!("replaced · {size}")
                     } else {
-                        format!("{size} · replaced")
+                        size
                     };
-                    FormRow::data(file.name.clone())
-                        .value(said)
-                        .into_any_element()
+                    row(&file.name, Some(said), old)
                 }));
             }
+            // Only its album's word for it so far, or kept by an app that did
+            // not read them.
+            _ => files = files.child(row(&image.name, None, false)),
         }
+        let mut section = FormSection::titled("files").row(files);
         section = section.rows(sending::versions(&self.id, cx));
         let mut buttons = Vec::new();
         if writes {
@@ -669,8 +882,9 @@ impl ImagePage {
                     .on_click(move |_, _, cx| {
                         let (album, id) = (album.clone(), id.clone());
                         photos::files(cx, move |files, cx| {
-                            library(cx)
-                                .update(cx, |lib, cx| lib.new_versions(&album, &id, files, cx));
+                            library(cx).update(cx, |lib, cx| {
+                                lib.new_versions(album.as_deref(), &id, files, cx)
+                            });
                         });
                     })
                     .into_any_element(),
@@ -686,7 +900,7 @@ impl ImagePage {
             );
         }
         if !buttons.is_empty() {
-            section = section.row(FormRow::new("").control(form_buttons(buttons, look)));
+            section = section.row(form_buttons(buttons, look));
         }
         // One it had already goes with no other word.
         let known = self.library.read(cx).sending.iter().rev().find_map(|item| {
@@ -703,17 +917,17 @@ impl ImagePage {
         }
     }
 
+    /// The picture, as large as `room` lets it be.
     fn picture(
         &self,
         image: &Photo,
+        room: Size<Pixels>,
         look: &Look,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let room = window.viewport_size();
-        let margin = f32::from(look.space(Space::Xl));
-        let most_w = (f32::from(room.width) - 2.0 * margin).max(160.0);
-        let most_h = (f32::from(room.height) * 0.62).max(160.0);
+        let most_w = f32::from(room.width).max(160.0);
+        let most_h = f32::from(room.height).max(160.0);
         let (w, h) = (image.width.max(1) as f32, image.height.max(1) as f32);
         let scale = (most_w / w).min(most_h / h).min(1.0);
         // Whole pixels, which an effect is drawn for one for one.
@@ -777,25 +991,121 @@ impl ImagePage {
     }
 }
 
-/// What the files of `image` say of it, when they say anything.
-fn said(image: &Photo) -> Option<FormSection> {
-    let facts = image.details.facts();
-    let stars = image.details.stars();
-    if facts.is_empty() && stars.is_none() {
-        return None;
-    }
-    let mut section = FormSection::titled("details");
-    for (label, value) in facts {
-        section = section.row(line(label, value));
-    }
-    if let Some(stars) = stars {
-        section = section.row(FormRow::new("rating").control(Stars::new("rating", stars * 2, 5)));
-    }
-    Some(section)
+/// An effect's adjustment: its name, and the control it is set with.
+fn adjustment(name: &'static str, control: impl IntoElement, look: &Look) -> impl IntoElement {
+    Stack::row()
+        .items_center()
+        .child(
+            div()
+                .flex_none()
+                .w(look.spaced(ADJUSTMENT))
+                .child(Text::new(TypeRole::Meta).tone(Tone::Ink).child(name)),
+        )
+        .child(div().flex_1().min_w_0().child(control))
 }
 
-fn line(label: &str, value: impl Into<SharedString>) -> FormRow {
-    FormRow::new(label).value(value)
+/// A button over the edge of the picture, on a ground that shows it on any.
+fn over(button: Button, look: &Look) -> Div {
+    div().bg(look.palette.bg.hsla().opacity(0.75)).child(button)
+}
+
+/// How the making of `photo` stands, `None` once there is nothing to say of
+/// it.
+fn standing(photo: &Photo, making: bool, progress: Option<u16>, look: &Look) -> Option<Stack> {
+    if photo.status == Status::Failed {
+        let why = failure(photo.failure.as_deref().unwrap_or_default());
+        return Some(
+            Stack::column().child(
+                Text::new(TypeRole::Control)
+                    .tone(Tone::Bad)
+                    .child(format!("it couldn't be made: {why}")),
+            ),
+        );
+    }
+    if !making {
+        // GPUI plays no video.
+        let words = if photo.links.is_some() {
+            "videos play in the browser: click it to open"
+        } else {
+            "videos play in the browser: make a link to open it"
+        };
+        return photo.is_video().then(|| {
+            Stack::column().child(Text::new(TypeRole::Fine).tone(Tone::Muted).child(words))
+        });
+    }
+    let what = if photo.is_video() { "video" } else { "photo" };
+    let line = match progress {
+        Some(p) => format!("processing the {what} on the server: {}%", p / 10),
+        None => format!("processing the {what} on the server"),
+    };
+    let bar = progress.map(|p| ProgressBar::new("making-progress", Some(f32::from(p) / 1000.0)));
+    Some(
+        Stack::column()
+            .space(Space::S)
+            .child(
+                Stack::row()
+                    .space(Space::S)
+                    .items_center()
+                    .child(Spinner::new(look.spaced(16.0)).announced("making", &line))
+                    .child(Text::new(TypeRole::Control).tone(Tone::Muted).child(line)),
+            )
+            .children(bar),
+    )
+}
+
+/// What the server knows of `photo` itself: how often it was looked at, its
+/// size and its length.
+fn about(photo: &Photo, detail: Option<&PhotoDetail>) -> DetailGroup {
+    let mut about = DetailGroup::new("about");
+    if let Some(PhotoDetail { views, .. }) = detail {
+        let (all, recent) = (views.all.views, views.recent.views);
+        about = about.row("views", format!("{all} · {recent} this month"));
+    }
+    if photo.width > 0 {
+        let (width, height, size) = (photo.width, photo.height, human(photo.bytes));
+        about = about.row("size", format!("{width}×{height} · {size}"));
+    }
+    if let Some(ms) = photo.duration_ms {
+        let sound = if photo.audio { "with sound" } else { "silent" };
+        about = about.row("length", format!("{} · {sound}", clock(ms as f64 / 1000.0)));
+    }
+    if let Some(note) = photo.converted_note() {
+        about = about.row("kept", note);
+    } else if photo.as_recorded {
+        about = about.row("kept", "as recorded");
+    }
+    about
+}
+
+/// Puts `page`'s photo in the trash, then goes back from it once what it was
+/// listed in is read without it, and only from its own page: another may be
+/// showing by then.
+fn trash(page: &WeakEntity<ImagePage>, cx: &mut App) {
+    let leaves = page.update(cx, |page, cx| {
+        if page.leaving.is_some() {
+            return None;
+        }
+        page.leave(cx);
+        Some((page.id.clone(), page.route(page.id.clone())))
+    });
+    let Ok(Some((id, route))) = leaves else {
+        return;
+    };
+    let (page, failed) = (page.clone(), page.clone());
+    library(cx).update(cx, |lib, cx| {
+        lib.trash_photos(
+            vec![id],
+            cx,
+            move |cx| {
+                if showing(cx) == Some(route) {
+                    back(cx);
+                } else {
+                    stay(&page, cx);
+                }
+            },
+            move |cx| stay(&failed, cx),
+        )
+    });
 }
 
 /// `page` is not leaving after all: it draws what the library holds.
@@ -819,19 +1129,11 @@ impl Render for ImagePage {
             .get(&self.id)
             .cloned()
             .map(|d| (d.photo.clone(), Some(d)));
-        let held = || {
-            let album = lib.details.get(&self.album)?;
-            let image = album.photos.iter().find(|i| i.id == self.id)?;
-            Some((image.clone(), None))
-        };
+        let held = || Some((self.listed(lib)?.clone(), None));
         let leaving = || self.leaving.clone();
         let Some((mut image, detail)) = read.or_else(held).or_else(leaving) else {
-            let gone = lib
-                .details
-                .get(&self.album)
-                .is_some_and(|a| !a.photos.iter().any(|i| i.id == self.id));
-            if !gone {
-                return crate::albums::waiting("picture-waiting", "reading the picture", &look);
+            if lib.photos_of(self.album.as_deref()).is_none() {
+                return crate::albums::waiting("photo-waiting", "reading the photo", &look);
             }
             return div()
                 .size_full()
@@ -839,7 +1141,7 @@ impl Render for ImagePage {
                 .items_center()
                 .justify_center()
                 .child(
-                    EmptyState::new(Icon::Album, "this picture is gone")
+                    EmptyState::new(Icon::Album, "this photo is gone")
                         .detail("it was deleted or moved"),
                 )
                 .into_any_element();
@@ -848,246 +1150,101 @@ impl Render for ImagePage {
         if image.links.is_none() {
             image.links = held().and_then(|(image, _)| image.links);
         }
-        let title = if image.caption.trim().is_empty() {
-            image.name.clone()
-        } else {
-            image.caption.clone()
-        };
-        let mut status = match image.status {
-            Status::Ready => None,
-            Status::Failed => Some((
-                format!(
-                    "it couldn't be made: {}",
-                    failure(image.failure.as_deref().unwrap_or_default())
-                ),
-                Tone::Bad,
-            )),
-            // Shown below with its progress.
-            _ => None,
-        };
         let making = !matches!(image.status, Status::Ready | Status::Failed);
         let progress = making
             .then(|| lib.progress.get(&image.id).copied().or(image.progress))
             .flatten();
-        let caption = self.caption(&image, window, cx);
-        if image.is_video() && image.status == Status::Ready {
-            status = Some((
-                if image.links.is_some() {
-                    "videos play in the browser: click it to open".into()
-                } else {
-                    "videos play in the browser: make a link to open it".into()
-                },
-                Tone::Muted,
-            ));
-        }
         self.keep_polling(making, cx);
-        let making = making.then(|| {
-            let what = if image.is_video() { "video" } else { "picture" };
-            let line = match progress {
-                Some(p) => format!("processing the {what} on the server: {}%", p / 10),
-                None => format!("processing the {what} on the server"),
-            };
-            Stack::column()
-                .space(Space::Xs)
-                .child(
-                    Stack::row()
-                        .space(Space::S)
-                        .items_center()
-                        .child(Spinner::new(look.spaced(16.0)).announced("making", &line))
-                        .child(Text::new(TypeRole::Control).tone(Tone::Muted).child(line)),
-                )
-                .children(
-                    progress
-                        .map(|p| ProgressBar::new("making-progress", Some(f32::from(p) / 1000.0))),
-                )
-        });
-        let share = self.share(&image, &look, cx);
-        let pager = self.pager(cx);
-        let head = Stack::column()
-            .space(Space::S)
-            .children(pager)
-            .child(self.picture(&image, &look, window, cx))
-            .child(Text::new(TypeRole::Title).tone(Tone::Ink).child(title))
-            .children(
-                status.map(|(text, tone)| Text::new(TypeRole::Control).tone(tone).child(text)),
-            )
-            .children(making)
-            .children(share)
-            .children(
-                image
-                    .converted_note()
-                    .map(|note| Text::new(TypeRole::Meta).tone(Tone::Muted).child(note)),
-            );
-        let mut about = FormSection::titled("about").row(line(
-            "size",
-            format!("{}×{} · {}", image.width, image.height, human(image.bytes)),
-        ));
-        if let Some(ms) = image.duration_ms {
-            let sound = if image.audio { "with sound" } else { "silent" };
-            about = about.row(line(
-                "length",
-                format!("{} · {sound}", clock(ms as f64 / 1000.0)),
-            ));
-        }
-        if image.converted_note().is_some() {
-            about = about.row(line("kept", "converted"));
-        } else if image.as_recorded {
-            about = about.row(line("kept", "as recorded"));
-        }
-        about = about.row(match &detail {
-            Some(PhotoDetail { views, .. }) => line(
-                "views",
-                format!("{} · {} this month", views.all.views, views.recent.views),
-            ),
-            None => FormRow::new("views").control(Spinner::new(look.spaced(12.0))),
-        });
-        // Each link under its name, so they line up however long they are.
-        let link = |name: &'static str, text: &str| {
-            FormRow::new(name).stacked().control(CopyText::new(
-                SharedString::from(format!("link-{name}")),
-                text.to_string(),
-            ))
-        };
-        let links = FormSection::titled("links");
-        let links = if let Some(to) = &image.links {
-            links
-                .row(link("page", &to.page))
-                .row(link("file", &to.file))
-                .row(link("markdown", &to.markdown))
-                .row(link("bbcode", &to.bbcode))
-                .row(link("html", &to.html))
-                .footer("anyone with a link can see it")
+
+        let insets = system_insets(Clear::System, window);
+        let bar = bar_inset(window, cx);
+        let viewport = window.viewport_size();
+        let width = viewport.width - insets.left - insets.right;
+        let beside = !look.compact && width >= look.spaced(BESIDE);
+        let margin = look.space(Space::L);
+        let stage = if beside {
+            Size {
+                width: width - look.spaced(PANEL) - margin * 2.0,
+                height: viewport.height - bar - insets.bottom - margin * 2.0,
+            }
         } else {
-            let id = self.id.clone();
-            let make = Button::new("make-link", ButtonKind::Bordered)
-                .label("make a link")
-                .disabled(!writes || image.status != Status::Ready)
-                .on_click(move |_, _, cx| {
-                    library(cx).update(cx, |lib, cx| lib.share_photo(&id, cx));
-                });
-            links
-                .row(FormRow::new("").control(make))
-                .footer("only you can see it. anyone with a link could, even in a private album")
+            Size {
+                width: width - margin * 2.0,
+                height: viewport.height * TALLEST,
+            }
         };
-        let mut form = Form::new("image-form").section(head);
-        if writes {
-            form = form.section(
-                FormSection::new()
-                    .row(
-                        FormRow::new("caption")
-                            .stacked()
-                            .control(TextArea::new(&caption).label("caption")),
-                    )
-                    .footer("markdown; saved when you leave the field"),
-            );
-        }
-        if let Some(details) = said(&image) {
-            form = form.section(details);
-        }
-        let effects = (writes && image.set_effect.is_some() && image.thumb.is_some()).then(|| {
-            Disclosure::new("effects", "picture effect")
-                .child(Effects {
-                    page: cx.entity(),
-                    image: image.clone(),
-                })
+        let standing = standing(&image, making, progress, &look);
+        // Where there is no picture to show, what became of it is in its place.
+        let (shown, said) = match standing {
+            Some(standing) if image.still().is_none() => {
+                let words = div()
+                    .w_full()
+                    .max_w(look.spaced(PANEL))
+                    .py(look.space(Space::Xl))
+                    .child(standing);
+                (words.into_any_element(), None)
+            }
+            standing => (
+                self.picture(&image, stage, &look, window, cx),
+                standing.map(IntoElement::into_any_element),
+            ),
+        };
+        let (before, after) = self.neighbours(cx);
+        let edge = || div().absolute().top_0().bottom_0().flex().items_center();
+        let stage = div()
+            .id("stage")
+            .relative()
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(shown)
+            .children(before.map(|_| {
+                let previous = Button::icon_only("previous", Icon::Back, "previous (←)")
+                    .on_click(cx.listener(|page, _, _, cx| page.turn(false, cx)));
+                edge().left_0().child(over(previous, &look))
+            }))
+            .children(after.map(|_| {
+                let next = Button::icon_only("next", Icon::Forward, "next (→)")
+                    .on_click(cx.listener(|page, _, _, cx| page.turn(true, cx)));
+                edge().right_0().child(over(next, &look))
+            }));
+        let panel = self.panel(&image, detail.as_ref(), said, writes, &look, window, cx);
+        let page = if beside {
+            div()
+                .size_full()
+                .pt(bar)
+                .flex()
+                .child(
+                    stage
+                        .flex_1()
+                        .min_w_0()
+                        .h_full()
+                        .border_t(look.hairline)
+                        .border_color(look.palette.rule.hsla()),
+                )
+                .child(
+                    div()
+                        .flex_none()
+                        .w(look.spaced(PANEL))
+                        .h_full()
+                        .border_l(look.hairline)
+                        .border_t(look.hairline)
+                        .border_color(look.palette.rule.hsla())
+                        .child(
+                            Form::new(SharedString::from(format!("panel-{}", self.id)))
+                                .sections(panel)
+                                .build(&look),
+                        ),
+                )
                 .into_any_element()
-        });
-        let map = detail.as_ref().and_then(|d| d.map.as_ref());
-        if let Some(place) = place::section(&image, map, writes, &look, window, cx) {
-            form = form.section(place);
-        }
-        form = form
-            .section(self.files(&image, detail.as_ref(), writes, &look, cx))
-            .sections(effects)
-            .section(links)
-            .section(about);
-        if writes {
-            let (album, cover) = (self.album.clone(), self.id.clone());
-            let delete = self.id.clone();
-            let this = cx.entity().downgrade();
-            form = form.section(
-                FormSection::new().row(
-                    FormRow::new("").control(
-                        div()
-                            .flex()
-                            .gap(look.space(Space::M))
-                            .child(
-                                Button::new("set-cover", ButtonKind::Bordered)
-                                    .label("set as cover")
-                                    .on_click(move |_, _, cx| {
-                                        let (album, id) = (album.clone(), cover.clone());
-                                        library(cx)
-                                            .update(cx, |lib, cx| lib.set_cover(&album, id, cx));
-                                    }),
-                            )
-                            .child(
-                                Button::new("delete", ButtonKind::Bordered)
-                                    .label("delete…")
-                                    .destructive(true)
-                                    .on_click(move |_, window, cx| {
-                                        let id = delete.clone();
-                                        let page = this.clone();
-                                        sheet::confirm(
-                                            Confirm {
-                                                title: "delete this picture?".into(),
-                                                verb: "delete".into(),
-                                                destructive: true,
-                                                lines: vec![
-                                                    "it goes to the trash, and its links stop"
-                                                        .into(),
-                                                ],
-                                                note: Some(
-                                                    "it can be put back from the web for 30 days"
-                                                        .into(),
-                                                ),
-                                            },
-                                            window,
-                                            cx,
-                                            move |cx| {
-                                                let ids = vec![id.clone()];
-                                                let deleting = page.update(cx, |page, cx| {
-                                                    let deleting = page.leaving.is_some();
-                                                    if !deleting {
-                                                        page.leave(cx);
-                                                    }
-                                                    deleting
-                                                });
-                                                if matches!(deleting, Ok(true)) {
-                                                    return;
-                                                }
-                                                let left = page
-                                                    .read_with(cx, |page, _| Route::Image {
-                                                        album: page.album.clone(),
-                                                        image: page.id.clone(),
-                                                    })
-                                                    .ok();
-                                                let (page, failed) = (page.clone(), page.clone());
-                                                // Back only once its album is read without it,
-                                                // and only from its own page: another may be
-                                                // showing by then.
-                                                library(cx).update(cx, |lib, cx| {
-                                                    lib.trash_photos(
-                                                        ids,
-                                                        cx,
-                                                        move |cx| {
-                                                            if left.is_some() && showing(cx) == left
-                                                            {
-                                                                back(cx);
-                                                            } else {
-                                                                stay(&page, cx);
-                                                            }
-                                                        },
-                                                        move |cx| stay(&failed, cx),
-                                                    )
-                                                });
-                                            },
-                                        );
-                                    }),
-                            ),
-                    ),
-                ),
-            );
-        }
+        } else {
+            Form::new("photo-form")
+                .section(stage.w_full())
+                .sections(panel)
+                .build(&look)
+                .under_bar()
+                .into_any_element()
+        };
         // ← and → turn the page unless a field has the keyboard; the page
         // takes it on arriving, so they work from the start.
         if window.focused(cx).is_none() {
@@ -1113,21 +1270,21 @@ impl Render for ImagePage {
                 }
                 cx.stop_propagation();
             }))
-            .child(form.build(&look).under_bar())
+            .child(page)
             .into_any_element()
     }
 }
 
-/// Asks the server for picture `id` in `album`.
-fn read_photo(library: &Entity<Library>, album: &str, id: &str, cx: &mut App) {
+/// Asks the server for photo `id`, looked at in `album`.
+fn read_photo(library: &Entity<Library>, album: Option<&str>, id: &str, cx: &mut App) {
     library.update(cx, |lib, cx| {
         let href = lib
             .photos
             .get(id)
             .map(|d| d.photo.href.clone())
             .or_else(|| {
-                let album = lib.details.get(album)?;
-                Some(album.photos.iter().find(|i| i.id == id)?.href.clone())
+                let photos = lib.photos_of(album)?;
+                Some(photos.iter().find(|p| p.id == id)?.href.clone())
             })
             .unwrap_or_else(|| format!("/api/photos/{id}"));
         lib.read_photo(&href, cx);

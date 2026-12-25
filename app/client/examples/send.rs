@@ -33,7 +33,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let _ = tx.send(());
         },
     );
-    uploads.add(&made.id, within(files));
+    uploads.add(Some(&made.id), within(files));
     while rx.recv_timeout(Duration::from_secs(600)).is_ok() {
         let items = uploads.items();
         if items.iter().all(|i| i.phase.ended()) {
