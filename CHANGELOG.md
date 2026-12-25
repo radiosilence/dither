@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.33.0
+
+### Changed
+
+- **Maps are shown from the start, and the picture effects are folded away.** The page of a photo that says where it was taken has its map without *show maps* being pressed first, in every library, so OpenStreetMap learns roughly where the photos opened were taken, though not by whom; *hide maps* stops that for the whole library. The effects are under *picture effect*, on the web and in the app, and their previews are drawn only once it is opened.
+
 ## 0.32.1
 
 ### Changed
