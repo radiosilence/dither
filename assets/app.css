@@ -3766,9 +3766,14 @@
     flex-shrink: 0;
   }
 
+  .tray-item[data-state="failed"] .tray-text {
+    gap: calc(var(--spacing) * .5);
+    grid-template-columns: minmax(0, 1fr);
+    display: grid;
+  }
+
   .tray-item[data-state="failed"] .tray-state {
     color: var(--bad);
-    flex-shrink: 1;
   }
 
   .tray-item[data-state="done"] {

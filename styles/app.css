@@ -94,8 +94,13 @@
     @apply shrink-0 text-fine text-muted tabular-nums;
   }
 
+  /* Why it failed goes under its name, which a sentence beside it would push out. */
+  .tray-item[data-state="failed"] .tray-text {
+    @apply grid grid-cols-[minmax(0,1fr)] gap-0.5;
+  }
+
   .tray-item[data-state="failed"] .tray-state {
-    @apply shrink text-bad;
+    @apply text-bad;
   }
 
   .tray-item[data-state="done"] {
