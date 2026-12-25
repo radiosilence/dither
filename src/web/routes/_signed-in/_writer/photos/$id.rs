@@ -137,8 +137,13 @@ impl Facts {
                 .and_then(|t| t.get(..16))
                 .map(|t| t.replace('T', " "))
                 .unwrap_or_default(),
-            // Some cameras say who made them in the model too.
-            camera: if model.to_lowercase().starts_with(&make.to_lowercase()) {
+            // Some cameras say who made them in the model too: `NIKON Z 6`, by
+            // `NIKON CORPORATION`.
+            camera: if make
+                .split_whitespace()
+                .next()
+                .is_none_or(|name| model.to_lowercase().starts_with(&name.to_lowercase()))
+            {
                 model.into()
             } else {
                 format!("{make} {model}").trim().into()
@@ -550,6 +555,16 @@ mod tests {
         assert_eq!(facts.camera, "Canon EOS R5");
         assert_eq!(facts.settings, "35 mm · f/2.8 · 1/250 s · ISO 400");
         assert_eq!(exposure(2.5), "2.5 s");
+        let camera = |make: &str, model: &str| {
+            Facts::of(&Details {
+                make: Some(make.into()),
+                model: Some(model.into()),
+                ..Details::default()
+            })
+            .camera
+        };
+        assert_eq!(camera("NIKON CORPORATION", "NIKON Z 6"), "NIKON Z 6");
+        assert_eq!(camera("FUJIFILM", "X-H2"), "FUJIFILM X-H2");
         assert!(facts.any() && !Facts::of(&Details::default()).any());
     }
 

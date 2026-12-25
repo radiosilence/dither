@@ -58,7 +58,12 @@
       .class("truncate")
       .attr("title", __("your account"))
   }}
-  {{ kit::Link::new(__("sign out"), crate::web::paths::LOGOUT).attr("rel", "external") }}
+  {#- A phone's bar has no room for it. The account's page, which the name leads to, has it too. #}
+  {{
+      kit::Link::new(__("sign out"), crate::web::paths::LOGOUT)
+          .attr("rel", "external")
+          .class("max-sm:hidden")
+  }}
 {% endfilter %}
     <main id="main" class="page">{% block main %}{% endblock %}</main>
     {#- What the script shows of files being dropped or sent. It goes on from one page to the next, so it is never drawn

@@ -4779,6 +4779,12 @@
       padding-top: calc(var(--spacing) * 5);
     }
   }
+
+  @media not all and (min-width: 40rem) {
+    .max-sm\:hidden {
+      display: none;
+    }
+  }
 }
 
 @font-face {
