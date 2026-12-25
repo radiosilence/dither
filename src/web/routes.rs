@@ -1,0 +1,133 @@
+//! Written by `sdo` from the files in `routes/`. What is changed here is lost.
+
+use ::askamastar::RouterExt as _;
+
+#[path = "routes"]
+pub mod __root {
+    #[path = "__root.rs"]
+    mod __file;
+    pub use __file::*;
+}
+
+#[path = "routes"]
+pub mod _signed_in {
+    #[path = "_signed-in.rs"]
+    mod __file;
+    pub use __file::*;
+
+    #[path = "_signed-in"]
+    pub mod _writer {
+        #[path = "_writer.rs"]
+        mod __file;
+        pub use __file::*;
+
+        #[path = "_writer"]
+        pub mod _admin {
+            #[path = "_admin.rs"]
+            mod __file;
+            pub use __file::*;
+
+            #[path = "_admin"]
+            pub mod accounts {
+                #[path = "accounts.rs"]
+                mod __file;
+                pub use __file::*;
+            }
+        }
+
+        #[path = "_writer"]
+        pub mod albums {
+            #[path = "albums.rs"]
+            mod __file;
+            pub use __file::*;
+
+            #[path = "albums"]
+            pub mod id {
+                #[path = "$id.rs"]
+                mod __file;
+                pub use __file::*;
+
+                #[path = "$id"]
+                pub mod mover {
+                    #[path = "mover.rs"]
+                    mod __file;
+                    pub use __file::*;
+                }
+            }
+        }
+
+        #[path = "_writer"]
+        pub mod images {
+            #[path = "images.rs"]
+            mod __file;
+            pub use __file::*;
+
+            #[path = "images"]
+            pub mod id {
+                #[path = "$id.rs"]
+                mod __file;
+                pub use __file::*;
+            }
+        }
+    }
+
+    #[path = "_signed-in"]
+    pub mod account {
+        #[path = "account.rs"]
+        mod __file;
+        pub use __file::*;
+    }
+}
+
+#[path = "routes"]
+pub mod albums {
+    #[path = "albums"]
+    pub mod id {
+        #[path = "$id.rs"]
+        mod __file;
+        pub use __file::*;
+
+        #[path = "$id/-grid.rs"]
+        pub mod _grid;
+    }
+}
+
+#[path = "routes"]
+pub mod index {
+    #[path = "index.rs"]
+    mod __file;
+    pub use __file::*;
+}
+
+#[rustfmt::skip]
+pub fn router(state: &__root::Context) -> ::axum::Router<__root::Context> {
+    ::axum::Router::new()
+        .page::<index::Albums>()                                        // GET  /
+        .merge(_signed_in::layer(::axum::Router::new()
+            .page::<_signed_in::account::Account>()                     // GET  /account
+            .handle(_signed_in::account::change_password)               // POST /account/password
+            .merge(_signed_in::_writer::layer(::axum::Router::new()
+                .handle(_signed_in::_writer::albums::create)            // POST /albums
+                .handle(_signed_in::_writer::albums::id::cover_chosen)  // POST /albums/{id}/cover
+                .handle(_signed_in::_writer::albums::id::cover)         // POST /albums/{id}/cover/{image}
+                .handle(_signed_in::_writer::albums::id::delete)        // POST /albums/{id}/delete
+                .handle(_signed_in::_writer::albums::id::mover::mover)  // GET  /albums/{id}/mover
+                .handle(_signed_in::_writer::images::delete_chosen)     // POST /images/delete
+                .handle(_signed_in::_writer::images::move_images)       // POST /images/move
+                .handle(_signed_in::_writer::images::id::delete_image)  // POST /images/{id}/delete
+                .handle(_signed_in::_writer::images::id::tiff)          // GET  /images/{id}/tiff
+                .handle(_signed_in::_writer::images::id::view)          // GET  /images/{id}/view
+                .merge(_signed_in::_writer::_admin::layer(::axum::Router::new()
+                    .page::<_signed_in::_writer::_admin::accounts::Accounts>()  // GET  /accounts
+                    .handle(_signed_in::_writer::_admin::accounts::create)  // POST /accounts
+                    .handle(_signed_in::_writer::_admin::accounts::delete)  // POST /accounts/{id}/delete
+                    .handle(_signed_in::_writer::_admin::accounts::invite)  // POST /accounts/{id}/invite
+                    .handle(_signed_in::_writer::_admin::accounts::reset)  // POST /accounts/{id}/reset
+                    .handle(_signed_in::_writer::_admin::accounts::set_role)  // POST /accounts/{id}/role
+                ))
+            ))
+        , state))
+        .merge(albums::id::layer(::axum::Router::new()
+            .page::<albums::id::Album>()                                // GET  /albums/{id}
+        , state))
+}

@@ -7,7 +7,7 @@
       <form method="post" action="{{ SetRole::at(a.id) }}">
         {{
             kit::Select::new(SetRole::ROLE)
-                .options(crate::web::page::accounts::roles(
+                .options(crate::web::routes::_signed_in::_writer::_admin::accounts::roles(
                     __p("Role", "user"),
                     __p("Role", "read-only"),
                     __p("Role", "admin"),

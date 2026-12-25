@@ -17,14 +17,14 @@
               .attr("autocapitalize", "none")
               .attr("spellcheck", "false")
               .attr("maxlength", "64")
-              .bind(crate::web::page::accounts::NEW_USER),
+              .bind(crate::web::routes::_signed_in::_writer::_admin::accounts::NEW_USER),
       )
   }}
   {{
       kit::Field::select(
           "newrole",
           __("role"),
-          crate::web::page::accounts::roles(
+          crate::web::routes::_signed_in::_writer::_admin::accounts::roles(
               __p("Role", "user"),
               __p("Role", "read-only"),
               __p("Role", "admin"),

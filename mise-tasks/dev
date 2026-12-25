@@ -1,6 +1,5 @@
 #!/usr/bin/env bash
 #MISE description="Run it on http://127.0.0.1:8080 with a state directory of its own, showing each change in the open page"
-#MISE tools={"github:radiosilence/sando"="0.6.0"}
 #
 # Run it on http://127.0.0.1:8080 with a state directory of its own, so each
 # run starts empty: its first page makes the admin, with the setup code it

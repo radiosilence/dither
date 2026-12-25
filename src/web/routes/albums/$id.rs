@@ -7,38 +7,42 @@
 //! Selection and drag to reorder are the browser script's (`browser/app.ts`),
 //! since they live in the browser.
 
-pub(in crate::web) mod actions;
-mod grid;
-pub(in crate::web) mod mover;
-pub(in crate::web) mod viewer;
-
 use askamastar::{Action, Changes, Live, Page, Part, get, view};
+use axum::Router;
 use axum::extract::{FromRequestParts, OriginalUri, Path};
 use axum::http::StatusCode;
 use axum::http::request::Parts;
+use axum::middleware::from_fn_with_state;
 use axum::response::{IntoResponse, Redirect, Response, Result};
 use koan_kit_web as kit;
 
-use super::albums::Albums;
+use super::_grid::{self, Grid};
 use crate::auth::session::Session;
 use crate::db::{self, Card};
 use crate::error::{AppError, AppResult};
 use crate::topics::Topic;
+use crate::web::layers::app_host_only;
 use crate::web::layout::{Frame, Helpers as _, Name, human, wash_url};
+use crate::web::routes::_signed_in::_writer::albums::id::{CoverChosen, Delete, mover};
+use crate::web::routes::_signed_in::_writer::images::DeleteChosen;
+use crate::web::routes::index::Albums;
 use crate::web::{AppState, paths};
-use actions::{CoverChosen, Delete, DeleteChosen};
-use grid::Grid;
+
+/// An album is not on the public domain.
+pub fn layer(router: Router<AppState>, state: &AppState) -> Router<AppState> {
+    router.layer(from_fn_with_state(state.clone(), app_host_only))
+}
 
 #[get("/albums/{id}")]
-pub(in crate::web) struct Album {
+pub struct Album {
     id: String,
     /// How many of its images are drawn.
-    #[default(grid::STEP)]
+    #[default(_grid::STEP)]
     shown: u32,
 }
 
-#[view("album/page.html")]
-pub(in crate::web) struct AlbumPage {
+#[view("albums/$id/page.html")]
+pub struct AlbumPage {
     frame: Frame,
     /// None once it has been deleted, here or elsewhere, while its page is
     /// open.
@@ -51,7 +55,7 @@ impl AlbumPage {
     }
 }
 
-#[view("album/edited.html")]
+#[view("albums/$id/-edited.html")]
 struct Edited {
     id: String,
     title: String,
@@ -82,7 +86,7 @@ impl Edited {
 }
 
 /// How many images the album holds, what they take, and its hearts.
-#[view("album/summary.html")]
+#[view("albums/$id/-summary.html")]
 struct Summary {
     album: String,
     hearts: i64,
@@ -119,7 +123,7 @@ impl Part for Summary {
 }
 
 /// The album's foot: deleting it, asked with how many images go with it.
-#[view("album/foot.html")]
+#[view("albums/$id/-foot.html")]
 struct Foot {
     album: String,
     count: u64,
@@ -158,8 +162,8 @@ impl Part for Foot {
 }
 
 /// An image's or album's view counts, as its owner sees them.
-#[view("album/views.html")]
-pub(in crate::web) struct ViewCounts {
+#[view("albums/$id/-views.html")]
+pub struct ViewCounts {
     recent: Line,
     all: Line,
     shared: Vec<(String, u64)>,
@@ -186,7 +190,7 @@ crate::i18n::translated!(AlbumPage, Edited, Summary, Foot, ViewCounts);
 
 /// The view counts of image or album `target`. Only its owner's pages draw
 /// them.
-pub(in crate::web) async fn view_counts(state: &AppState, target: &str) -> AppResult<ViewCounts> {
+pub async fn view_counts(state: &AppState, target: &str) -> AppResult<ViewCounts> {
     let since = crate::views::today() - crate::views::RECENT_DAYS + 1;
     let stats = state.db.view_stats(target, since).await?;
     Ok(ViewCounts {
@@ -198,7 +202,7 @@ pub(in crate::web) async fn view_counts(state: &AppState, target: &str) -> AppRe
 }
 
 /// Album `id` if `owner`'s; not found otherwise, as if there were none.
-pub(in crate::web) async fn owned(state: &AppState, owner: &str, id: &str) -> AppResult<db::Album> {
+pub async fn owned(state: &AppState, owner: &str, id: &str) -> AppResult<db::Album> {
     if !crate::id::valid(id) {
         return Err(AppError::NotFound);
     }
@@ -256,9 +260,9 @@ impl Page for Album {
 /// it exists. The app's own requests are answered with a status, never
 /// redirected.
 #[derive(Clone)]
-pub(in crate::web) struct Editor {
-    state: AppState,
-    session: Session,
+pub struct Editor {
+    pub state: AppState,
+    pub session: Session,
 }
 
 impl Editor {

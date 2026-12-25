@@ -5,20 +5,20 @@
 //! and follows every album, since the cards it brings follow none.
 
 use askama_datastar::Html;
-use askamastar::{Address as _, Changes, Live, Page, Part, get, post, view};
-use axum::Extension;
-use axum::extract::{FromRequestParts, State};
+use askamastar::{Address as _, Changes, Live, Page, Part, get, view};
+use axum::extract::FromRequestParts;
 use axum::http::StatusCode;
 use axum::http::request::Parts;
 use axum::response::{IntoResponse, Redirect, Response, Result};
 use koan_kit_web as kit;
 
-use super::album::Album;
 use crate::auth::session::Session;
 use crate::db::{self, Card};
 use crate::error::AppError;
 use crate::topics::Topic;
 use crate::web::layout::{Frame, Helpers as _, Name, human};
+use crate::web::routes::_signed_in::_writer::albums::New;
+use crate::web::routes::albums::id::Album;
 use crate::web::{AppState, paths};
 
 /// Albums in a piece of the list, of which the page opens with one: more than
@@ -27,17 +27,13 @@ use crate::web::{AppState, paths};
 const PIECE: usize = 60;
 
 #[get("/")]
-pub(in crate::web) struct Albums {
+pub struct Albums {
     /// Whether all of them are drawn at once, however many.
     whole: bool,
 }
 
-/// Making an album.
-#[post("/albums")]
-pub(in crate::web) struct New {}
-
-#[view("albums/page.html")]
-pub(in crate::web) struct AlbumsPage {
+#[view("index/page.html")]
+pub struct AlbumsPage {
     frame: Frame,
     broadcasts: bool,
     first: Vec<Live<CardView>>,
@@ -59,19 +55,19 @@ impl AlbumsPage {
 
 /// An album as a card leading to its page. The move dialog offers one as a
 /// choice.
-#[view("albums/card.html")]
-pub(in crate::web) struct CardView {
-    pub(in crate::web) id: String,
-    pub(in crate::web) title: String,
-    pub(in crate::web) count: u64,
+#[view("index/-card.html")]
+pub struct CardView {
+    pub id: String,
+    pub title: String,
+    pub count: u64,
     /// What its images take, when they take anything.
-    pub(in crate::web) size: Option<String>,
-    pub(in crate::web) cover: Option<String>,
-    pub(in crate::web) private: bool,
+    pub size: Option<String>,
+    pub cover: Option<String>,
+    pub private: bool,
 }
 
 impl CardView {
-    pub(in crate::web) fn new(c: Card) -> Self {
+    pub fn new(c: Card) -> Self {
         Self {
             id: c.album.id,
             title: c.album.title,
@@ -106,7 +102,7 @@ impl Part for CardView {
 
 /// The link to all of the albums, where there are more than the page opens
 /// with.
-#[view("albums/all.html")]
+#[view("index/-all.html")]
 struct All {
     count: u64,
     link: Option<Html>,
@@ -144,7 +140,7 @@ impl Part for All {
 }
 
 /// What the albums add up to.
-#[view("albums/usage.html")]
+#[view("index/-usage.html")]
 struct Usage {
     albums: u64,
     images: u64,
@@ -185,7 +181,7 @@ crate::i18n::translated!(AlbumsPage, CardView, All, Usage);
 /// Whose albums `/` shows. On the public domain it is a page that says
 /// nothing, and someone who is not signed in is sent to do so.
 #[derive(Clone)]
-pub(in crate::web) struct Home {
+pub struct Home {
     state: AppState,
     session: Session,
 }
@@ -237,14 +233,4 @@ impl Page for Albums {
         let albums = Topic::Albums(session.username.clone());
         state.db.topics().follow([albums]).or(session.changed())
     }
-}
-
-/// Leads to the album made, untitled and empty.
-pub(in crate::web) async fn create(
-    State(state): State<AppState>,
-    Extension(session): Extension<Session>,
-    _: New,
-) -> Result<Redirect> {
-    let album = state.db.create_album(&session.username, "").await;
-    Ok(Album::at(&album.map_err(AppError::from)?.id).redirect())
 }

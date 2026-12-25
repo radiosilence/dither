@@ -20,7 +20,7 @@
     {%
         filter kit::wrap(kit::TopBar::new(
             "dïther",
-            crate::web::page::albums::Albums::at().to_string(),
+            crate::web::routes::index::Albums::at().to_string(),
         )
         .home_label(__("dïther: your albums"))
         .id("header")
@@ -31,14 +31,20 @@
         )))
     %}
   {% if frame.admin %}{{
-      kit::Link::new(__("accounts"), crate::web::page::accounts::Accounts::at().to_string())
-          .current(frame.name == Name::Accounts)
+      kit::Link::new(
+          __("accounts"),
+          crate::web::routes::_signed_in::_writer::_admin::accounts::Accounts::at().to_string(),
+      )
+      .current(frame.name == Name::Accounts)
   }}{% endif %}
   {{
-      kit::Link::new(frame.login.as_str(), crate::web::page::account::Account::at().to_string())
-          .current(frame.name == Name::Account)
-          .class("truncate")
-          .attr("title", __("your account"))
+      kit::Link::new(
+          frame.login.as_str(),
+          crate::web::routes::_signed_in::account::Account::at().to_string(),
+      )
+      .current(frame.name == Name::Account)
+      .class("truncate")
+      .attr("title", __("your account"))
   }}
   {{ kit::Link::new(__("sign out"), crate::web::paths::LOGOUT).attr("rel", "external") }}
 {% endfilter %}

@@ -7,7 +7,7 @@
   <body class="public">
     <main id="main" class="mx-auto grid max-w-form gap-4 px-[22px] py-24">
       {{
-          kit::Wordmark::new("dïther", crate::web::page::albums::Albums::at().to_string())
+          kit::Wordmark::new("dïther", crate::web::routes::index::Albums::at().to_string())
               .home_label(__("dïther: your albums"))
       }}
       {% block main %}{% endblock %}
