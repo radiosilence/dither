@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.34.1
+
+### Fixed
+
+- **Scrolling in the Mac app no longer freezes.** Pulling a page past its end could stop the window for up to a second at a time, because the two threads that draw it waited on each other. Short and empty pages also stay where they are when scrolled, a page no longer jumps as a pull settles or is let go, and two fingers rested on the trackpad and lifted again no longer hold a page partway.
+
 ## 0.34.0
 
 ### Changed
