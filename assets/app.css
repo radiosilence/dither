@@ -44,8 +44,6 @@
 
 @layer theme {
   :root, :host {
-    --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New",
-    monospace;
     --spacing: .25rem;
     --font-weight-extralight: 200;
     --font-weight-light: 300;
@@ -56,7 +54,7 @@
     --ease-in-out: cubic-bezier(.42, 0, .58, 1);
     --default-transition-duration: .15s;
     --default-transition-timing-function: cubic-bezier(.4, 0, .2, 1);
-    --default-mono-font-family: var(--font-mono);
+    --default-font-family: "Geist Mono", ui-monospace, monospace;
     --color-black: #000;
     --color-white: #fff;
     --text-fine: 12px;
@@ -136,7 +134,7 @@
   }
 
   code, kbd, samp, pre {
-    font-family: var(--default-mono-font-family, ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace);
+    font-family: var(--default-font-family, ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace);
     font-feature-settings: var(--default-mono-font-feature-settings, normal);
     font-variation-settings: var(--default-mono-font-variation-settings, normal);
     font-size: 1em;
@@ -863,6 +861,31 @@
       width: calc(var(--spacing) * 11);
       height: calc(var(--spacing) * 11);
     }
+  }
+
+  :is(button, .button) > .count {
+    font-size: var(--text-fine);
+    line-height: var(--tw-leading, var(--text-fine--line-height));
+    color: var(--muted);
+    --tw-numeric-spacing: tabular-nums;
+    font-variant-numeric: var(--tw-ordinal, ) var(--tw-slashed-zero, ) var(--tw-numeric-figure, ) var(--tw-numeric-spacing, ) var(--tw-numeric-fraction, );
+    margin-inline-start: calc(var(--spacing) * 1.5);
+  }
+
+  .icon-button:has( > .count) {
+    position: relative;
+  }
+
+  .icon-button > .count {
+    background-color: var(--brand);
+    min-width: 1lh;
+    padding-inline: var(--spacing);
+    text-align: center;
+    color: var(--bg);
+    inset-inline-end: calc(var(--spacing) * 0);
+    margin-inline-start: 0;
+    position: absolute;
+    top: 0;
   }
 
   .over {
@@ -1819,6 +1842,110 @@
     animation: var(--animate-fade);
   }
 
+  .toast.news {
+    align-items: flex-start;
+    column-gap: calc(var(--spacing) * 3);
+    color: var(--ink);
+    grid-template-columns: minmax(0, 1fr) auto;
+    animation: 10s forwards fade;
+    display: grid;
+  }
+
+  .toast.news:is(:hover, :focus-within) {
+    animation-play-state: paused;
+  }
+
+  .toast.news.warn {
+    border-color: var(--warn);
+  }
+
+  .toast.news > .title {
+    overflow-wrap: anywhere;
+    color: var(--strong);
+    grid-column-start: 1;
+    margin: 0;
+  }
+
+  .toast.news > .about {
+    -webkit-line-clamp: 2;
+    font-size: var(--text-meta);
+    line-height: var(--tw-leading, var(--text-meta--line-height));
+    overflow-wrap: anywhere;
+    color: var(--muted);
+    -webkit-box-orient: vertical;
+    grid-column-start: 1;
+    margin: 0;
+    display: -webkit-box;
+    overflow: hidden;
+  }
+
+  .toast.news > button {
+    grid-row-start: 1;
+    grid-column-start: 2;
+  }
+
+  .toasts {
+    pointer-events: none;
+    inset-inline: calc(var(--spacing) * 4);
+    z-index: 50;
+    width: auto;
+    height: auto;
+    max-width: var(--container-form);
+    border-style: var(--tw-border-style);
+    color: inherit;
+    top: auto;
+    bottom: max(1rem, env(safe-area-inset-bottom));
+    background-color: #0000;
+    border-width: 0;
+    margin-block: 0;
+    margin-inline: auto;
+    padding: 0;
+    position: fixed;
+    overflow: visible;
+  }
+
+  .toasts .toast.news:nth-last-child(n+5 of .toast.news:not([hidden])) {
+    display: none;
+  }
+
+  .toasts .toast {
+    pointer-events: auto;
+    margin: 0;
+    margin-top: calc(var(--spacing) * 2);
+    max-width: none;
+    position: static;
+  }
+
+  .drawer {
+    overscroll-behavior: contain;
+    border-style: var(--tw-border-style);
+    border-width: 0;
+    border-color: var(--rule);
+    background-color: var(--bg);
+    width: 100%;
+    max-width: none;
+    height: 100dvh;
+    max-height: none;
+    color: var(--ink);
+    --head-inset: env(safe-area-inset-top);
+    padding: 0;
+    padding-bottom: env(safe-area-inset-bottom);
+    margin: 0;
+    scroll-padding-top: 7rem;
+    inset-block: 0;
+    inset-inline-start: auto;
+    inset-inline-end: calc(var(--spacing) * 0);
+    overflow-y: auto;
+  }
+
+  @media (min-width: 40rem) {
+    .drawer {
+      border-inline-start-style: var(--tw-border-style);
+      border-inline-start-width: var(--hairline);
+      width: 26rem;
+    }
+  }
+
   dialog.sheet {
     inset: auto 0 var(--keyboard-inset, 0px) 0;
     width: auto;
@@ -2224,7 +2351,7 @@
     padding-left: 1em;
   }
 
-  dialog.sheet > header {
+  :is(dialog.sheet, .drawer) > header {
     z-index: 20;
     justify-content: flex-end;
     align-items: baseline;
@@ -2232,17 +2359,18 @@
     row-gap: calc(var(--spacing) * 3);
     padding-inline: calc(var(--spacing) * 4);
     padding-block: calc(var(--spacing) * 4);
+    padding-top: max(1rem, var(--head-inset, 0px));
     flex-wrap: wrap;
     display: flex;
     position: sticky;
     top: 0;
   }
 
-  dialog.sheet > header:has( ~ :not([hidden], section:empty:not([aria-busy="true"]))) {
+  :is(dialog.sheet, .drawer) > header:has( ~ :not([hidden], section:empty:not([aria-busy="true"]))) {
     padding-bottom: calc(var(--spacing) * 3);
   }
 
-  dialog.sheet > header > h2 {
+  :is(dialog.sheet, .drawer) > header > h2 {
     overflow-wrap: anywhere;
     --tw-outline-style: none;
     outline-style: none;
@@ -2251,7 +2379,7 @@
     margin: 0;
   }
 
-  dialog.sheet > header > .actions {
+  :is(dialog.sheet, .drawer) > header > .actions {
     flex: none;
     max-width: 100%;
   }
@@ -2274,7 +2402,7 @@
     text-transform: none;
   }
 
-  dialog.sheet > section {
+  :is(dialog.sheet, .drawer) > section {
     padding-inline: calc(var(--spacing) * 4);
     padding-bottom: calc(var(--spacing) * 4);
     font-size: var(--text-control);
@@ -3169,17 +3297,17 @@
       transition-timing-function: var(--ease-in-out), cubic-bezier(.3, 2.2, .5, 1);
     }
 
-    .swap > .icon[data-motion="tick"] {
+    .swap > .icon[data-motion="tick"].pressed {
       scale: 1;
     }
 
-    .swap > .icon[data-motion="tick"] > path {
+    .swap > .icon[data-motion="tick"].pressed > path {
       stroke-dasharray: 1.02;
       stroke-dashoffset: 1.02px;
       transition: stroke-dashoffset var(--duration-settle) var(--ease-in-out);
     }
 
-    .copied > .swap > .icon[data-motion="tick"] > path {
+    :is([aria-pressed="true"], .copied) > .swap > .icon[data-motion="tick"].pressed > path {
       stroke-dashoffset: 0;
     }
 
