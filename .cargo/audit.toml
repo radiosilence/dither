@@ -1,0 +1,11 @@
+# Advisories in the current lockfile that cannot be fixed yet, each with its
+# reason, so that `cargo audit` still fails on anything new. Remove one as soon
+# as its cause clears.
+[advisories]
+ignore = [
+    # zbus, a message with an unknown header field ends the connection to D-Bus.
+    # Local denial of service, and only in the Linux app. Fixed in 6.9.0, which
+    # the lockfile holds; the version flagged is 5.19.0, the last 5.x, held by
+    # accesskit_unix and atspi. Drop this when they move to zbus 6.9.
+    "RUSTSEC-2026-0724",
+]
