@@ -8,7 +8,7 @@ publish = false
 
 [dependencies]
 dither-effects = { path = "../effects" }
-dirs = "6"
+dirs = "7"
 figment = { version = "0.10", features = ["toml", "env"] }
 fastrand = "2"
 reqwest = { version = "0.13", default-features = false, features = ["blocking", "json", "rustls"] }
