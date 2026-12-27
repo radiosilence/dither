@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.34.4
+
+### Security
+
+- **zbus 6.9.0 on Linux.** Another program of the same user could cut the app off from the desktop's D-Bus with one malformed message (RUSTSEC-2026-0724). The accessibility layer still uses zbus 5, which has no fixed release, and is acknowledged in `.cargo/audit.toml`.
+
 ## 0.34.3
 
 ### Internal
