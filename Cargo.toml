@@ -6,7 +6,7 @@ exclude = ["app"]
 
 [package]
 name = "dither"
-version = "0.34.2"
+version = "0.34.3"
 edition = "2024"
 
 [dependencies]
