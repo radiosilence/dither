@@ -78,4 +78,4 @@ tower = { version = "0.5.3", features = ["util"] }
 
 [build-dependencies]
 base64 = "0.23.1"
-oxc = { version = "=0.158.0", default-features = false, features = ["codegen", "semantic", "transformer"] }
+oxc = { version = "=0.164.0", default-features = false, features = ["codegen", "semantic", "transformer"] }
