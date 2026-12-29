@@ -896,9 +896,9 @@ dependencies = [
 
 [[package]]
 name = "cipher"
-version = "0.5.2"
+version = "0.5.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e8cf2a2c93cd704877c0858356ed03480ff301ee950b43f1cbe4573b088bfa6c"
+checksum = "45b4c992923b8e9b6bbf40cbc26a6e531c07c128d8baf2ec9ff67fddbfaf88b5"
 dependencies = [
  "block-buffer",
  "crypto-common",
@@ -1305,6 +1305,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "dirs"
+version = "7.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8d57d423b3c82e89b9a24ca3091fee61f456a26edbd28d26c65906f4bc1dcd8f"
+dependencies = [
+ "dirs-sys",
+]
+
+[[package]]
 name = "dirs-sys"
 version = "0.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1342,7 +1351,7 @@ dependencies = [
 name = "dither-client"
 version = "0.34.4"
 dependencies = [
- "dirs",
+ "dirs 7.0.0",
  "dither-effects",
  "fastrand",
  "figment",
@@ -1352,7 +1361,7 @@ dependencies = [
  "sha2",
  "tempfile",
  "thiserror 2.0.21",
- "toml_edit 0.23.10+spec-1.0.0",
+ "toml_edit 0.25.22+spec-1.1.0",
  "url",
 ]
 
@@ -1637,9 +1646,9 @@ dependencies = [
 
 [[package]]
 name = "fearless_simd"
-version = "1.3.0"
+version = "1.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6a7107516a8be9a4ffe92495f3dbfe04348be0ad18f17c67a1d846511f99e599"
+checksum = "f01f72121f35ff82c86494a151be666e9f76c6614e4b30a98db901247630d908"
 
 [[package]]
 name = "figment"
@@ -2070,7 +2079,7 @@ dependencies = [
 [[package]]
 name = "gpui-koan"
 version = "0.3.0"
-source = "git+https://github.com/radiosilence/gpui?rev=a912c91fdc95e56ed2db20898e8f3af505e2db52#a912c91fdc95e56ed2db20898e8f3af505e2db52"
+source = "git+https://github.com/radiosilence/gpui?rev=f0c4f960ec7dca48ea2db5048bf7830bdf26adc0#f0c4f960ec7dca48ea2db5048bf7830bdf26adc0"
 dependencies = [
  "accesskit",
  "anyhow",
@@ -2138,7 +2147,7 @@ dependencies = [
 [[package]]
 name = "gpui-koan-apple"
 version = "0.3.0"
-source = "git+https://github.com/radiosilence/gpui?rev=a912c91fdc95e56ed2db20898e8f3af505e2db52#a912c91fdc95e56ed2db20898e8f3af505e2db52"
+source = "git+https://github.com/radiosilence/gpui?rev=f0c4f960ec7dca48ea2db5048bf7830bdf26adc0#f0c4f960ec7dca48ea2db5048bf7830bdf26adc0"
 dependencies = [
  "anyhow",
  "block2 0.6.2",
@@ -2169,7 +2178,7 @@ dependencies = [
 [[package]]
 name = "gpui-koan-d3d11"
 version = "0.3.0"
-source = "git+https://github.com/radiosilence/gpui?rev=a912c91fdc95e56ed2db20898e8f3af505e2db52#a912c91fdc95e56ed2db20898e8f3af505e2db52"
+source = "git+https://github.com/radiosilence/gpui?rev=f0c4f960ec7dca48ea2db5048bf7830bdf26adc0#f0c4f960ec7dca48ea2db5048bf7830bdf26adc0"
 dependencies = [
  "anyhow",
  "etagere",
@@ -2184,7 +2193,7 @@ dependencies = [
 [[package]]
 name = "gpui-koan-ios"
 version = "0.3.0"
-source = "git+https://github.com/radiosilence/gpui?rev=a912c91fdc95e56ed2db20898e8f3af505e2db52#a912c91fdc95e56ed2db20898e8f3af505e2db52"
+source = "git+https://github.com/radiosilence/gpui?rev=f0c4f960ec7dca48ea2db5048bf7830bdf26adc0#f0c4f960ec7dca48ea2db5048bf7830bdf26adc0"
 dependencies = [
  "anyhow",
  "block2 0.6.2",
@@ -2208,7 +2217,7 @@ dependencies = [
 [[package]]
 name = "gpui-koan-linux"
 version = "0.3.0"
-source = "git+https://github.com/radiosilence/gpui?rev=a912c91fdc95e56ed2db20898e8f3af505e2db52#a912c91fdc95e56ed2db20898e8f3af505e2db52"
+source = "git+https://github.com/radiosilence/gpui?rev=f0c4f960ec7dca48ea2db5048bf7830bdf26adc0#f0c4f960ec7dca48ea2db5048bf7830bdf26adc0"
 dependencies = [
  "accesskit",
  "accesskit_unix",
@@ -2250,7 +2259,7 @@ dependencies = [
 [[package]]
 name = "gpui-koan-macos"
 version = "0.3.0"
-source = "git+https://github.com/radiosilence/gpui?rev=a912c91fdc95e56ed2db20898e8f3af505e2db52#a912c91fdc95e56ed2db20898e8f3af505e2db52"
+source = "git+https://github.com/radiosilence/gpui?rev=f0c4f960ec7dca48ea2db5048bf7830bdf26adc0#f0c4f960ec7dca48ea2db5048bf7830bdf26adc0"
 dependencies = [
  "accesskit",
  "accesskit_macos",
@@ -2290,7 +2299,7 @@ dependencies = [
 [[package]]
 name = "gpui-koan-macros"
 version = "0.3.0"
-source = "git+https://github.com/radiosilence/gpui?rev=a912c91fdc95e56ed2db20898e8f3af505e2db52#a912c91fdc95e56ed2db20898e8f3af505e2db52"
+source = "git+https://github.com/radiosilence/gpui?rev=f0c4f960ec7dca48ea2db5048bf7830bdf26adc0#f0c4f960ec7dca48ea2db5048bf7830bdf26adc0"
 dependencies = [
  "heck",
  "proc-macro2",
@@ -2301,7 +2310,7 @@ dependencies = [
 [[package]]
 name = "gpui-koan-metal"
 version = "0.3.0"
-source = "git+https://github.com/radiosilence/gpui?rev=a912c91fdc95e56ed2db20898e8f3af505e2db52#a912c91fdc95e56ed2db20898e8f3af505e2db52"
+source = "git+https://github.com/radiosilence/gpui?rev=f0c4f960ec7dca48ea2db5048bf7830bdf26adc0#f0c4f960ec7dca48ea2db5048bf7830bdf26adc0"
 dependencies = [
  "anyhow",
  "block2 0.6.2",
@@ -2323,7 +2332,7 @@ dependencies = [
 [[package]]
 name = "gpui-koan-platform"
 version = "0.3.0"
-source = "git+https://github.com/radiosilence/gpui?rev=a912c91fdc95e56ed2db20898e8f3af505e2db52#a912c91fdc95e56ed2db20898e8f3af505e2db52"
+source = "git+https://github.com/radiosilence/gpui?rev=f0c4f960ec7dca48ea2db5048bf7830bdf26adc0#f0c4f960ec7dca48ea2db5048bf7830bdf26adc0"
 dependencies = [
  "anyhow",
  "console_error_panic_hook",
@@ -2339,7 +2348,7 @@ dependencies = [
 [[package]]
 name = "gpui-koan-shared-string"
 version = "0.3.0"
-source = "git+https://github.com/radiosilence/gpui?rev=a912c91fdc95e56ed2db20898e8f3af505e2db52#a912c91fdc95e56ed2db20898e8f3af505e2db52"
+source = "git+https://github.com/radiosilence/gpui?rev=f0c4f960ec7dca48ea2db5048bf7830bdf26adc0#f0c4f960ec7dca48ea2db5048bf7830bdf26adc0"
 dependencies = [
  "schemars",
  "serde",
@@ -2349,7 +2358,7 @@ dependencies = [
 [[package]]
 name = "gpui-koan-util"
 version = "0.3.0"
-source = "git+https://github.com/radiosilence/gpui?rev=a912c91fdc95e56ed2db20898e8f3af505e2db52#a912c91fdc95e56ed2db20898e8f3af505e2db52"
+source = "git+https://github.com/radiosilence/gpui?rev=f0c4f960ec7dca48ea2db5048bf7830bdf26adc0#f0c4f960ec7dca48ea2db5048bf7830bdf26adc0"
 dependencies = [
  "anyhow",
  "log",
@@ -2360,7 +2369,7 @@ dependencies = [
 [[package]]
 name = "gpui-koan-web"
 version = "0.3.0"
-source = "git+https://github.com/radiosilence/gpui?rev=a912c91fdc95e56ed2db20898e8f3af505e2db52#a912c91fdc95e56ed2db20898e8f3af505e2db52"
+source = "git+https://github.com/radiosilence/gpui?rev=f0c4f960ec7dca48ea2db5048bf7830bdf26adc0#f0c4f960ec7dca48ea2db5048bf7830bdf26adc0"
 dependencies = [
  "anyhow",
  "async-channel",
@@ -2389,7 +2398,7 @@ dependencies = [
 [[package]]
 name = "gpui-koan-wgpu"
 version = "0.3.0"
-source = "git+https://github.com/radiosilence/gpui?rev=a912c91fdc95e56ed2db20898e8f3af505e2db52#a912c91fdc95e56ed2db20898e8f3af505e2db52"
+source = "git+https://github.com/radiosilence/gpui?rev=f0c4f960ec7dca48ea2db5048bf7830bdf26adc0#f0c4f960ec7dca48ea2db5048bf7830bdf26adc0"
 dependencies = [
  "anyhow",
  "bytemuck",
@@ -2416,7 +2425,7 @@ dependencies = [
 [[package]]
 name = "gpui-koan-windows"
 version = "0.3.0"
-source = "git+https://github.com/radiosilence/gpui?rev=a912c91fdc95e56ed2db20898e8f3af505e2db52#a912c91fdc95e56ed2db20898e8f3af505e2db52"
+source = "git+https://github.com/radiosilence/gpui?rev=f0c4f960ec7dca48ea2db5048bf7830bdf26adc0#f0c4f960ec7dca48ea2db5048bf7830bdf26adc0"
 dependencies = [
  "accesskit",
  "accesskit_windows",
@@ -2446,7 +2455,7 @@ dependencies = [
 [[package]]
 name = "gpui_bench_metrics"
 version = "0.3.0"
-source = "git+https://github.com/radiosilence/gpui?rev=a912c91fdc95e56ed2db20898e8f3af505e2db52#a912c91fdc95e56ed2db20898e8f3af505e2db52"
+source = "git+https://github.com/radiosilence/gpui?rev=f0c4f960ec7dca48ea2db5048bf7830bdf26adc0#f0c4f960ec7dca48ea2db5048bf7830bdf26adc0"
 dependencies = [
  "anyhow",
  "criterion",
@@ -2458,7 +2467,7 @@ dependencies = [
 [[package]]
 name = "gpui_derive_refineable"
 version = "0.3.0"
-source = "git+https://github.com/radiosilence/gpui?rev=a912c91fdc95e56ed2db20898e8f3af505e2db52#a912c91fdc95e56ed2db20898e8f3af505e2db52"
+source = "git+https://github.com/radiosilence/gpui?rev=f0c4f960ec7dca48ea2db5048bf7830bdf26adc0#f0c4f960ec7dca48ea2db5048bf7830bdf26adc0"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -2468,7 +2477,7 @@ dependencies = [
 [[package]]
 name = "gpui_http_client"
 version = "0.3.0"
-source = "git+https://github.com/radiosilence/gpui?rev=a912c91fdc95e56ed2db20898e8f3af505e2db52#a912c91fdc95e56ed2db20898e8f3af505e2db52"
+source = "git+https://github.com/radiosilence/gpui?rev=f0c4f960ec7dca48ea2db5048bf7830bdf26adc0#f0c4f960ec7dca48ea2db5048bf7830bdf26adc0"
 dependencies = [
  "anyhow",
  "bytes",
@@ -2485,7 +2494,7 @@ dependencies = [
 [[package]]
 name = "gpui_refineable"
 version = "0.3.0"
-source = "git+https://github.com/radiosilence/gpui?rev=a912c91fdc95e56ed2db20898e8f3af505e2db52#a912c91fdc95e56ed2db20898e8f3af505e2db52"
+source = "git+https://github.com/radiosilence/gpui?rev=f0c4f960ec7dca48ea2db5048bf7830bdf26adc0#f0c4f960ec7dca48ea2db5048bf7830bdf26adc0"
 dependencies = [
  "gpui_derive_refineable",
 ]
@@ -2493,7 +2502,7 @@ dependencies = [
 [[package]]
 name = "gpui_scheduler"
 version = "0.3.0"
-source = "git+https://github.com/radiosilence/gpui?rev=a912c91fdc95e56ed2db20898e8f3af505e2db52#a912c91fdc95e56ed2db20898e8f3af505e2db52"
+source = "git+https://github.com/radiosilence/gpui?rev=f0c4f960ec7dca48ea2db5048bf7830bdf26adc0#f0c4f960ec7dca48ea2db5048bf7830bdf26adc0"
 dependencies = [
  "async-task 4.8.0 (git+https://github.com/Veykril/async-task?rev=e91a66cfe9fbdbebe189d86a30d7957cececdc71)",
  "backtrace",
@@ -2509,7 +2518,7 @@ dependencies = [
 [[package]]
 name = "gpui_sum_tree"
 version = "0.3.0"
-source = "git+https://github.com/radiosilence/gpui?rev=a912c91fdc95e56ed2db20898e8f3af505e2db52#a912c91fdc95e56ed2db20898e8f3af505e2db52"
+source = "git+https://github.com/radiosilence/gpui?rev=f0c4f960ec7dca48ea2db5048bf7830bdf26adc0#f0c4f960ec7dca48ea2db5048bf7830bdf26adc0"
 dependencies = [
  "heapless",
  "rayon",
@@ -3221,8 +3230,8 @@ checksum = "e2db585e1d738fc771bf08a151420d3ed193d9d895a36df7f6f8a9456b911ddc"
 
 [[package]]
 name = "koan-kit"
-version = "0.86.3"
-source = "git+https://github.com/radiosilence/koan?rev=052ee9bc4ccfff7cf1fe3c0d91d9a3b297c42c3b#052ee9bc4ccfff7cf1fe3c0d91d9a3b297c42c3b"
+version = "0.88.2"
+source = "git+https://github.com/radiosilence/koan?rev=501baf1ef9684e4b7d6af5a70830582036211e7e#501baf1ef9684e4b7d6af5a70830582036211e7e"
 dependencies = [
  "ashpd",
  "block2 0.6.2",
@@ -3243,8 +3252,8 @@ dependencies = [
 
 [[package]]
 name = "koan-update"
-version = "0.86.3"
-source = "git+https://github.com/radiosilence/koan?rev=052ee9bc4ccfff7cf1fe3c0d91d9a3b297c42c3b#052ee9bc4ccfff7cf1fe3c0d91d9a3b297c42c3b"
+version = "0.88.2"
+source = "git+https://github.com/radiosilence/koan?rev=501baf1ef9684e4b7d6af5a70830582036211e7e#501baf1ef9684e4b7d6af5a70830582036211e7e"
 dependencies = [
  "block2 0.6.2",
  "libc",
@@ -3283,9 +3292,9 @@ checksum = "7a79a3332a6609480d7d0c9eab957bca6b455b91bb84e66d19f5ff66294b85b8"
 
 [[package]]
 name = "libc"
-version = "0.2.191"
+version = "0.2.192"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "65cd87c9a6d60536580b316ad985726104730a5151c99845f2490428ef91240a"
+checksum = "8cccbe505377e09edd634cc071be482879f2a2c6e8503a71693da34dba924308"
 
 [[package]]
 name = "libfuzzer-sys"
@@ -3673,9 +3682,9 @@ checksum = "0676bb32a98c1a483ce53e500a81ad9c3d5b3f7c920c28c24e9cb0980d0b5bc8"
 
 [[package]]
 name = "notify-rust"
-version = "4.19.0"
+version = "4.19.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "57da5b5d3b7809bf71858da5a2818c3404ca4688c02c8abecdda0fcdec235df3"
+checksum = "218ebf2ec539038fbd9ffbc292e78a186586efcf1e39e51a2df102d0b9b4ef46"
 dependencies = [
  "futures-lite",
  "log",
@@ -4206,9 +4215,9 @@ dependencies = [
 
 [[package]]
 name = "ordered-stream"
-version = "0.2.0"
+version = "0.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9aa2b01e1d916879f73a53d01d1d6cee68adbb31d6d9177a8cfce093cced1d50"
+checksum = "7e27344bab6bd370563c941d3bc338c1af8c6b93245abbe4a9a75f7c03a8c41f"
 dependencies = [
  "futures-core",
  "pin-project-lite",
@@ -4885,9 +4894,9 @@ checksum = "ca45419789ae5a7899559e9512e58ca889e41f04f1f2445e9f4b290ceccd1d08"
 
 [[package]]
 name = "rangemap"
-version = "1.9.0"
+version = "1.10.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f2d43a8c8c74056248124068fde0df374d1ddf9039e747d190f01c36faeaab08"
+checksum = "29c02dfcabcb2d496f41c9cdf9d5a33e115455225c68012e1a98f589e04dbffd"
 
 [[package]]
 name = "rav1e"
@@ -5207,15 +5216,15 @@ dependencies = [
 
 [[package]]
 name = "rustix"
-version = "1.1.6"
+version = "1.1.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e5e76742e5294153d4dde1207dbec5bdd81eef6fabdc0d2118babadabfd858aa"
+checksum = "78fc28619c8989d5a51b5e9d2aa50debdfbb0ede0659b117f31a1bf800072f51"
 dependencies = [
  "bitflags",
  "errno",
  "libc",
  "linux-raw-sys",
- "windows-sys 0.61.2",
+ "windows-sys 0.101.0",
 ]
 
 [[package]]
@@ -5855,7 +5864,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd"
 dependencies = [
  "fastrand",
- "getrandom 0.3.4",
+ "getrandom 0.4.4",
  "once_cell",
  "rustix",
  "windows-sys 0.61.2",
@@ -6007,9 +6016,9 @@ checksum = "fd3ca314f692efd6c868f8408f53fe444634a845f96c028b97d35f6a1f79f0ee"
 
 [[package]]
 name = "tokio"
-version = "1.54.2"
+version = "1.55.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f7702d3d4e86c25d85d951165f46c3ca888d603a63ed730268bec62f60d67312"
+checksum = "ecb21a858e7bdbe77dd1bc4a733743458aa1264d26f127ee7de297c57de2af1e"
 dependencies = [
  "bytes",
  "libc",
@@ -6018,7 +6027,7 @@ dependencies = [
  "signal-hook-registry",
  "socket2",
  "tracing",
- "windows-sys 0.61.2",
+ "windows-link 0.101.0",
 ]
 
 [[package]]
@@ -6130,19 +6139,6 @@ dependencies = [
 
 [[package]]
 name = "toml_edit"
-version = "0.23.10+spec-1.0.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "84c8b9f757e028cee9fa244aea147aab2a9ec09d5325a9b01e0a49730c2b5269"
-dependencies = [
- "indexmap",
- "toml_datetime 0.7.5+spec-1.1.0",
- "toml_parser",
- "toml_writer",
- "winnow 0.7.15",
-]
-
-[[package]]
-name = "toml_edit"
 version = "0.25.22+spec-1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "6b9e2f174230a9e221833335599d494f42b5888d57ba05bad4ea1eea52708a79"
@@ -6150,6 +6146,7 @@ dependencies = [
  "indexmap",
  "toml_datetime 1.1.3+spec-1.1.0",
  "toml_parser",
+ "toml_writer",
  "winnow 1.0.5",
 ]
 
@@ -7559,7 +7556,7 @@ dependencies = [
  "core-foundation",
  "core-graphics",
  "core-text",
- "dirs",
+ "dirs 6.0.0",
  "dwrote",
  "float-ord",
  "freetype-sys",

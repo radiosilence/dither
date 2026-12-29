@@ -32,7 +32,7 @@ futures-util = "0.3.34"
 http = "1.5.0"
 httpdate = "1.0.3"
 # Accounts and signing in, shared with kōan (crates/koan-auth there).
-koan-auth = "0.75.2"
+koan-auth = "0.88.0"
 # The kōan web kit's components and the stylesheet they are drawn with. Its slots take askama_datastar's `Html`, so the
 # two move together: kit 0.28 is askama_datastar 0.3.2.
 koan-kit-web = { version = "0.33.0", features = ["wash"] }
@@ -40,12 +40,12 @@ ipnet = "2.12.2"
 image = { version = "0.25.10", default-features = false, features = ["jpeg", "png", "gif", "webp", "tiff"] }
 object_store = { version = "0.14.2", features = ["aws"] }
 parking_lot = "0.13.0"
-quick_cache = "0.7.0"
+quick_cache = "0.8.0"
 rand = "0.10.4"
 reqwest = { version = "0.13.5", default-features = false, features = ["json", "form", "rustls", "stream"] }
 # XMP sidecars.
 roxmltree = "0.21.3"
-rusqlite = { version = "0.43.0", features = ["bundled"] }
+rusqlite = { version = "0.44.0", features = ["bundled"] }
 rustix = { version = "1.1.6", features = ["fs", "process"] }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
@@ -78,4 +78,4 @@ tower = { version = "0.5.3", features = ["util"] }
 
 [build-dependencies]
 base64 = "0.23.1"
-oxc = { version = "=0.158.0", default-features = false, features = ["codegen", "semantic", "transformer"] }
+oxc = { version = "=0.164.0", default-features = false, features = ["codegen", "semantic", "transformer"] }

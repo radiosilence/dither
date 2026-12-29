@@ -46,8 +46,8 @@ impl Task {
 }
 
 impl rusqlite::types::ToSql for Task {
-    fn to_sql(&self) -> rusqlite::Result<rusqlite::types::ToSqlOutput<'_>> {
-        Ok(self.name().into())
+    fn to_sql(&self, a: rusqlite::types::Assign) -> rusqlite::Result<()> {
+        self.name().to_sql(a)
     }
 }
 

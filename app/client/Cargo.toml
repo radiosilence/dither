@@ -8,7 +8,7 @@ publish = false
 
 [dependencies]
 dither-effects = { path = "../effects" }
-dirs = "6"
+dirs = "7"
 figment = { version = "0.10", features = ["toml", "env"] }
 fastrand = "2"
 reqwest = { version = "0.13", default-features = false, features = ["blocking", "json", "rustls"] }
@@ -16,7 +16,7 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.11"
 thiserror = "2"
-toml_edit = "0.23"
+toml_edit = "0.25"
 url = "2.5"
 
 [dev-dependencies]
