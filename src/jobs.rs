@@ -87,8 +87,8 @@ impl Failure {
 }
 
 impl rusqlite::types::ToSql for Failure {
-    fn to_sql(&self) -> rusqlite::Result<rusqlite::types::ToSqlOutput<'_>> {
-        Ok(self.key().into())
+    fn to_sql(&self, a: rusqlite::types::Assign) -> rusqlite::Result<()> {
+        self.key().to_sql(a)
     }
 }
 

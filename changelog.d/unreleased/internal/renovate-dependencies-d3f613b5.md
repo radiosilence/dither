@@ -1,0 +1,1 @@
+- **Cargo dependencies updated.** `askamastar`, `dirs`, `koan-auth`, `oxc`, `quick_cache`, `rusqlite`, `rustix`, `tokio-tungstenite`, `toml_edit`. `koan-auth` 0.88 adds its two-step sign-in tables on first start, after which an earlier release refuses the database.
