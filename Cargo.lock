@@ -880,6 +880,7 @@ dependencies = [
  "quick_cache",
  "rand 0.10.5",
  "reqwest",
+ "ring",
  "roxmltree",
  "rusqlite",
  "rustix",
