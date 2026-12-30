@@ -4,10 +4,11 @@
 //! (`auth::session::secret`). It is the same kind of session: thirty days,
 //! ended by signing out, a new password or the account's deletion. Either way
 //! counts against the same limits as the sign-in page, and a password goes
-//! through the same verifier.
+//! through the same verifier and is not enough for an account that asks for a
+//! second step.
 //!
 //! ```text
-//! POST   /api/session   {username, password} → {token, expires, account: {username, role}}
+//! POST   /api/session   {username, password, code?} → {token, expires, account: {username, role}}
 //! POST   /api/session/code   {code, verifier} → {token, expires, account}
 //! POST   /api/session/renew                   → {token, expires, account}: the same token, or a new one in its last week
 //! DELETE /api/session                         → 204
@@ -21,18 +22,22 @@ use axum::response::{IntoResponse, Response};
 use koan_auth::password::Refused;
 use serde::Deserialize;
 
-use super::answers::{Account, Limits, Me, MeLinks, SignedIn};
+use super::answers::{Account, ApiError, Limits, Me, MeLinks, SignedIn};
 use super::error;
 use crate::auth::session::{SESSION_TTL, Session};
+use crate::db::SignIn;
 use crate::error::AppError;
 use crate::upload::CHUNK;
 use crate::web::{AppState, paths};
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct SignIn {
+pub struct Credentials {
     username: String,
     password: String,
+    /// From an authenticator app, or a recovery code, for an account that asks
+    /// for one.
+    code: Option<String>,
 }
 
 impl Account {
@@ -57,7 +62,7 @@ pub async fn sign_in(
     State(state): State<AppState>,
     headers: HeaderMap,
     extensions: axum::http::Extensions,
-    Json(f): Json<SignIn>,
+    Json(f): Json<Credentials>,
 ) -> Response {
     let username = f.username.trim().to_string();
     let from = crate::web::client::client_ip(&state.config, &headers, &extensions);
@@ -75,31 +80,67 @@ pub async fn sign_in(
     let (name, password) = (username.clone(), f.password);
     let checked =
         tokio::task::spawn_blocking(move || checking.verifier.verify(&name, &password, user)).await;
-    match checked {
-        Ok(Ok(user)) => {
-            state.verifier.signed_in(&username, from);
-            let token = match state.db.open_session(user.id, SESSION_TTL).await {
-                Ok(token) => token,
-                Err(e) => return AppError::from(e).into_response(),
-            };
-            tracing::info!(username = %user.username, "an app signed in");
-            Json(SignedIn {
-                token,
-                expires: crate::db::now() / 1000 + SESSION_TTL.as_secs() as i64,
-                account: Account::named(&user.username, user.role),
-            })
-            .into_response()
-        }
+    let user = match checked {
+        Ok(Ok(user)) => user,
         Ok(Err(Refused::Wrong)) => {
             state.verifier.failed(&username);
-            error(StatusCode::UNAUTHORIZED, "wrong username or password")
+            return error(StatusCode::UNAUTHORIZED, "wrong username or password");
         }
-        Ok(Err(Refused::Busy)) => error(
-            StatusCode::SERVICE_UNAVAILABLE,
-            "too many sign-ins at once: try again",
-        ),
-        Err(e) => AppError::Internal(e.into()).into_response(),
+        Ok(Err(Refused::Busy)) => {
+            return error(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "too many sign-ins at once: try again",
+            );
+        }
+        Err(e) => return AppError::Internal(e.into()).into_response(),
+    };
+    let code = f.code.filter(|c| !c.trim().is_empty());
+    if code.is_some() && state.verifier.codes_spent(&username) {
+        return error(
+            StatusCode::TOO_MANY_REQUESTS,
+            "too many wrong codes: wait a minute",
+        );
     }
+    let key = state.config.totp_key();
+    match state.db.sign_in(user, code, key, SESSION_TTL).await {
+        Ok(SignIn::Done(user, token)) => {
+            state.verifier.signed_in(&username, from);
+            tracing::info!(username = %user.username, "an app signed in");
+            opened(&user, token)
+        }
+        Ok(SignIn::Second { totp }) => {
+            let needed = ApiError {
+                error: if totp {
+                    "this account asks for a code too, from its authenticator app or a recovery code"
+                } else {
+                    "this account asks for a passkey or security key too: sign in through the browser, or send a recovery code"
+                }
+                .into(),
+                second_factor: true,
+            };
+            (StatusCode::UNAUTHORIZED, Json(needed)).into_response()
+        }
+        Ok(SignIn::Wrong) => {
+            state.verifier.code_failed(&username);
+            error(StatusCode::UNAUTHORIZED, "wrong code")
+        }
+        Ok(SignIn::Locked) => error(
+            StatusCode::LOCKED,
+            "too many wrong codes in a row: sign in with a passkey, or ask an admin to turn two-step sign-in off",
+        ),
+        Ok(SignIn::Changed) => error(StatusCode::UNAUTHORIZED, "wrong username or password"),
+        Err(e) => AppError::from(e).into_response(),
+    }
+}
+
+/// A session just opened, as its app keeps it.
+fn opened(user: &koan_auth::users::UserRow, token: String) -> Response {
+    Json(SignedIn {
+        token,
+        expires: crate::db::now() / 1000 + SESSION_TTL.as_secs() as i64,
+        account: Account::named(&user.username, user.role),
+    })
+    .into_response()
 }
 
 #[derive(Deserialize)]
@@ -133,16 +174,11 @@ pub async fn redeem(
     let Some(session) = state.app_codes.redeem(&r.code, &r.verifier) else {
         return over();
     };
-    match state.db.open_session_as(session.clone(), SESSION_TTL).await {
+    match state.db.session_from(&session, SESSION_TTL).await {
         Ok(None) => over(),
-        Ok(Some(token)) => {
-            tracing::info!(username = %session.username, "an app signed in from a browser");
-            Json(SignedIn {
-                token,
-                expires: crate::db::now() / 1000 + SESSION_TTL.as_secs() as i64,
-                account: Account::of(&session),
-            })
-            .into_response()
+        Ok(Some((user, token))) => {
+            tracing::info!(username = %user.username, "an app signed in from a browser");
+            opened(&user, token)
         }
         Err(e) => AppError::from(e).into_response(),
     }
@@ -182,13 +218,9 @@ pub async fn renew(
         })
         .into_response();
     }
-    match state.db.open_session(session.user_id, SESSION_TTL).await {
-        Ok(token) => Json(SignedIn {
-            token,
-            expires: now + SESSION_TTL.as_secs() as i64,
-            account: Account::of(&session),
-        })
-        .into_response(),
+    match state.db.session_from(secret, SESSION_TTL).await {
+        Ok(Some((user, token))) => opened(&user, token),
+        Ok(None) => error(StatusCode::UNAUTHORIZED, "signed out"),
         Err(e) => AppError::from(e).into_response(),
     }
 }

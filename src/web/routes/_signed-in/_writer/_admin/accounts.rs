@@ -5,7 +5,8 @@
 //! account's password until then is generated and told to nobody. Inviting an
 //! account again sends a new link and changes nothing; resetting its password
 //! signs it out everywhere and withdraws every link sent before, which is how
-//! a link that went to the wrong place is taken back. Deleting an account
+//! a link that went to the wrong place is taken back. Turning an account's
+//! two-step sign-in off is for someone who has lost theirs. Deleting an account
 //! deletes its albums and their files. The last admin can be neither demoted
 //! nor deleted (koan-auth's rules), and an admin does not delete themselves
 //! here.
@@ -58,6 +59,12 @@ pub struct Reset {
     id: i64,
 }
 
+/// Turning an account's two-step sign-in off.
+#[post("/accounts/{id}/two-step/off")]
+pub struct TwoStepOff {
+    id: i64,
+}
+
 #[post("/accounts/{id}/role")]
 pub struct SetRole {
     id: i64,
@@ -89,6 +96,7 @@ struct Row {
     role: Role,
     photos: u64,
     size: String,
+    two_step: bool,
     /// The admin looking.
     me: bool,
 }
@@ -171,6 +179,7 @@ async fn list(state: &AppState, session: &Session) -> AppResult<Html> {
             role: a.role,
             photos: a.photos,
             size: human(a.bytes),
+            two_step: a.two_step,
         })
         .collect();
     Ok(List { accounts }.draw())
@@ -265,6 +274,24 @@ pub async fn reset(
     };
     tracing::info!(username = %user.username, by = %session.username, "password reset");
     Ok(answer(invited(&state, id, true).await?, None))
+}
+
+pub async fn two_step_off(
+    State(state): State<AppState>,
+    Extension(session): Extension<Session>,
+    TwoStepOff { id }: TwoStepOff,
+) -> Result<Response> {
+    // Their own is on Account, which leaves them signed in.
+    if id == session.user_id {
+        return Err(refused(Problem::Yourself).into());
+    }
+    let user = match state.db.turn_off_two_step(id).await {
+        Ok(user) => user,
+        Err(e) => return Err(refused(problem(e)?).into()),
+    };
+    tracing::info!(username = %user.username, by = %session.username, "two-step sign-in turned off");
+    let list = list(&state, &session).await?;
+    Ok(answer(Shown::Nothing, Some(list)))
 }
 
 pub async fn set_role(

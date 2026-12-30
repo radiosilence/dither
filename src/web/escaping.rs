@@ -333,5 +333,40 @@ async fn markup_from_people_is_escaped_once_everywhere() {
         )
         .await;
     check(paths::LOGIN, StatusCode::OK, &refused.text(), &[NAME]);
+    // A key, which Account lists by the name it was given, and the sign-in that
+    // asks for it, which names the account.
+    db.run(|c| {
+        koan_auth::accounts::set_password(c, NAME, Some("their password")).unwrap();
+        Ok(())
+    })
+    .await
+    .unwrap();
+    let owner = app.session(NAME).await;
+    let key = koan_auth::webauthn::NewCredential {
+        id: vec![1],
+        public_key: vec![1],
+        sign_count: 0,
+    };
+    let named = HOSTILE.to_string();
+    let added = db.add_key(who, &owner, named, key, Duration::from_secs(60));
+    let owner = added.await.unwrap().unwrap().secret.unwrap();
+    let (status, page) = get(&app, &account_page, &owner, false).await;
+    check("Account, with a key", status, &page, &[NAME, HOSTILE]);
+    let asked = app
+        .send(
+            Request::post(paths::LOGIN)
+                .header(header::HOST, "app.test")
+                .header(header::ORIGIN, "http://app.test")
+                .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                .body(Body::from(
+                    url::form_urlencoded::Serializer::new(String::new())
+                        .append_pair("username", NAME)
+                        .append_pair("password", "their password")
+                        .finish(),
+                ))
+                .unwrap(),
+        )
+        .await;
+    check("the second step", asked.status, &asked.text(), &[NAME]);
     assert_eq!(found, Vec::<String>::new());
 }

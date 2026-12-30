@@ -35,6 +35,18 @@
                     __("reset password"),
                 )
         }}
+        {% if a.two_step %}
+          {{
+              kit::Button::quiet(__("two-step off"))
+                  .post(TwoStepOff::at(a.id).to_string())
+                  .confirm(
+                      __(
+                          "Turn off this account's two-step sign-in? Its app, keys and recovery codes go, it is signed out everywhere, and its password alone signs it in.",
+                      ),
+                      __("two-step off"),
+                  )
+          }}
+        {% endif %}
         {{
             kit::Button::quiet(__p("Button", "delete"))
                 .bad()

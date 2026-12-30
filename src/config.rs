@@ -351,6 +351,17 @@ impl Config {
         self.app_url.starts_with("https://")
     }
 
+    /// This server as passkeys and security keys know it, where browsers allow
+    /// them: over HTTPS or on `localhost`, by a name and not an address.
+    pub fn relying_party(&self) -> Option<koan_auth::webauthn::RelyingParty> {
+        koan_auth::webauthn::RelyingParty::from_url(&self.app_url, "dïther")
+    }
+
+    /// What authenticator apps' secrets are sealed under in the database.
+    pub fn totp_key(&self) -> [u8; 32] {
+        koan_auth::second_factor::totp_key(&self.signing_key.private)
+    }
+
     /// A configuration for tests: a store in memory, and a key of its own.
     #[cfg(test)]
     pub fn test(state_dir: PathBuf) -> Self {

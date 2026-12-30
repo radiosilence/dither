@@ -14,6 +14,9 @@ use crate::web::routes::_signed_in::_writer::photos::id::Links;
 #[derive(Debug, Serialize, Deserialize)]
 pub struct ApiError {
     pub error: String,
+    /// The password was right, and the account asks for a `code` with it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub second_factor: bool,
 }
 
 /// `POST /api/albums`: the album made, and its addresses.
@@ -633,6 +636,7 @@ mod samples {
             (
                 "error",
                 value(ApiError {
+                    second_factor: false,
                     error: "no such album".into(),
                 }),
             ),

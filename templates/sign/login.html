@@ -1,5 +1,6 @@
 {% extends "sign/layout.html" %}
 {% block title %}{{ __("sign in") }} · dïther{% endblock %}
+{% block script %}{% if passkeys %}<script type="module" src="{{ passkey_js_url() }}"></script>{% endif %}{% endblock %}
 {% block main %}
   <h1 class="m-0">{{ __("sign in") }}</h1>
   {% include "sign/problem.html" %}
@@ -11,7 +12,7 @@
             __("username"),
             kit::Input::text("username")
                 .value(username)
-                .autocomplete("username")
+                .autocomplete("username webauthn")
                 .attr("autocapitalize", "none")
                 .attr("spellcheck", "false")
                 .required()
@@ -23,5 +24,21 @@
     }}
     {{ form.submit(kit::Button::primary(__("sign in"))) }}
   </form>
+  {%- if passkeys %}
+    {#- The browser offers its passkeys as the page loads, among the username's suggestions, and the button asks outright. #}
+    {%-
+        let form = kit::Form::plain(crate::web::paths::LOGIN_PASSKEY)
+            .data("passkey-sign-in", "")
+            .data("challenge", crate::web::paths::LOGIN_CHALLENGE)
+    %}
+    <form{{ form.attrs() }} class="grid gap-4">
+      {{ kit::Input::hidden("ticket", "") }}
+      {{ kit::Input::hidden("next", next) }}
+      {{ kit::Input::hidden("assertion", "") }}
+      {{ form.submit(kit::Button::standard(__("sign in with a passkey"))) }}
+      {{ kit::Notice::bad("").class("m-0").data("passkey-error", "").attr("hidden", "hidden") }}
+    </form>
+    {% include "passkey-words.html" %}
+  {%- endif %}
   <p class="m-0 text-fine text-muted">{{ __("Accounts are made by an admin, who sends an invite.") }}</p>
 {% endblock %}

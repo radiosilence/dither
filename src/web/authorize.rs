@@ -33,7 +33,6 @@ use sha2::{Digest as _, Sha256};
 use super::layout::Helpers as _;
 use super::sign::{cross_site, redirect};
 use super::{AppState, paths};
-use crate::auth::session::Session;
 use crate::error::{AppError, AppResult};
 
 /// How long a code waits for the app: it is redeemed as soon as it arrives.
@@ -50,24 +49,32 @@ const STATE_MAX: usize = 128;
 pub struct Codes(Mutex<HashMap<String, Approval>>);
 
 struct Approval {
-    session: Session,
+    account: i64,
+    /// The secret of the browser's session it was approved from.
+    session: String,
     challenge: String,
     expires: Instant,
 }
 
 impl Codes {
-    /// A code for the app that made `challenge`, to be signed in as
-    /// `session`'s account. An account has one at a time, so there are never
-    /// more than there are accounts.
-    fn issue(&self, session: Session, challenge: String) -> Result<String, koan_auth::AuthError> {
+    /// A code for the app that made `challenge`, to be signed in as `account`
+    /// while the browser's `session` lasts. An account has one at a time, so
+    /// there are never more than there are accounts.
+    fn issue(
+        &self,
+        account: i64,
+        session: String,
+        challenge: String,
+    ) -> Result<String, koan_auth::AuthError> {
         let code = koan_auth::secret::random_token()?;
         let now = Instant::now();
         let mut codes = self.0.lock();
-        codes.retain(|_, a| a.expires > now && a.session.user_id != session.user_id);
+        codes.retain(|_, a| a.expires > now && a.account != account);
         let expires = now + CODE_TTL;
         codes.insert(
             code.clone(),
             Approval {
+                account,
                 session,
                 challenge,
                 expires,
@@ -76,10 +83,10 @@ impl Codes {
         Ok(code)
     }
 
-    /// The session that approved the app holding `verifier`, for the `code` it
-    /// was given. A code is spent by asking, right or wrong. The account may
-    /// have changed since (`Db::open_session_as`).
-    pub fn redeem(&self, code: &str, verifier: &str) -> Option<Session> {
+    /// The secret of the session that approved the app holding `verifier`, for
+    /// the `code` it was given. A code is spent by asking, right or wrong. The
+    /// session may have ended since (`Db::session_from`).
+    pub fn redeem(&self, code: &str, verifier: &str) -> Option<String> {
         let approval = self.0.lock().remove(code)?;
         let made = URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes()));
         let holds = approval.expires > Instant::now() && approval.challenge == made;
@@ -200,16 +207,17 @@ pub(super) async fn approve(
     if request.source().is_none() {
         return page(StatusCode::BAD_REQUEST, Csp::new(), None, "");
     }
-    let Some(session) = crate::auth::extract::current(&state, &headers).await else {
+    let session = crate::auth::extract::current(&state, &headers).await;
+    let secret = crate::auth::session::secret(&headers);
+    let (Some(session), Some(secret)) = (session, secret) else {
         let again = paths::authorize(&request.challenge, &request.state, &request.to);
         return Ok(redirect(&paths::login_next(&again), &[]));
     };
-    let username = session.username.clone();
     let code = state
         .app_codes
-        .issue(session, request.challenge)
+        .issue(session.user_id, secret.to_string(), request.challenge)
         .map_err(|e| AppError::Internal(e.into()))?;
-    tracing::info!(%username, "approved the app");
+    tracing::info!(username = %session.username, "approved the app");
     let answer = [("code", code.as_str()), ("state", &request.state)];
     Ok(redirect(
         &format!("{}?{}", request.to, paths::query(&answer)),

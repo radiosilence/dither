@@ -43,6 +43,7 @@ use axum::routing::{get, post, put};
 
 pub use authorize::Codes;
 pub use layout::human;
+pub use sign::second::Waiting;
 pub use state::{AppState, Inner};
 
 /// Pages and fragments of the app: scripts from here only (Datastar needs
@@ -133,6 +134,15 @@ pub fn router(state: AppState) -> Router {
     let app_only = Router::new()
         .route(paths::RELAY_AUTH, post(live::authorize))
         .route(paths::LOGIN, get(sign::login_form).post(sign::login))
+        .route(
+            paths::LOGIN_SECOND,
+            get(sign::second::from_the_start).post(sign::second::second),
+        )
+        .route(
+            paths::LOGIN_PASSKEY,
+            get(sign::second::from_the_start).post(sign::second::passkey),
+        )
+        .route(paths::LOGIN_CHALLENGE, post(sign::second::challenge))
         .route(
             paths::AUTHORIZE,
             get(authorize::form).post(authorize::approve),

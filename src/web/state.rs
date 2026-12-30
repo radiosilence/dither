@@ -19,6 +19,10 @@ pub struct Inner {
     pub app_codes: super::Codes,
     /// Posts to the sign-in pages, per address.
     pub sign_ins: koan_auth::limit::RateLimiter,
+    /// Sign-ins waiting for their second step, and keys being registered.
+    pub waiting: super::Waiting,
+    /// Challenges asked for by the sign-in page, per address.
+    pub passkey_challenges: koan_auth::limit::RateLimiter,
     /// Tries at changing a password, per account, whatever their outcome:
     /// each is two argon2 runs, one under the write lock.
     pub password_changes: koan_auth::limit::FailureLimiter<i64>,

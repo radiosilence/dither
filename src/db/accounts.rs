@@ -11,13 +11,15 @@ pub struct Account {
     pub id: i64,
     pub username: String,
     pub role: Role,
+    /// Signing in asks for more than the password.
+    pub two_step: bool,
     pub photos: u64,
     pub bytes: u64,
 }
 
 /// A new session for `user_id`, lasting `ttl`: the secret its cookie carries.
 /// The table keeps only its SHA-256.
-fn open_session(c: &Connection, user_id: i64, ttl: Duration) -> Result<String> {
+pub(super) fn open_session(c: &Connection, user_id: i64, ttl: Duration) -> Result<String> {
     // Expired sessions go as new ones are made; there are too few for a sweeper.
     koan_auth::sessions::cleanup_expired_tokens(c)?;
     let secret = koan_auth::secret::random_token()
@@ -28,7 +30,7 @@ fn open_session(c: &Connection, user_id: i64, ttl: Duration) -> Result<String> {
 }
 
 /// The account `id`, or why there is none to change.
-fn existing(c: &Connection, id: i64) -> std::result::Result<UserRow, AccountError> {
+pub(super) fn existing(c: &Connection, id: i64) -> std::result::Result<UserRow, AccountError> {
     koan_auth::users::get_user_by_id(c, id)?.ok_or_else(|| AccountError::NoSuchUser(id.to_string()))
 }
 
@@ -44,7 +46,7 @@ impl Db {
     /// are to end. koan-auth announces that as the row is written, when a page
     /// that loads still finds the account as it was, so it is announced again
     /// after the commit.
-    async fn account_write<T, F>(
+    pub(super) async fn account_write<T, F>(
         &self,
         changes: Option<i64>,
         f: F,
@@ -91,27 +93,29 @@ impl Db {
         .await
     }
 
+    /// A session with nothing asked for it, for a test to act as someone by.
+    #[cfg(test)]
     pub async fn open_session(&self, user_id: i64, ttl: Duration) -> Result<String> {
         self.run(move |c| open_session(c, user_id, ttl)).await
     }
 
-    /// A session for the account `was` stood for, unless the account has
-    /// changed since. Asked with the write lock held: a change that was
-    /// committed first has been announced by then, and one that comes after
-    /// ends this session with the rest.
-    pub async fn open_session_as(
+    /// A new session for whoever `secret` still signs in, and who that is: an
+    /// app approved from a browser gets one from the browser's, and renews its
+    /// own. Whatever ended that session, a reset or signing out, ends this.
+    pub async fn session_from(
         &self,
-        was: crate::auth::session::Session,
+        secret: &str,
         ttl: Duration,
-    ) -> Result<Option<String>> {
+    ) -> Result<Option<(UserRow, String)>> {
+        let secret = secret.to_string();
         self.run(move |c| {
             let tx = c.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            if was.stands().is_err() {
+            let Some(user) = koan_auth::sessions::holder(&tx, &secret)? else {
                 return Ok(None);
-            }
-            let secret = open_session(&tx, was.user_id, ttl)?;
+            };
+            let new = open_session(&tx, user.id, ttl)?;
             tx.commit()?;
-            Ok(Some(secret))
+            Ok(Some((user, new)))
         })
         .await
     }
@@ -137,6 +141,7 @@ impl Db {
     /// Every account, oldest first.
     pub async fn accounts(&self) -> Result<Vec<Account>> {
         self.run(|c| {
+            let two_step = koan_auth::second_factor::enabled_users(c)?;
             c.prepare(
                 "SELECT u.id, u.username, u.role, \
                    (SELECT COUNT(*) FROM photos WHERE account = u.id), \
@@ -144,8 +149,10 @@ impl Db {
                  FROM users u ORDER BY u.id",
             )?
             .query_map([], |r| {
+                let id = r.get(0)?;
                 Ok(Account {
-                    id: r.get(0)?,
+                    id,
+                    two_step: two_step.contains(&id),
                     username: r.get(1)?,
                     role: r.get::<_, String>(2)?.parse().unwrap_or(Role::Readonly),
                     photos: r.get::<_, i64>(3)? as u64,
@@ -223,22 +230,26 @@ impl Db {
     }
 
     /// Give the account an invite names `password`, which spends the invite,
-    /// and sign it in. One transaction: an invite opened twice at once sets
-    /// one password.
+    /// and sign it in, unless it asks for a second step: then there is no
+    /// session yet. One transaction: an invite opened twice at once sets one
+    /// password.
     pub async fn join(
         &self,
         token: &str,
         public_pem: Vec<u8>,
         password: &str,
         ttl: Duration,
-    ) -> std::result::Result<(UserRow, String), AccountError> {
+    ) -> std::result::Result<(UserRow, Option<String>), AccountError> {
         let id = self.invited(token, public_pem.clone()).await?.id;
         let (token, password) = (token.to_string(), password.to_string());
         self.account_write(Some(id), move |tx| {
             let user = koan_auth::invite::invited(tx, &public_pem, &token)?;
             // A new password ends every session the account had.
             accounts::set_password(tx, &user.username, Some(&password))?;
-            let secret = open_session(tx, user.id, ttl)?;
+            let secret = match koan_auth::second_factor::enabled(tx, user.id)? {
+                true => None,
+                false => Some(open_session(tx, user.id, ttl)?),
+            };
             Ok((existing(tx, user.id)?, secret))
         })
         .await
@@ -381,6 +392,7 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(user.username, "eve");
+        let secret = secret.expect("a session");
         assert_eq!(db.holder(&secret).await.unwrap().unwrap().0.id, eve.id);
         // Spent: the password it set changed what it was made against.
         assert!(matches!(

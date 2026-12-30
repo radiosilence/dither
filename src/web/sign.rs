@@ -1,5 +1,7 @@
 //! Signing in: `/login`, `/setup` and `/join`, the pages that sign someone
-//! in, and `/auth/logout`, the link that signs them out.
+//! in, and `/auth/logout`, the link that signs them out. An account that asks
+//! for more than its password goes on to [`second`], and a passkey does
+//! without one.
 //!
 //! Each page's form posts back to it. A form cannot carry the header the
 //! app's writes need, so these posts prove they came from this origin the way
@@ -7,6 +9,8 @@
 //! the one verifier (`koan_auth::password::Verifier`), with its ceiling on
 //! argon2 and its budget of failures per account, and every post counts
 //! against its address's allowance.
+
+pub(super) mod second;
 
 use axum::Form;
 use axum::extract::{Query, State};
@@ -23,6 +27,7 @@ use super::routes::index::Albums;
 use super::{AppState, paths};
 use crate::auth::cookie::{SESSION_COOKIE, clear_cookie, session_id, set_cookie};
 use crate::auth::session::SESSION_TTL;
+use crate::db::SignIn;
 use crate::error::{AppError, AppResult};
 
 /// A path on this site to return to: anything else would make the sign-in
@@ -90,12 +95,21 @@ pub(super) enum Problem {
     Short,
     BadUsername,
     BadInvite,
+    WrongSecond,
+    WrongPasskey,
+    /// The second step took too long, or too many tries.
+    Over,
+    /// Too many wrong codes in a row: none is looked at any more.
+    Locked,
 }
 
 impl Problem {
     fn status(self) -> StatusCode {
         match self {
-            Problem::Wrong => StatusCode::UNAUTHORIZED,
+            Problem::Wrong | Problem::WrongSecond | Problem::WrongPasskey | Problem::Over => {
+                StatusCode::UNAUTHORIZED
+            }
+            Problem::Locked => StatusCode::LOCKED,
             Problem::TooMany => StatusCode::TOO_MANY_REQUESTS,
             Problem::Busy => StatusCode::SERVICE_UNAVAILABLE,
             _ => StatusCode::BAD_REQUEST,
@@ -118,6 +132,8 @@ impl Problem {
 struct LoginPage {
     next: String,
     username: String,
+    /// Browsers allow passkeys at this server's address.
+    passkeys: bool,
     problem: Option<Problem>,
 }
 
@@ -138,7 +154,7 @@ struct JoinPage {
     problem: Option<Problem>,
 }
 
-crate::i18n::translated!(LoginPage, SetupPage, JoinPage);
+crate::i18n::translated!(LoginPage, second::SecondPage, SetupPage, JoinPage);
 
 fn page(template: &impl Template, problem: Option<Problem>) -> AppResult<Response> {
     let html = template
@@ -177,6 +193,7 @@ pub(super) async fn login_form(
         &LoginPage {
             next,
             username: String::new(),
+            passkeys: state.config.relying_party().is_some(),
             problem: None,
         },
         None,
@@ -207,6 +224,7 @@ pub(super) async fn login(
             &LoginPage {
                 next: next.clone(),
                 username: username.clone(),
+                passkeys: state.config.relying_party().is_some(),
                 problem: Some(problem),
             },
             Some(problem),
@@ -223,18 +241,27 @@ pub(super) async fn login(
         tokio::task::spawn_blocking(move || checking.verifier.verify(&name, &password, user))
             .await
             .map_err(|e| AppError::Internal(e.into()))?;
-    match checked {
-        Ok(user) => {
+    let user = match checked {
+        Ok(user) => user,
+        Err(Refused::Wrong) => {
+            state.verifier.failed(&username);
+            return refused(Problem::Wrong);
+        }
+        Err(Refused::Busy) => return refused(Problem::Busy),
+    };
+    let key = state.config.totp_key();
+    match state
+        .db
+        .sign_in(user.clone(), None, key, SESSION_TTL)
+        .await?
+    {
+        SignIn::Done(user, secret) => {
             state.verifier.signed_in(&username, from);
-            let secret = state.db.open_session(user.id, SESSION_TTL).await?;
             tracing::info!(username = %user.username, "signed in");
             Ok(signed_in(&state, &headers, &secret, &next).await)
         }
-        Err(Refused::Wrong) => {
-            state.verifier.failed(&username);
-            refused(Problem::Wrong)
-        }
-        Err(Refused::Busy) => refused(Problem::Busy),
+        SignIn::Second { .. } => second::ask(&state, &user, next).await,
+        SignIn::Changed | SignIn::Wrong | SignIn::Locked => refused(Problem::Wrong),
     }
 }
 
@@ -333,7 +360,7 @@ pub(super) struct JoinForm {
 }
 
 /// An invite's account gets the password its owner chose, which spends the
-/// invite, and is signed in.
+/// invite, and is signed in, once its second step is answered if it has one.
 pub(super) async fn join(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -376,7 +403,11 @@ pub(super) async fn join(
     {
         Ok((user, secret)) => {
             tracing::info!(username = %user.username, "joined from an invite");
-            Ok(signed_in(&state, &headers, &secret, &Albums::at().to_string()).await)
+            let home = Albums::at().to_string();
+            match secret {
+                Some(secret) => Ok(signed_in(&state, &headers, &secret, &home).await),
+                None => second::ask(&state, &user, home).await,
+            }
         }
         Err(e) => refused(Problem::of(e)?),
     }

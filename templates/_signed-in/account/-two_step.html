@@ -1,0 +1,180 @@
+{#- Two-step sign-in: an authenticator app, passkeys and security keys, and recovery codes. Every action here answers with it. -#}
+{% macro says(p) %}{% filter kit::wrap(kit::Notice::bad("").class("mt-3")) %}{% match p %}{% when Problem::AlreadyOn %}{{ __("There is an authenticator app already. Remove it first.") }}{% when Problem::NothingPending %}{{ __("No app is waiting for its code. Set it up again.") }}{% when Problem::WrongCode %}{{ __("That code isn't right. Check the time on the device it is on, and try the next one.") }}{% when Problem::TooMany %}{{ __("Too many wrong codes. Wait a minute and try again.") }}{% when Problem::TooManyKeys %}{{ __("An account has %{max} keys at most. Remove one first.").with("max", koan_auth::second_factor::MAX_KEYS) }}{% when Problem::KeyTaken %}{{ __("That key has been added already.") }}{% when Problem::KeyRefused %}{{ __("What the key answered can't be used here.") }}{% when Problem::BadName %}{{ __("A key's name is 1 to 100 characters.") }}{% when Problem::TooSlow %}{{ __("That took too long. Try again.") }}{% when Problem::Lapsed %}{{ __("You were signed out meanwhile. Sign in again.") }}{% endmatch %}{% endfilter %}{% endmacro %}
+{%-
+    let last = __(
+        "Remove your last second step? Your password alone signs you in again, and you are signed out everywhere but here.",
+    )
+%}
+<section id="two-step">
+  <h2 class="section-title">{{ __("two-step sign-in") }}</h2>
+  {% if factors.enabled() %}
+    <p class="text-meta text-muted">{{ __("On: your password also asks for a code or a key, and a passkey signs you in by itself.") }}</p>
+  {% else %}
+    <p class="text-meta text-muted">
+      {{
+          __(
+              "Off: your password alone signs you in. Once you add an app or a key here, signing in asks for it too. Adding the first signs you out everywhere but here, apps included.",
+          )
+      }}
+    </p>
+  {% endif %}
+
+  {% if !codes.is_empty() %}
+    <div class="panel my-4 max-w-form">
+      <h3 class="mt-0">{{ __("your recovery codes") }}</h3>
+      <p class="text-meta text-muted">
+        {{
+            __(
+                "Each signs you in once, in place of a code or a key you have lost. Keep them somewhere other than your phone. They are not shown again.",
+            )
+        }}
+      </p>
+      <ul class="codes" aria-label="{{ __("your recovery codes") }}">{% for c in codes %}<li>{{ c }}</li>{% endfor %}</ul>
+    </div>
+  {% endif %}
+
+  <h3>{{ __("authenticator app") }}</h3>
+  {% if factors.totp %}
+    <ul class="rows compact">
+      <li>
+        <span class="grow">{{ __("set up") }}</span>
+        {{
+            kit::Button::quiet(__p("Button: a second step of signing in", "remove"))
+                .bad()
+                .post(RemoveApp::at())
+                .confirm(
+                    self.question(
+                        &last,
+                        __("Remove the authenticator app? Its codes stop working."),
+                    ),
+                    __p("Button: a second step of signing in", "remove"),
+                )
+        }}
+      </li>
+    </ul>
+  {% else if let Some(setup) = setup %}
+    <div class="panel flex max-w-panel flex-wrap items-start gap-6">
+      {% if let Some(qr) = &setup.qr %}{{ qr }}{% endif %}
+      <div class="grid min-w-0 flex-1 basis-64 gap-3">
+        <p class="m-0 text-meta">{{
+            __(
+                "Scan this with the app, or type the key into it. Then type the six-digit code it shows.",
+            )
+        }}</p>
+        <code class="code select-all">{{ setup.key }}</code>
+        {%- let form = kit::Form::post(ConfirmApp::at()) %}
+        <form{{ form.attrs() }} class="grid gap-3">
+          {{
+              kit::Field::new(
+                  __("code from the app"),
+                  kit::Input::text(ConfirmApp::CODE)
+                      .autocomplete("one-time-code")
+                      .attr("inputmode", "numeric")
+                      .required(),
+              )
+          }}
+          <div class="flex gap-3">
+            {{ form.submit(kit::Button::primary(__("turn on"))) }}
+            {{
+                kit::Button::quiet(__p("Button: give up setting up an authenticator app", "cancel"))
+                    .post(RemoveApp::at())
+            }}
+          </div>
+        </form>
+      </div>
+    </div>
+  {% else %}
+    <p class="text-meta text-muted">{{ __("An app that shows a new six-digit code every 30 seconds. Many password managers do.") }}</p>
+    {{ kit::Button::standard(__("set up an app")).post(BeginApp::at()) }}
+  {% endif %}
+  {% if let Some(p) = problem %}{% if !p.of_a_key() %}{% call says(p) %}{% endcall %}{% endif %}{% endif %}
+
+  <h3>{{ __("passkeys and security keys") }}</h3>
+  {% if keys_allowed %}
+    <p class="text-meta text-muted">
+      {{
+          __(
+              "A passkey is kept by your device or password manager, and signs you in without the password once it has checked it is you. A security key that can't check is the second step after your password.",
+          )
+      }}
+    </p>
+    {% if !factors.keys.is_empty() %}
+      <ul class="rows compact">
+        {% for k in &factors.keys %}
+          <li>
+            <span class="min-w-0 flex-1 wrap-anywhere">{{ k.name }}
+              <span class="block text-fine text-muted">
+                {%- if let Some(used) = k.last_used_at -%}
+                  {{ __("last used") }} {{ kit::Time::seconds(*used).relative() }}
+                {%- else -%}
+                  {{ __("never used") }}
+                {%- endif -%}
+              </span>
+            </span>
+            {{
+                kit::Button::quiet(__p("Button: a second step of signing in", "remove"))
+                    .bad()
+                    .post(RemoveKey::at(k.id))
+                    .confirm(
+                        self.question(&last, __("Remove this key? It no longer signs you in.")),
+                        __p("Button: a second step of signing in", "remove"),
+                    )
+            }}
+          </li>
+        {% endfor %}
+      </ul>
+    {% endif %}
+    {#- The page's script has the browser make the key, writes it into the form, and raises `dither-key` to have it sent. #}
+    {%-
+        let form = kit::Form::plain(AddKey::at())
+            .data("passkey-register", "")
+            .data("begin", BeginKey::at().to_string())
+            .datastar(
+                "on:dither-key",
+                "@post(el.getAttribute('action'), {contentType: 'form', retryMaxCount: 0})",
+            )
+    %}
+    <form{{ form.attrs() }} class="flex max-w-form flex-wrap items-end gap-3">
+      {{ kit::Input::hidden(AddKey::TICKET, "") }}
+      {{ kit::Input::hidden(AddKey::REGISTRATION, "") }}
+      {{
+          kit::Field::new(
+              __("name for the key"),
+              kit::Input::text(AddKey::NAME)
+                  .autocomplete("off")
+                  .attr("maxlength", koan_auth::second_factor::MAX_NAME.to_string())
+                  .attr("pattern", ".*\\S.*")
+                  .required(),
+          )
+          .class("grow")
+      }}
+      {{ form.submit(kit::Button::standard(__("add a passkey or key"))) }}
+      {{ kit::Notice::bad("").class("w-full").data("passkey-error", "").attr("hidden", "hidden") }}
+    </form>
+    {% include "passkey-words.html" %}
+  {% else %}
+    <p class="text-meta text-muted">{{ __("These need the server to be at an https:// address.") }}</p>
+  {% endif %}
+  {% if let Some(p) = problem %}{% if p.of_a_key() %}{% call says(p) %}{% endcall %}{% endif %}{% endif %}
+
+  {% if factors.enabled() %}
+    <h3>{{ __("recovery codes") }}</h3>
+    <p class="text-meta text-muted">
+      {{
+          __n(
+              "%{count} is left. Each signs you in once, in place of a code or a key.",
+              "%{count} are left. Each signs you in once, in place of a code or a key.",
+              factors.recovery_left.unsigned_abs(),
+          )
+      }}
+    </p>
+    {{
+        kit::Button::standard(__("make new codes"))
+            .post(NewCodes::at())
+            .confirm(
+                __("Make new recovery codes? The ones you have stop working."),
+                __("make new codes"),
+            )
+    }}
+  {% endif %}
+</section>

@@ -1,12 +1,12 @@
-//! Account, at `/account`: who is signed in, and changing their own
-//! password.
+//! Account, at `/account`: who is signed in, and changing how they do: their
+//! password, and the second step beside it ([`_two_step`]).
 //!
 //! A cut-down kōan account page. Changing the password needs the current one,
 //! and every try counts against a budget of the page's own, per account. The
 //! browser it is changed from stays signed in with a new session; every other
 //! session of the account ends, since a new password is how someone shuts out
-//! whoever else had the old one. A read-only account changes its own password
-//! too: it is the one write it may make.
+//! whoever else had the old one. A read-only account changes both too: they are
+//! the only writes it may make.
 
 use askama::Template;
 use askama_datastar::{Html, PatchSignals};
@@ -26,6 +26,7 @@ use crate::error::{AppError, AppResult};
 use crate::web::AppState;
 use crate::web::layout::{Draw, Frame, Helpers as _, Name};
 use crate::web::routes::__root::SignedIn;
+use crate::web::routes::_signed_in::account::_two_step;
 
 /// The signals the password fields are bound to: the page's own, never sent,
 /// so a changed password's answer can empty them.
@@ -41,6 +42,7 @@ pub struct AccountPage {
     frame: Frame,
     role: Role,
     outcome: Html,
+    two_step: Html,
 }
 
 /// How a change of password went. Each is said in the template's words.
@@ -80,6 +82,7 @@ impl Page for Account {
                 outcome: Outcome::Nothing,
             }
             .draw(),
+            two_step: _two_step::section(state, session).await?,
         })
     }
 }
@@ -104,17 +107,18 @@ fn answer(outcome: Outcome, secret: Option<&str>) -> AppResult<Response> {
     }
     let mut response = askama_datastar::events(events);
     if let Some(secret) = secret {
-        // Every other session has ended: without this one, nor would this
-        // browser stay signed in.
-        let cookie = HeaderValue::from_str(&set_cookie(
-            SESSION_COOKIE,
-            secret,
-            SESSION_TTL.as_secs() as i64,
-        ))
-        .map_err(|e| AppError::Internal(e.into()))?;
-        response.headers_mut().append(header::SET_COOKIE, cookie);
+        keep_signed_in(&mut response, secret)?;
     }
     Ok(response)
+}
+
+/// Gives this browser the session `secret` opens, after a change that ended
+/// every one the account had.
+pub fn keep_signed_in(response: &mut Response, secret: &str) -> AppResult<()> {
+    let cookie = set_cookie(SESSION_COOKIE, secret, SESSION_TTL.as_secs() as i64);
+    let cookie = HeaderValue::from_str(&cookie).map_err(|e| AppError::Internal(e.into()))?;
+    response.headers_mut().append(header::SET_COOKIE, cookie);
+    Ok(())
 }
 
 pub async fn change_password(

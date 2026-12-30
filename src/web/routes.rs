@@ -131,6 +131,9 @@ pub mod _signed_in {
         #[path = "account.rs"]
         mod __file;
         pub use __file::*;
+
+        #[path = "account/-two_step.rs"]
+        pub mod _two_step;
     }
 }
 
@@ -161,6 +164,13 @@ pub fn router(state: &__root::Context) -> ::axum::Router<__root::Context> {
         .merge(_signed_in::layer(::axum::Router::new()
             .page::<_signed_in::account::Account>()                       // GET  /account
             .handle(_signed_in::account::change_password)                 // POST /account/password
+            .handle(_signed_in::account::_two_step::begin_app)            // POST /account/two-step/app
+            .handle(_signed_in::account::_two_step::confirm_app)          // POST /account/two-step/app/confirm
+            .handle(_signed_in::account::_two_step::remove_app)           // POST /account/two-step/app/remove
+            .handle(_signed_in::account::_two_step::new_codes)            // POST /account/two-step/codes
+            .handle(_signed_in::account::_two_step::add_key)              // POST /account/two-step/keys
+            .handle(_signed_in::account::_two_step::begin_key)            // POST /account/two-step/keys/begin
+            .handle(_signed_in::account::_two_step::remove_key)           // POST /account/two-step/keys/{id}/remove
             .merge(_signed_in::_writer::layer(::axum::Router::new()
                 .handle(_signed_in::_writer::albums::create)              // POST /albums
                 .handle(_signed_in::_writer::albums::id::cover_chosen)    // POST /albums/{id}/cover
@@ -193,6 +203,7 @@ pub fn router(state: &__root::Context) -> ::axum::Router<__root::Context> {
                     .handle(_signed_in::_writer::_admin::accounts::invite)  // POST /accounts/{id}/invite
                     .handle(_signed_in::_writer::_admin::accounts::reset)  // POST /accounts/{id}/reset
                     .handle(_signed_in::_writer::_admin::accounts::set_role)  // POST /accounts/{id}/role
+                    .handle(_signed_in::_writer::_admin::accounts::two_step_off)  // POST /accounts/{id}/two-step/off
                 ))
             ))
         , state))
