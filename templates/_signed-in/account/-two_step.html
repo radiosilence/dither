@@ -90,6 +90,32 @@
   {% if let Some(p) = problem %}{% if !p.of_a_key() %}{% call says(p) %}{% endcall %}{% endif %}{% endif %}
 
   <h3>{{ __("passkeys and security keys") }}</h3>
+  {% if !factors.keys.is_empty() %}
+    <ul class="rows compact">
+      {% for k in &factors.keys %}
+        <li>
+          <span class="min-w-0 flex-1 wrap-anywhere">{{ k.name }}
+            <span class="block text-fine text-muted">
+              {%- if let Some(used) = k.last_used_at -%}
+                {{ __("last used") }} {{ kit::Time::seconds(*used).relative() }}
+              {%- else -%}
+                {{ __("never used") }}
+              {%- endif -%}
+            </span>
+          </span>
+          {{
+              kit::Button::quiet(__p("Button: a second step of signing in", "remove"))
+                  .bad()
+                  .post(RemoveKey::at(k.id))
+                  .confirm(
+                      self.question(&last, __("Remove this key? It no longer signs you in.")),
+                      __p("Button: a second step of signing in", "remove"),
+                  )
+          }}
+        </li>
+      {% endfor %}
+    </ul>
+  {% endif %}
   {% if keys_allowed %}
     <p class="text-meta text-muted">
       {{
@@ -98,32 +124,6 @@
           )
       }}
     </p>
-    {% if !factors.keys.is_empty() %}
-      <ul class="rows compact">
-        {% for k in &factors.keys %}
-          <li>
-            <span class="min-w-0 flex-1 wrap-anywhere">{{ k.name }}
-              <span class="block text-fine text-muted">
-                {%- if let Some(used) = k.last_used_at -%}
-                  {{ __("last used") }} {{ kit::Time::seconds(*used).relative() }}
-                {%- else -%}
-                  {{ __("never used") }}
-                {%- endif -%}
-              </span>
-            </span>
-            {{
-                kit::Button::quiet(__p("Button: a second step of signing in", "remove"))
-                    .bad()
-                    .post(RemoveKey::at(k.id))
-                    .confirm(
-                        self.question(&last, __("Remove this key? It no longer signs you in.")),
-                        __p("Button: a second step of signing in", "remove"),
-                    )
-            }}
-          </li>
-        {% endfor %}
-      </ul>
-    {% endif %}
     {#- The page's script has the browser make the key, writes it into the form, and raises `dither-key` to have it sent. #}
     {%-
         let form = kit::Form::plain(AddKey::at())
