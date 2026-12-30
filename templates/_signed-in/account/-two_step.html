@@ -37,7 +37,7 @@
   {% if factors.totp %}
     <ul class="rows compact">
       <li>
-        <span class="grow">{{ __("set up") }}</span>
+        <span class="grow">{{ __("added") }}</span>
         {{
             kit::Button::quiet(__p("Button: a second step of signing in", "remove"))
                 .bad()
@@ -53,7 +53,7 @@
       </li>
     </ul>
   {% else if let Some(setup) = setup %}
-    <div class="panel flex max-w-panel flex-wrap items-start gap-6">
+    <div class="panel flex max-w-form flex-wrap items-start gap-6">
       {% if let Some(qr) = &setup.qr %}{{ qr }}{% endif %}
       <div class="grid min-w-0 flex-1 basis-64 gap-3">
         <p class="m-0 text-meta">{{
@@ -61,7 +61,7 @@
                 "Scan this with the app, or type the key into it. Then type the six-digit code it shows.",
             )
         }}</p>
-        <code class="code select-all">{{ setup.key }}</code>
+        <code class="code break-normal select-all">{{ setup.key }}</code>
         {%- let form = kit::Form::post(ConfirmApp::at()) %}
         <form{{ form.attrs() }} class="grid gap-3">
           {{

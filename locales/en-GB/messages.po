@@ -91,10 +91,6 @@ msgstr[1] ""
 msgid "%{size} is over the %{max} limit"
 msgstr ""
 
-#: templates/sign/second.html
-msgid "%{username}'s password is right. Show it is you another way too."
-msgstr ""
-
 #: templates/_signed-in/_writer/shares/$id/-views.html
 msgid "%{views} · %{visitors} · %{size} served"
 msgstr ""
@@ -614,6 +610,10 @@ msgstr ""
 msgid "Signed in as %{name}."
 msgstr ""
 
+#: templates/sign/second.html
+msgid "Signing in as %{username}. This account also asks for a second step."
+msgstr ""
+
 #: templates/live.html
 msgid ""
 "Start streaming in OBS, then open the player to check the picture. Anyone "
@@ -881,6 +881,10 @@ msgstr ""
 
 #: templates/_signed-in/_writer/library/page.html templates/_signed-in/_writer/photos/$id/view.html templates/_signed-in/_writer/photos/-dialogs.html
 msgid "add to album"
+msgstr ""
+
+#: templates/_signed-in/account/-two_step.html
+msgid "added"
 msgstr ""
 
 #: templates/_signed-in/_writer/photos/$id/view.html
@@ -1415,7 +1419,7 @@ msgstr ""
 msgid "set a Fujifilm up"
 msgstr ""
 
-#: templates/_signed-in/account/-two_step.html templates/sign/setup.html
+#: templates/sign/setup.html
 msgid "set up"
 msgstr ""
 

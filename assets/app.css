@@ -4845,10 +4845,6 @@
     max-width: var(--container-form);
   }
 
-  .max-w-panel {
-    max-width: var(--container-panel);
-  }
-
   .min-w-0 {
     min-width: 0;
   }
@@ -4959,6 +4955,11 @@
   .text-meta {
     font-size: var(--text-meta);
     line-height: var(--tw-leading, var(--text-meta--line-height));
+  }
+
+  .break-normal {
+    overflow-wrap: normal;
+    word-break: normal;
   }
 
   .wrap-anywhere {
