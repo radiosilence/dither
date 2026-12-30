@@ -164,6 +164,11 @@ pub const CAMERA_ROOT_UNLIMITED: &str = "/cameras/root/unlimited.crt";
 // Signing in and out, and joining.
 
 pub const LOGIN: &str = "/login";
+/// Where a sign-in's second step is answered.
+pub const LOGIN_SECOND: &str = "/login/second";
+/// Where a passkey signs in on its own, and what it signs to.
+pub const LOGIN_PASSKEY: &str = "/login/passkey";
+pub const LOGIN_CHALLENGE: &str = "/login/passkey/challenge";
 pub const SETUP: &str = "/setup";
 pub const JOIN: &str = "/join";
 pub const LOGOUT: &str = "/auth/logout";

@@ -42,6 +42,7 @@ pub use rusqlite::Result;
 mod accounts;
 mod albums;
 mod cameras;
+mod factors;
 mod files;
 mod jobs;
 mod libraries;
@@ -55,6 +56,7 @@ mod views;
 
 pub use albums::*;
 pub use cameras::*;
+pub use factors::*;
 pub use files::*;
 pub use jobs::*;
 pub use libraries::*;

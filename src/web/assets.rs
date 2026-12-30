@@ -37,6 +37,12 @@ static JOIN_JS: Asset = Asset::new(
     include_bytes!(concat!(env!("OUT_DIR"), "/join.js")),
     "text/javascript; charset=utf-8",
 );
+/// browser/passkey.ts: passkeys and security keys, on the sign-in pages and
+/// Account.
+static PASSKEY_JS: Asset = Asset::new(
+    include_bytes!(concat!(env!("OUT_DIR"), "/passkey.js")),
+    "text/javascript; charset=utf-8",
+);
 static LIVE_JS: Asset = Asset::new(
     include_bytes!(concat!(env!("OUT_DIR"), "/live.js")),
     "text/javascript; charset=utf-8",
@@ -65,6 +71,10 @@ pub fn join_js_url() -> String {
     JOIN_JS.url("/assets/join.js")
 }
 
+pub fn passkey_js_url() -> String {
+    PASSKEY_JS.url("/assets/passkey.js")
+}
+
 pub fn icon_svg_url() -> String {
     ICON_SVG.url("/assets/icon.svg")
 }
@@ -81,6 +91,7 @@ pub async fn serve(Path(name): Path<String>, RawQuery(query): RawQuery) -> Respo
         "player.js" => &PLAYER_JS,
         "live.js" => &LIVE_JS,
         "join.js" => &JOIN_JS,
+        "passkey.js" => &PASSKEY_JS,
         "icon.svg" => &ICON_SVG,
         "icon-180.png" => &ICON_PNG,
         _ => return (StatusCode::NOT_FOUND, [(header::CACHE_CONTROL, "no-store")]).into_response(),

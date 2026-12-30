@@ -1,7 +1,8 @@
 //! Sends files, or those in folders, to a new album through the uploader the app uses, and says
 //! where each ended:
 //! `DITHER_PASSWORD=… cargo run -p dither-client --example send -- <server> <username> <title> <files…>`.
-//! For trying the client against a server from a terminal.
+//! An account with two-step sign-in needs `DITHER_CODE` too. For trying the client
+//! against a server from a terminal.
 
 use std::sync::mpsc;
 use std::time::Duration;
@@ -20,7 +21,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let password = std::env::var("DITHER_PASSWORD").map_err(|_| "set DITHER_PASSWORD")?;
 
     let mut client = Client::new(&server, None)?;
-    client.sign_in(&username, &password)?;
+    let code = std::env::var("DITHER_CODE").ok();
+    client.sign_in(&username, &password, code.as_deref())?;
     let me = client.me()?;
     let made = client.create_album(&me, &title)?;
     let (tx, rx) = mpsc::channel();

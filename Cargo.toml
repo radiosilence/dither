@@ -73,6 +73,8 @@ async-trait = "0.1"
 # Extracts the templates' messages for the catalogue test.
 askama_parser = "0.16"
 http-body-util = "0.1.5"
+# Signs as a security key does, for the passkey tests.
+ring = "0.17"
 tempfile = "3.27.0"
 tower = { version = "0.5.3", features = ["util"] }
 

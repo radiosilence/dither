@@ -2,9 +2,13 @@
 {% block title %}{{ __("account") }} · dïther{% endblock %}
 {% block main %}
 <h1>{{ __("account") }}</h1>
-<p class="text-meta text-muted">{% match role %}{% when koan_auth::Role::Admin %}{{ __("Signed in as %{name}, an admin.").with("name", frame.login.as_str()) }}{% when koan_auth::Role::Readonly %}{{ __("Signed in as %{name}, read-only: you see your albums, and change nothing but your password.").with("name", frame.login.as_str()) }}{% when koan_auth::Role::User %}{{ __("Signed in as %{name}.").with("name", frame.login.as_str()) }}{% endmatch %} {{ kit::Button::link(__("sign out")).href(crate::web::paths::LOGOUT).attr("rel", "external") }}</p>
+<p class="text-meta text-muted">{% match role %}{% when koan_auth::Role::Admin %}{{ __("Signed in as %{name}, an admin.").with("name", frame.login.as_str()) }}{% when koan_auth::Role::Readonly %}{{ __("Signed in as %{name}, read-only: you see your albums, and change nothing but how you sign in.").with("name", frame.login.as_str()) }}{% when koan_auth::Role::User %}{{ __("Signed in as %{name}.").with("name", frame.login.as_str()) }}{% endmatch %} {{ kit::Button::link(__("sign out")).href(crate::web::paths::LOGOUT).attr("rel", "external") }}</p>
 <h2 class="section-title">{{ __("password") }}</h2>
-<p class="text-meta text-muted">{{ __("Changing it signs you out everywhere but here.") }}</p>
+<p class="text-meta text-muted">{{
+    __(
+        "Changing it signs you out everywhere but here. Two-step sign-in stays as it is, passkeys included.",
+    )
+}}</p>
 {#- The username is there for a password manager to save the new one under. -#}
 <form{{ NewPassword::at().form() }} class="grid max-w-form gap-3">
   {{
@@ -45,4 +49,5 @@
   {{ kit::Button::primary(__("change password")).submit() }}
 </form>
 {{ outcome }}
+{{ two_step }}
 {% endblock %}

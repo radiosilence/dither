@@ -67,6 +67,7 @@ const FOLDER_MAX: usize = 1000;
 fn error(status: StatusCode, message: impl Into<String>) -> Response {
     let error = ApiError {
         error: message.into(),
+        second_factor: false,
     };
     (status, Json(error)).into_response()
 }

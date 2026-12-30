@@ -1,12 +1,12 @@
-//! Account, at `/account`: who is signed in, and changing their own
-//! password.
+//! Account, at `/account`: who is signed in, and changing how they do: their
+//! password, and the second step beside it ([`_two_step`]).
 //!
 //! A cut-down kōan account page. Changing the password needs the current one,
 //! and every try counts against a budget of the page's own, per account. The
 //! browser it is changed from stays signed in with a new session; every other
 //! session of the account ends, since a new password is how someone shuts out
-//! whoever else had the old one. A read-only account changes its own password
-//! too: it is the one write it may make.
+//! whoever else had the old one. A read-only account changes both too: they are
+//! the only writes it may make.
 
 use askama::Template;
 use askama_datastar::{Html, PatchSignals};
@@ -26,6 +26,7 @@ use crate::error::{AppError, AppResult};
 use crate::web::AppState;
 use crate::web::layout::{Draw, Frame, Helpers as _, Name};
 use crate::web::routes::__root::SignedIn;
+use crate::web::routes::_signed_in::account::_two_step;
 
 /// The signals the password fields are bound to: the page's own, never sent,
 /// so a changed password's answer can empty them.
@@ -41,11 +42,12 @@ pub struct AccountPage {
     frame: Frame,
     role: Role,
     outcome: Html,
+    two_step: Html,
 }
 
 /// How a change of password went. Each is said in the template's words.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Outcome {
+pub enum Outcome {
     Nothing,
     Changed,
     Wrong,
@@ -80,6 +82,7 @@ impl Page for Account {
                 outcome: Outcome::Nothing,
             }
             .draw(),
+            two_step: _two_step::section(state, session).await?,
         })
     }
 }
@@ -104,17 +107,48 @@ fn answer(outcome: Outcome, secret: Option<&str>) -> AppResult<Response> {
     }
     let mut response = askama_datastar::events(events);
     if let Some(secret) = secret {
-        // Every other session has ended: without this one, nor would this
-        // browser stay signed in.
-        let cookie = HeaderValue::from_str(&set_cookie(
-            SESSION_COOKIE,
-            secret,
-            SESSION_TTL.as_secs() as i64,
-        ))
-        .map_err(|e| AppError::Internal(e.into()))?;
-        response.headers_mut().append(header::SET_COOKIE, cookie);
+        keep_signed_in(&mut response, secret)?;
     }
     Ok(response)
+}
+
+/// Gives this browser the session `secret` opens, after a change that ended
+/// every one the account had.
+pub fn keep_signed_in(response: &mut Response, secret: &str) -> AppResult<()> {
+    let cookie = set_cookie(SESSION_COOKIE, secret, SESSION_TTL.as_secs() as i64);
+    let cookie = HeaderValue::from_str(&cookie).map_err(|e| AppError::Internal(e.into()))?;
+    response.headers_mut().append(header::SET_COOKIE, cookie);
+    Ok(())
+}
+
+/// Checks `current` against the password of the account `session` is of, and
+/// gives the hash it was checked against, for what follows to compare.
+///
+/// Every try counts, on a budget of this page's own: a budget shared with
+/// sign-in would let someone failing to sign in as this account stop its owner
+/// changing how it signs in.
+pub async fn check_password(
+    state: &AppState,
+    session: &Session,
+    current: String,
+) -> AppResult<std::result::Result<String, Outcome>> {
+    if state.password_changes.exhausted(&session.user_id) {
+        return Ok(Err(Outcome::TooMany));
+    }
+    state.password_changes.record(session.user_id);
+    let user = state.db.account_named(&session.username).await?;
+    let hash = user.as_ref().map(|u| u.password_hash.clone());
+    let checking = state.clone();
+    let name = session.username.clone();
+    let checked =
+        tokio::task::spawn_blocking(move || checking.verifier.verify(&name, &current, user))
+            .await
+            .map_err(|e| AppError::Internal(e.into()))?;
+    Ok(match checked {
+        Ok(_) => hash.ok_or(Outcome::Lapsed),
+        Err(Refused::Wrong) => Err(Outcome::Wrong),
+        Err(Refused::Busy) => Err(Outcome::Busy),
+    })
 }
 
 pub async fn change_password(
@@ -129,31 +163,12 @@ pub async fn change_password(
     if koan_auth::accounts::valid_password(&new.password).is_err() {
         return answer(Outcome::Short, None);
     }
-    // Every try counts, on a budget of this page's own: each costs two argon2
-    // runs, and a budget shared with sign-in would let someone failing to
-    // sign in as this account stop its owner changing the password.
-    if state.password_changes.exhausted(&session.user_id) {
-        return answer(Outcome::TooMany, None);
-    }
-    state.password_changes.record(session.user_id);
     let Some(secret) = session_id(&headers).map(str::to_string) else {
         return answer(Outcome::Lapsed, None);
     };
-    let user = state.db.account_named(&session.username).await?;
-    let checked_hash = user.as_ref().map(|u| u.password_hash.clone());
-    let checking = state.clone();
-    let (name, current) = (session.username.clone(), new.current);
-    let checked =
-        tokio::task::spawn_blocking(move || checking.verifier.verify(&name, &current, user))
-            .await
-            .map_err(|e| AppError::Internal(e.into()))?;
-    match checked {
-        Ok(_) => {}
-        Err(Refused::Wrong) => return answer(Outcome::Wrong, None),
-        Err(Refused::Busy) => return answer(Outcome::Busy, None),
-    }
-    let Some(checked_hash) = checked_hash else {
-        return answer(Outcome::Lapsed, None);
+    let checked_hash = match check_password(&state, &session, new.current).await? {
+        Ok(hash) => hash,
+        Err(outcome) => return answer(outcome, None),
     };
     match state
         .db

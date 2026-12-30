@@ -19,6 +19,7 @@ mod library;
 mod live;
 mod public;
 mod sign;
+mod two_step;
 mod upload;
 mod video;
 

@@ -147,6 +147,9 @@ pub trait Helpers {
     fn join_js_url(&self) -> String {
         assets::join_js_url()
     }
+    fn passkey_js_url(&self) -> String {
+        assets::passkey_js_url()
+    }
 
     fn icon_svg_url(&self) -> String {
         assets::icon_svg_url()

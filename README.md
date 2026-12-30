@@ -250,10 +250,26 @@ except on a separate public domain, where they cannot be recognised.
 
 An admin creates an account and sends its invite link, which works once and
 expires after a week. Each account has a library of its own, which nobody else can
-see. A read-only account can change nothing but its password.
+see. A read-only account can change nothing but how it signs in.
 
 Resetting a password signs the account out everywhere and cancels earlier invite
-links. Deleting an account deletes its library.
+links. It leaves two-step sign-in alone, so the account's passkeys still sign in: for an
+account someone else got into, turn that off too. Deleting an account deletes its library.
+
+### Two-step sign-in
+
+Account sets up what signing in asks for beside the password: a code from an
+authenticator app, a passkey or a security key. A passkey that checks who is using it,
+by face, fingerprint or PIN, also signs in by itself, without the password. Passkeys
+and security keys need `APP_URL` to be an `https://` address with a name, or
+`localhost`, and stop working if that name changes. Changing any of this asks for the
+password first.
+
+Adding the first one signs the account out everywhere else, and shows ten recovery
+codes, each of which signs in once in place of a code or a key. Someone who has lost
+all of them asks an admin, who turns two-step sign-in off on Accounts. An only admin has
+nobody to ask, so should keep the codes somewhere safe, or make a second admin. Cameras
+stay paired: a camera's key only lets files in.
 
 ## Security
 
@@ -270,7 +286,7 @@ links. Deleting an account deletes its library.
   account belongs to it, and every write needs a header that a cross-site form cannot
   send.
 - Passwords are hashed with argon2id, and sign-in attempts are limited by address
-  and by account.
+  and by account. An account can ask for a second step as well.
 
 [ARCHITECTURE.md](ARCHITECTURE.md) covers how these work.
 
@@ -284,7 +300,7 @@ Set through environment variables. A missing or malformed value stops startup.
 | `PUBLIC_URL` | `APP_URL` | What share links name. |
 | `BIND_ADDR` | `127.0.0.1:8080` | The image sets `0.0.0.0:8080`. |
 | `METRICS_ADDR` | none | Serves Prometheus's `/metrics` on a port of its own. |
-| `SIGNING_KEY` | — | Signs invites: 32 random bytes in base64, or an Ed25519 key as PKCS#8 PEM. Required unless `BIND_ADDR` is loopback. Changing it withdraws every invite already sent. |
+| `SIGNING_KEY` | — | Signs invites: 32 random bytes in base64, or an Ed25519 key as PKCS#8 PEM. Required unless `BIND_ADDR` is loopback. It also seals the secrets of authenticator apps. Changing it withdraws every invite already sent, and stops the codes of every app set up: their owners sign in with a passkey or a recovery code and set the app up again. |
 | `STORAGE` | required | `s3://bucket[/prefix]`, or `memory:///` for development. Workers do not use it. |
 | `AWS_ENDPOINT`, `AWS_REGION`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` | — | For an `s3://` store. R2's region is `auto`. |
 | `AWS_ALLOW_HTTP` | `false` | `true` for a bucket reached over plain HTTP, such as one in the same cluster. |

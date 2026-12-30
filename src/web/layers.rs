@@ -1,7 +1,7 @@
 //! The layers every response passes through: counting what the public
 //! routes served, logging what link previews' fetchers asked, refusing an
-//! unmarked write, the headers that harden every answer, and keeping the app
-//! off the public domain.
+//! unmarked write, the headers that harden every answer, keeping Account out of
+//! browsers' caches, and keeping the app off the public domain.
 
 use axum::extract::{Request, State};
 use axum::http::{HeaderValue, Method, StatusCode, header};
@@ -10,6 +10,7 @@ use axum::response::{IntoResponse, Response};
 
 use super::AppState;
 use super::client::{fetcher, forwarded, on_public_host};
+use super::routes::_signed_in::account::Account;
 
 /// Count what a public route served, as its handler marked the response
 /// ([`crate::views::Counted`]), unless the share's maker asked for it. GET
@@ -131,6 +132,19 @@ pub async fn marked_writes(request: Request, next: Next) -> Response {
         return StatusCode::FORBIDDEN.into_response();
     }
     next.run(request).await
+}
+
+/// Account is not kept by the browser: recovery codes are on it once made, and
+/// would be there again for whoever goes back to it after a sign-out.
+pub async fn account_unkept(request: Request, next: Next) -> Response {
+    let account = request.uri().path() == Account::at().to_string();
+    let mut response = next.run(request).await;
+    if account {
+        response
+            .headers_mut()
+            .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    }
+    response
 }
 
 /// What every response gets beyond [`SecurityHeaders`]' policy, `nosniff`

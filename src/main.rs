@@ -158,7 +158,9 @@ async fn serve() -> anyhow::Result<()> {
 
     let (stopping_tx, stopping) = watch::channel(false);
     if config.signing_key.generated {
-        tracing::warn!("SIGNING_KEY is unset: invites made by this run stop working when it stops");
+        tracing::warn!(
+            "SIGNING_KEY is unset: invites and authenticator apps set up in this run stop working when it stops"
+        );
     }
     // The first admin is made with a code only the server's operator sees,
     // since whoever reached an empty server first would otherwise become its
@@ -191,6 +193,9 @@ async fn serve() -> anyhow::Result<()> {
         reactions: koan_auth::limit::RateLimiter::new(60, 20),
         app_codes: web::Codes::default(),
         sign_ins: koan_auth::limit::RateLimiter::default(),
+        waiting: web::Waiting::default(),
+        passkey_challenges: koan_auth::limit::RateLimiter::new(60, 30),
+        confirmed: auth::confirmed::Confirmed::new(auth::confirmed::LASTS),
         password_changes: koan_auth::limit::FailureLimiter::new(5),
         setup,
         db: db.clone(),

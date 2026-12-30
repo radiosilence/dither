@@ -1,7 +1,8 @@
 //! Writes an album's files to a folder, as the app does, and says how it
 //! went:
 //! `DITHER_PASSWORD=… cargo run -p dither-client --example export -- <server> <username> <album's title> <folder>`.
-//! For trying the client against a server from a terminal.
+//! An account with two-step sign-in needs `DITHER_CODE` too. For trying the client
+//! against a server from a terminal.
 
 use dither_client::config::Exporting;
 use dither_client::export::export;
@@ -17,7 +18,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let password = std::env::var("DITHER_PASSWORD").map_err(|_| "set DITHER_PASSWORD")?;
 
     let mut client = Client::new(&server, None)?;
-    client.sign_in(&username, &password)?;
+    let code = std::env::var("DITHER_CODE").ok();
+    client.sign_in(&username, &password, code.as_deref())?;
     let albums = client.albums(&client.me()?)?;
     let album = albums.albums.iter().find(|a| a.title == title);
     let detail = client.album(&album.ok_or("no album of that title")?.href)?;

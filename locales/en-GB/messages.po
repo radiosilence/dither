@@ -12,6 +12,13 @@ msgid_plural "%{count} albums"
 msgstr[0] ""
 msgstr[1] ""
 
+#: templates/_signed-in/account/-two_step.html
+msgid "%{count} is left. Each signs you in once, in place of a code or a key."
+msgid_plural ""
+"%{count} are left. Each signs you in once, in place of a code or a key."
+msgstr[0] ""
+msgstr[1] ""
+
 #: templates/_signed-in/_writer/_admin/accounts/-list.html templates/_signed-in/_writer/photos/mover.html templates/index/-usage.html templates/macros.html templates/public/album.html templates/public/layout.html templates/public/photo.html
 msgid "%{count} photo"
 msgid_plural "%{count} photos"
@@ -102,6 +109,21 @@ msgid ""
 "to your library over Wi-Fi by itself."
 msgstr ""
 
+#: templates/_signed-in/account/-two_step.html
+msgid "A key's name is 1 to 100 characters."
+msgstr ""
+
+#: templates/_signed-in/account/-two_step.html
+msgid ""
+"A passkey is kept by your device or password manager, and signs you in "
+"without the password once it has checked it is you. A security key that "
+"can't check is the second step after your password."
+msgstr ""
+
+#: templates/sign/second.html
+msgid "A recovery code works here too."
+msgstr ""
+
 #: templates/sign/login.html
 msgid "Accounts are made by an admin, who sends an invite."
 msgstr ""
@@ -124,8 +146,18 @@ msgstr[1] ""
 msgid "Also in"
 msgstr ""
 
+#: templates/_signed-in/account/-two_step.html
+msgid "An account has %{max} keys at most. Remove one first."
+msgstr ""
+
 #: templates/sign/authorize.html
 msgid "An app on this device asks to be signed in as %{username}."
+msgstr ""
+
+#: templates/_signed-in/account/-two_step.html
+msgid ""
+"An app that shows a new six-digit code every 30 seconds. Many password "
+"managers do."
 msgstr ""
 
 #: templates/_signed-in/_writer/photos/$id/view.html
@@ -162,8 +194,14 @@ msgstr ""
 msgid "CPC"
 msgstr ""
 
+#: templates/passkey-words.html
+msgid "Cancelled, or it took too long."
+msgstr ""
+
 #: templates/_signed-in/account/page.html
-msgid "Changing it signs you out everywhere but here."
+msgid ""
+"Changing it signs you out everywhere but here. Two-step sign-in stays as it "
+"is, passkeys included."
 msgstr ""
 
 #: templates/_signed-in/_writer/cameras/page.html
@@ -278,6 +316,12 @@ msgid ""
 "with what it was taken, unless you choose otherwise for that link."
 msgstr ""
 
+#: templates/_signed-in/account/-two_step.html
+msgid ""
+"Each signs you in once, in place of a code or a key you have lost. Keep them "
+"somewhere other than your phone. They are not shown again."
+msgstr ""
+
 #: templates/_signed-in/_writer/shares/$id/-list.html
 msgid ""
 "End this link? It stops working for everyone who has it, and can't be "
@@ -296,6 +340,10 @@ msgstr ""
 msgid ""
 "If the camera cannot find an iPhone, keep Personal Hotspot open in the "
 "phone's settings with Maximise Compatibility on."
+msgstr ""
+
+#: templates/sign/second.html
+msgid "If you have lost your key."
 msgstr ""
 
 #: templates/_signed-in/_writer/photos/$id/view.html
@@ -339,6 +387,10 @@ msgstr ""
 msgid "It got a pairing code to show."
 msgstr ""
 
+#: templates/_signed-in/account/-two_step.html
+msgid "It has been a while. Type your password again."
+msgstr ""
+
 #: templates/_signed-in/_writer/shares/$id/-list.html
 msgid "It has no link, so only you can see it."
 msgstr ""
@@ -365,6 +417,10 @@ msgstr ""
 msgid "LCD"
 msgstr ""
 
+#: templates/_signed-in/account/-two_step.html
+msgid "Make new recovery codes? The ones you have stop working."
+msgstr ""
+
 #: templates/_signed-in/_writer/photos/$id/-map.html
 msgid ""
 "Maps come from OpenStreetMap, which learns roughly where your photos were "
@@ -383,6 +439,10 @@ msgstr ""
 
 #: templates/index/page.html
 msgid "No albums yet. Drop some photos in to start one."
+msgstr ""
+
+#: templates/_signed-in/account/-two_step.html
+msgid "No app is waiting for its code. Set it up again."
 msgstr ""
 
 #: templates/_signed-in/_writer/cameras/-steps.html
@@ -409,6 +469,19 @@ msgstr ""
 
 #: templates/_signed-in/_writer/trash/-grid.html
 msgid "Nothing in the trash."
+msgstr ""
+
+#: templates/_signed-in/account/-two_step.html
+msgid ""
+"Off: your password alone signs you in. Once you add an app or a key here, "
+"signing in asks for it too. Adding the first signs you out everywhere but "
+"here, apps included."
+msgstr ""
+
+#: templates/_signed-in/account/-two_step.html
+msgid ""
+"On: your password also asks for a code or a key, and a passkey signs you in "
+"by itself."
 msgstr ""
 
 #: templates/_signed-in/_writer/cameras/page.html
@@ -489,10 +562,31 @@ msgstr ""
 msgid "Public: anyone with a link sees every photo in it, and any added later."
 msgstr ""
 
+#: templates/_signed-in/account/-two_step.html
+msgid "Remove the authenticator app? Its codes stop working."
+msgstr ""
+
+#: templates/_signed-in/account/-two_step.html
+msgid "Remove this key? It no longer signs you in."
+msgstr ""
+
+#: templates/_signed-in/account/-two_step.html
+msgid ""
+"Remove your last second step? Your password alone signs you in again, and "
+"you are signed out everywhere but here."
+msgstr ""
+
 #: templates/_signed-in/_writer/_admin/accounts/-list.html
 msgid ""
 "Reset this account's password? It is signed out everywhere, and links "
 "already sent stop working."
+msgstr ""
+
+#: templates/_signed-in/_writer/_admin/accounts/-list.html
+msgid ""
+"Reset this account's password? It is signed out everywhere, and links "
+"already sent stop working. Its passkeys still sign in: if someone else got "
+"into it, turn two-step sign-in off too."
 msgstr ""
 
 #: templates/_signed-in/_writer/photos/$id/view.html
@@ -501,6 +595,12 @@ msgstr ""
 
 #: templates/_signed-in/_writer/photos/$id/view.html
 msgid "ST"
+msgstr ""
+
+#: templates/_signed-in/account/-two_step.html
+msgid ""
+"Scan this with the app, or type the key into it. Then type the six-digit "
+"code it shows."
 msgstr ""
 
 #: templates/_signed-in/_writer/_admin/accounts/-outcome.html
@@ -516,11 +616,15 @@ msgstr ""
 #: templates/_signed-in/account/page.html
 msgid ""
 "Signed in as %{name}, read-only: you see your albums, and change nothing but "
-"your password."
+"how you sign in."
 msgstr ""
 
 #: templates/_signed-in/account/page.html
 msgid "Signed in as %{name}."
+msgstr ""
+
+#: templates/sign/second.html
+msgid "Signing in as %{username}. This account also asks for a second step."
 msgstr ""
 
 #: templates/live.html
@@ -543,7 +647,13 @@ msgstr ""
 msgid "That account no longer exists."
 msgstr ""
 
-#: templates/layout.html
+#: templates/_signed-in/account/-two_step.html
+msgid ""
+"That code isn't right. Check the time on the device it is on, and try the "
+"next one."
+msgstr ""
+
+#: templates/layout.html templates/passkey-words.html
 msgid "That didn't work. Try again."
 msgstr ""
 
@@ -557,7 +667,27 @@ msgstr[1] ""
 msgid "That isn't the setup code. It is in the server's log."
 msgstr ""
 
-#: templates/_signed-in/account/-outcome.html
+#: templates/_signed-in/account/-two_step.html templates/passkey-words.html
+msgid "That key has been added already."
+msgstr ""
+
+#: templates/sign/problem.html
+msgid "That passkey doesn't sign in here, or didn't check it was you."
+msgstr ""
+
+#: templates/sign/problem.html
+msgid "That took too long, or too many tries. Sign in again."
+msgstr ""
+
+#: templates/_signed-in/account/-two_step.html
+msgid "That took too long. Try again."
+msgstr ""
+
+#: templates/sign/problem.html
+msgid "That wasn't right. Try again."
+msgstr ""
+
+#: templates/_signed-in/account/-outcome.html templates/_signed-in/account/-two_step.html
 msgid "The current password is wrong."
 msgstr ""
 
@@ -591,7 +721,7 @@ msgstr ""
 msgid "The server had nothing running to process it."
 msgstr ""
 
-#: templates/_signed-in/account/-outcome.html templates/sign/problem.html
+#: templates/_signed-in/account/-outcome.html templates/_signed-in/account/-two_step.html templates/sign/problem.html
 msgid "The server is busy. Try again in a moment."
 msgstr ""
 
@@ -607,8 +737,20 @@ msgstr ""
 msgid "There is already an account with that name."
 msgstr ""
 
+#: templates/_signed-in/account/-two_step.html
+msgid "There is an authenticator app already. Remove it first."
+msgstr ""
+
+#: templates/_signed-in/account/-two_step.html
+msgid "These need the server to be at an https:// address with a name."
+msgstr ""
+
 #: templates/albums/$id/page.html
 msgid "This album has been deleted."
+msgstr ""
+
+#: templates/passkey-words.html
+msgid "This browser can't use passkeys or security keys."
 msgstr ""
 
 #: templates/sign/problem.html
@@ -649,12 +791,24 @@ msgid ""
 "choose them with %{select}."
 msgstr ""
 
-#: templates/_signed-in/account/-outcome.html templates/sign/problem.html
+#: templates/_signed-in/account/-outcome.html templates/_signed-in/account/-two_step.html templates/sign/problem.html
 msgid "Too many tries. Wait a minute and try again."
 msgstr ""
 
-#: templates/_signed-in/_writer/cameras/-outcome.html
+#: templates/sign/problem.html
+msgid ""
+"Too many wrong codes in a row. Sign in with a passkey, or ask an admin to "
+"turn two-step sign-in off."
+msgstr ""
+
+#: templates/_signed-in/_writer/cameras/-outcome.html templates/_signed-in/account/-two_step.html
 msgid "Too many wrong codes. Wait a minute and try again."
+msgstr ""
+
+#: templates/_signed-in/_writer/_admin/accounts/-list.html
+msgid ""
+"Turn off this account's two-step sign-in? Its app, keys and recovery codes "
+"go, it is signed out everywhere, and its password alone signs it in."
 msgstr ""
 
 #: templates/_signed-in/_writer/cameras/-list.html
@@ -663,7 +817,7 @@ msgid ""
 "photos it sent stay."
 msgstr ""
 
-#: templates/sign/authorize.html
+#: templates/sign/authorize.html templates/sign/second.html
 msgid "Use another account"
 msgstr ""
 
@@ -678,6 +832,10 @@ msgid ""
 "Frame.io Camera to Cloud."
 msgstr ""
 
+#: templates/_signed-in/account/-two_step.html
+msgid "What the key answered can't be used here."
+msgstr ""
+
 #: templates/_signed-in/_writer/cameras/page.html
 msgid "Wi-Fi that asks for a sign-in page doesn't work: use the hotspot there."
 msgstr ""
@@ -688,6 +846,10 @@ msgstr ""
 
 #: templates/sign/problem.html
 msgid "Wrong username or password."
+msgstr ""
+
+#: templates/_signed-in/account/-two_step.html
+msgid "You were signed out meanwhile. Sign in again."
 msgstr ""
 
 #: templates/_signed-in/account/-outcome.html
@@ -722,12 +884,20 @@ msgstr ""
 msgid "accounts"
 msgstr ""
 
+#: templates/_signed-in/account/-two_step.html
+msgid "add a passkey or key"
+msgstr ""
+
 #: templates/_signed-in/_writer/library/page.html templates/albums/$id/-edited.html
 msgid "add photos"
 msgstr ""
 
 #: templates/_signed-in/_writer/library/page.html templates/_signed-in/_writer/photos/$id/view.html templates/_signed-in/_writer/photos/-dialogs.html
 msgid "add to album"
+msgstr ""
+
+#: templates/_signed-in/account/-two_step.html
+msgid "added"
 msgstr ""
 
 #: templates/_signed-in/_writer/photos/$id/view.html
@@ -782,6 +952,10 @@ msgstr ""
 msgid "atkinson"
 msgstr ""
 
+#: templates/_signed-in/account/-two_step.html
+msgid "authenticator app"
+msgstr ""
+
 #: templates/_signed-in/_writer/photos/$id/view.html
 msgid "brightness"
 msgstr ""
@@ -802,8 +976,20 @@ msgstr ""
 msgid "change password"
 msgstr ""
 
+#: templates/_signed-in/account/-two_step.html
+msgid "change two-step sign-in"
+msgstr ""
+
 #: templates/index/page.html
 msgid "choose photos"
+msgstr ""
+
+#: templates/_signed-in/account/-two_step.html
+msgid "code from the app"
+msgstr ""
+
+#: templates/sign/second.html
+msgid "code from your authenticator app"
 msgstr ""
 
 #: templates/_signed-in/_writer/photos/$id/view.html
@@ -812,6 +998,10 @@ msgstr ""
 
 #: templates/_signed-in/_writer/photos/$id/view.html
 msgid "comic"
+msgstr ""
+
+#: templates/sign/second.html
+msgid "continue"
 msgstr ""
 
 #: templates/_signed-in/_writer/photos/$id/view.html
@@ -830,7 +1020,7 @@ msgstr ""
 msgid "create broadcast"
 msgstr ""
 
-#: templates/_signed-in/account/page.html
+#: templates/_signed-in/account/-two_step.html templates/_signed-in/account/page.html
 msgid "current password"
 msgstr ""
 
@@ -950,6 +1140,10 @@ msgstr ""
 msgid "last sent %{file}"
 msgstr ""
 
+#: templates/_signed-in/account/-two_step.html
+msgid "last used"
+msgstr ""
+
 #: templates/_signed-in/_writer/photos/$id/view.html
 msgid "lens"
 msgstr ""
@@ -998,6 +1192,10 @@ msgstr ""
 msgid "make cover"
 msgstr ""
 
+#: templates/_signed-in/account/-two_step.html
+msgid "make new codes"
+msgstr ""
+
 #: templates/sign/setup.html
 msgid "make the account"
 msgstr ""
@@ -1008,6 +1206,14 @@ msgstr ""
 
 #: templates/_signed-in/_writer/photos/-dialogs.html
 msgid "move to"
+msgstr ""
+
+#: templates/_signed-in/account/-two_step.html
+msgid "name for the key"
+msgstr ""
+
+#: templates/_signed-in/account/-two_step.html
+msgid "never used"
 msgstr ""
 
 #: templates/index/page.html
@@ -1112,6 +1318,10 @@ msgstr ""
 msgid "pairing code"
 msgstr ""
 
+#: templates/_signed-in/account/-two_step.html
+msgid "passkeys and security keys"
+msgstr ""
+
 #: templates/_signed-in/account/page.html templates/sign/join.html templates/sign/login.html templates/sign/setup.html
 msgid "password"
 msgstr ""
@@ -1178,6 +1388,14 @@ msgstr ""
 msgid "reading the new file"
 msgstr ""
 
+#: templates/sign/second.html
+msgid "recovery code"
+msgstr ""
+
+#: templates/_signed-in/account/-two_step.html
+msgid "recovery codes"
+msgstr ""
+
 #: templates/layout.html
 msgid "refused (%{status})"
 msgstr ""
@@ -1222,6 +1440,10 @@ msgstr ""
 msgid "set up"
 msgstr ""
 
+#: templates/_signed-in/account/-two_step.html
+msgid "set up an app"
+msgstr ""
+
 #: templates/sign/setup.html
 msgid "setup code"
 msgstr ""
@@ -1230,12 +1452,16 @@ msgstr ""
 msgid "shared on"
 msgstr ""
 
-#: templates/sign/authorize.html templates/sign/login.html
+#: templates/sign/authorize.html templates/sign/login.html templates/sign/second.html
 msgid "sign in"
 msgstr ""
 
 #: templates/sign/authorize.html
 msgid "sign in to the app"
+msgstr ""
+
+#: templates/sign/login.html
+msgid "sign in with a passkey"
 msgstr ""
 
 #: templates/_signed-in/account/page.html templates/layout.html
@@ -1328,12 +1554,28 @@ msgstr ""
 msgid "try again"
 msgstr ""
 
+#: templates/_signed-in/account/-two_step.html
+msgid "turn on"
+msgstr ""
+
+#: templates/_signed-in/_writer/_admin/accounts/-list.html
+msgid "two-step off"
+msgstr ""
+
+#: templates/_signed-in/account/-two_step.html
+msgid "two-step sign-in"
+msgstr ""
+
 #: templates/_signed-in/_writer/photos/$id/view.html templates/_signed-in/_writer/photos/mover.html templates/albums/$id/-edited.html templates/albums/$id/page.html templates/index/-card.html
 msgid "untitled"
 msgstr ""
 
 #: templates/layout.html
 msgid "uploads"
+msgstr ""
+
+#: templates/sign/second.html
+msgid "use a passkey or security key"
 msgstr ""
 
 #: templates/_signed-in/_writer/_admin/accounts/page.html templates/_signed-in/account/page.html templates/sign/join.html templates/sign/login.html templates/sign/setup.html
@@ -1366,6 +1608,10 @@ msgstr ""
 
 #: templates/layout.html
 msgid "your account"
+msgstr ""
+
+#: templates/_signed-in/account/-two_step.html
+msgid "your recovery codes"
 msgstr ""
 
 #: templates/_signed-in/_writer/photos/$id/view.html
@@ -1403,6 +1649,11 @@ msgctxt "Button"
 msgid "delete"
 msgstr ""
 
+#: templates/_signed-in/account/-two_step.html
+msgctxt "Button: a second step of signing in"
+msgid "remove"
+msgstr ""
+
 #: templates/_signed-in/_writer/photos/$id/view.html
 msgctxt "Button: close the viewer"
 msgid "close"
@@ -1416,6 +1667,11 @@ msgstr ""
 #: templates/layout.html
 msgctxt "Button: fold the upload list"
 msgid "hide"
+msgstr ""
+
+#: templates/_signed-in/account/-two_step.html
+msgctxt "Button: give up setting up an authenticator app"
+msgid "cancel"
 msgstr ""
 
 #: templates/layout.html

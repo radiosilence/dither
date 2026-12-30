@@ -1,0 +1,1 @@
+- **A password reset ends a sign-in under way.** One whose old password was still being checked as the account was reset was given a session afterwards.

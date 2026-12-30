@@ -25,16 +25,37 @@
               .post(Invite::at(a.id).to_string())
       }}
       {% if !a.me %}
+        {%- decl ask %}
+        {%- if a.two_step %}
+          {%-
+              let ask = __(
+                  "Reset this account's password? It is signed out everywhere, and links already sent stop working. Its passkeys still sign in: if someone else got into it, turn two-step sign-in off too.",
+              )
+          %}
+        {%- else %}
+          {%-
+              let ask = __(
+                  "Reset this account's password? It is signed out everywhere, and links already sent stop working.",
+              )
+          %}
+        {%- endif %}
         {{
             kit::Button::quiet(__("reset password"))
                 .post(Reset::at(a.id).to_string())
-                .confirm(
-                    __(
-                        "Reset this account's password? It is signed out everywhere, and links already sent stop working.",
-                    ),
-                    __("reset password"),
-                )
+                .confirm(ask, __("reset password"))
         }}
+        {% if a.two_step %}
+          {{
+              kit::Button::quiet(__("two-step off"))
+                  .post(TwoStepOff::at(a.id).to_string())
+                  .confirm(
+                      __(
+                          "Turn off this account's two-step sign-in? Its app, keys and recovery codes go, it is signed out everywhere, and its password alone signs it in.",
+                      ),
+                      __("two-step off"),
+                  )
+          }}
+        {% endif %}
         {{
             kit::Button::quiet(__p("Button", "delete"))
                 .bad()
