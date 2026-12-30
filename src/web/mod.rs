@@ -14,6 +14,7 @@
 
 pub mod api;
 pub mod assets;
+mod authorize;
 pub mod client;
 mod files;
 mod layers;
@@ -40,6 +41,7 @@ use axum::middleware;
 use axum::response::Redirect;
 use axum::routing::{get, post, put};
 
+pub use authorize::Codes;
 pub use layout::human;
 pub use state::{AppState, Inner};
 
@@ -131,7 +133,12 @@ pub fn router(state: AppState) -> Router {
     let app_only = Router::new()
         .route(paths::RELAY_AUTH, post(live::authorize))
         .route(paths::LOGIN, get(sign::login_form).post(sign::login))
+        .route(
+            paths::AUTHORIZE,
+            get(authorize::form).post(authorize::approve),
+        )
         .route(paths::API_SESSION, post(api::session::sign_in))
+        .route(paths::API_SESSION_CODE, post(api::session::redeem))
         .route(paths::SETUP, get(sign::setup_form).post(sign::setup))
         .route(paths::JOIN, get(sign::join_form).post(sign::join))
         .route(paths::LOGOUT, get(sign::logout))
@@ -157,10 +164,6 @@ pub fn router(state: AppState) -> Router {
         .route(paths::SHARED_PHOTO, get(files::alone))
         .route("/healthz", get(|| async { "ok" }))
         .route("/robots.txt", get(files::robots))
-        .route(
-            paths::APPLE_APP_SITE_ASSOCIATION,
-            get(files::apple_app_site_association),
-        )
         .route("/favicon.ico", get(assets::favicon))
         .datastar()
         .route("/assets/geist-mono.woff2", get(koan_kit_web::font::serve))

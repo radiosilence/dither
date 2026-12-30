@@ -185,3 +185,117 @@ async fn an_invite_is_spent_by_choosing_a_password() {
         .await;
     assert!(unknown.status.is_client_error(), "{}", unknown.status);
 }
+
+/// What an app asks the browser for: its page's address, and the verifier it
+/// keeps.
+fn asked(to: &str) -> (String, String) {
+    use base64::Engine as _;
+    use sha2::Digest as _;
+    let verifier = "a verifier the app keeps to itself".to_string();
+    let challenge = base64::engine::general_purpose::URL_SAFE_NO_PAD
+        .encode(sha2::Sha256::digest(verifier.as_bytes()));
+    (
+        crate::web::paths::authorize(&challenge, "a-state", to),
+        verifier,
+    )
+}
+
+#[tokio::test]
+async fn the_app_signs_in_as_whoever_approves_it_in_the_browser() {
+    let app = app().await;
+    let to = "http://127.0.0.1:49152/signed-in";
+    let (page, verifier) = asked(to);
+    // Signed out, it signs in first and comes back.
+    let out = app.get_anonymous(&page).await;
+    assert_eq!(out.status, StatusCode::SEE_OTHER);
+    assert!(
+        out.header("location")
+            .starts_with("/login?next=%2Fauthorize%3F")
+    );
+
+    let ann = app.session("ann").await;
+    let asks = app.get_as(&page, &ann).await;
+    assert_eq!(asks.status, StatusCode::OK);
+    assert!(asks.text().contains("ann"), "{}", asks.text());
+    let policy = asks.header("content-security-policy");
+    assert!(
+        policy.contains("form-action 'self' http://127.0.0.1:49152"),
+        "{policy}"
+    );
+
+    let fields = page.split_once('?').unwrap().1;
+    let approved = app.send(form("/authorize", fields, Some(&ann))).await;
+    assert_eq!(approved.status, StatusCode::SEE_OTHER);
+    let back = url::Url::parse(approved.header("location")).unwrap();
+    assert!(back.as_str().starts_with(&format!("{to}?")), "{back}");
+    let answer: std::collections::HashMap<_, _> = back.query_pairs().into_owned().collect();
+    assert_eq!(answer["state"], "a-state");
+
+    let redeem = |verifier: &str| {
+        app.write(
+            "POST",
+            "/api/session/code",
+            json!({ "code": answer["code"], "verifier": verifier }),
+            Some(""),
+        )
+    };
+    let signed = redeem(&verifier).await;
+    assert_eq!(signed.status, StatusCode::OK, "{}", signed.text());
+    let signed: crate::web::api::answers::SignedIn = signed.answer();
+    assert_eq!(signed.account.username, "ann");
+    assert!(app.state.db.holder(&signed.token).await.unwrap().is_some());
+    // Once.
+    assert_eq!(redeem(&verifier).await.status, StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
+async fn an_approval_is_worth_nothing_to_anyone_else() {
+    let app = app().await;
+    let ann = app.session("ann").await;
+    let (page, verifier) = asked("dither://signed-in");
+    let fields = page.split_once('?').unwrap().1;
+    let approve = async || {
+        let approved = app.send(form("/authorize", fields, Some(&ann))).await;
+        let location = approved.header("location").to_string();
+        let query = location.strip_prefix("dither://signed-in?").unwrap();
+        let mut pairs = url::form_urlencoded::parse(query.as_bytes());
+        pairs.next().unwrap().1.into_owned()
+    };
+    let redeem = async |code: &str, verifier: &str| {
+        let body = json!({ "code": code, "verifier": verifier });
+        app.write("POST", "/api/session/code", body, Some(""))
+            .await
+            .status
+    };
+    // Without the verifier; and the try spends the code.
+    let code = approve().await;
+    assert_eq!(redeem(&code, "a guess").await, StatusCode::UNAUTHORIZED);
+    assert_eq!(redeem(&code, &verifier).await, StatusCode::UNAUTHORIZED);
+    // After the account's password was reset.
+    let code = approve().await;
+    let id = app.state.db.account_named("ann").await.unwrap().unwrap().id;
+    app.state.db.reset_password(id).await.unwrap();
+    assert_eq!(redeem(&code, &verifier).await, StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
+async fn only_a_request_of_the_apps_is_approved() {
+    let app = app().await;
+    let (elsewhere, _) = asked("https://evil.example/signed-in");
+    let refused = app.get(&elsewhere).await;
+    assert_eq!(refused.status, StatusCode::BAD_REQUEST);
+    let fields = elsewhere.split_once('?').unwrap().1;
+    let refused = app
+        .send(form("/authorize", fields, Some(&app.cookie)))
+        .await;
+    assert_eq!(refused.status, StatusCode::BAD_REQUEST);
+    assert_eq!(app.get("/authorize").await.status, StatusCode::BAD_REQUEST);
+    // Another site's form approves nothing.
+    let (page, _) = asked("dither://signed-in");
+    let fields = page.split_once('?').unwrap().1;
+    let mut forged = form("/authorize", fields, Some(&app.cookie));
+    forged
+        .headers_mut()
+        .insert("sec-fetch-site", "cross-site".parse().unwrap());
+    assert_eq!(app.send(forged).await.status, StatusCode::FORBIDDEN);
+}

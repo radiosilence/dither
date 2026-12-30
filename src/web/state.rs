@@ -15,6 +15,8 @@ pub struct Inner {
     /// and its budget of failures per account.
     pub verifier: koan_auth::password::Verifier,
     pub reactions: koan_auth::limit::RateLimiter,
+    /// The app's sign-ins approved from a browser, waiting for the app.
+    pub app_codes: super::Codes,
     /// Posts to the sign-in pages, per address.
     pub sign_ins: koan_auth::limit::RateLimiter,
     /// Tries at changing a password, per account, whatever their outcome:

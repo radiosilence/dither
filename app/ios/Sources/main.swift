@@ -6,9 +6,11 @@
 // It also holds what Rust asks of UIKit that GPUI does not offer: Apple's
 // Photos picker, for choosing what to upload (`gui::photos`); the share
 // sheet, for posting a picture, video or album elsewhere (`gui::share_out`);
-// and the background task that keeps uploads going when the app leaves the
-// front (`gui::sending::keep_running`).
+// the sheet a browser signs the app in from (`gui::browser`); and the
+// background task that keeps uploads going when the app leaves the front
+// (`gui::sending::keep_running`).
 
+import AuthenticationServices
 import PhotosUI
 import UIKit
 import UniformTypeIdentifiers
@@ -193,6 +195,61 @@ func ditherShare(_ link: UnsafePointer<CChar>?, _ file: UnsafePointer<CChar>?) {
         }
         top.present(sheet, animated: true)
     }
+}
+
+/// Signing in on the server's own page, in the system's sheet: Safari with its
+/// cookies and passwords, which the app sees nothing of but the address it is
+/// sent back to.
+@MainActor
+private final class SignIn: NSObject, ASWebAuthenticationPresentationContextProviding {
+    /// The one under way, held until it answers.
+    private static var current: SignIn?
+
+    private let window: UIWindow
+    private var session: ASWebAuthenticationSession?
+
+    private init(over window: UIWindow) {
+        self.window = window
+    }
+
+    static func start(_ page: URL) {
+        guard let window = topController()?.view.window else {
+            return finish(nil, "the browser couldn't be opened")
+        }
+        let signIn = SignIn(over: window)
+        let session = ASWebAuthenticationSession(url: page, callback: .customScheme("dither")) {
+            // Not always called on the main thread.
+            @Sendable address, error in
+            let cancelled = (error as? ASWebAuthenticationSessionError)?.code == .canceledLogin
+            let problem = cancelled ? nil : error?.localizedDescription
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated { finish(address, problem) }
+            }
+        }
+        session.presentationContextProvider = signIn
+        signIn.session = session
+        current = signIn
+        session.start()
+    }
+
+    private static func finish(_ address: URL?, _ problem: String?) {
+        current = nil
+        dither_signed_in(address?.absoluteString, problem)
+    }
+
+    func presentationAnchor(for session: ASWebAuthenticationSession) -> ASPresentationAnchor {
+        window
+    }
+}
+
+/// Shows `page` for someone to sign the app in; called by Rust on the main
+/// thread.
+@_cdecl("dither_sign_in")
+func ditherSignIn(_ page: UnsafePointer<CChar>) {
+    guard let page = URL(string: String(cString: page)) else {
+        return dither_signed_in(nil, "the server's address couldn't be opened")
+    }
+    MainActor.assumeIsolated { SignIn.start(page) }
 }
 
 /// The background task held while anything is being sent, so leaving the

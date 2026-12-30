@@ -233,6 +233,14 @@ copies sit in the bucket: anyone reading the bucket could otherwise forge invite
 The link carries the invite in its fragment, which browsers do not send, so it
 reaches no log.
 
+The app signs in through the browser (`web::authorize`): OAuth's authorization code
+grant with PKCE, for one client that needs no registering. The page always asks before
+it answers, since any program on the device can open it, and it answers only to that
+device: the app's URL scheme, or a loopback port. A code is kept in memory for a minute
+beside the session that approved it, so one from an account whose password has since
+changed is worth nothing. The app handles no password, so a password manager works as
+it does on the web, and what the sign-in page asks for can change without the app.
+
 Sessions are opaque ids, stored hashed, in `__Host-` cookies for thirty days; the
 account's role is read on every request. Sign-in allows an address ten tries a
 minute and an account sixty failures a minute, the latter not applied to networks
@@ -303,6 +311,7 @@ src/web/layers.rs           counting, preview logging, marked writes, hardening,
 src/web/client.rs           the host asked for, the client's address, link preview fetchers
 src/web/layout.rs           what every page's layout needs, and the templates' helpers
 src/web/sign.rs             signing in, setting up and joining
+src/web/authorize.rs        signing the app in from the browser
 src/web/files.rs            every photo's copies and files, for its library and for a share
 src/web/public/             the public pages, and a video as the player draws it
 src/web/api.rs              the uploader's JSON

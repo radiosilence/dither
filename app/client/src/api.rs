@@ -4,7 +4,7 @@
 //! ignored, and one it expects but does not find takes its default, so the
 //! app and the server release apart. Addresses come from the answers (an
 //! album's `href`, `add`, `reorder`; `/api/me`'s `links`): the app formats
-//! none but `/api/session` and `/api/me`.
+//! none but `/api/session`, `/api/me` and those that sign it in.
 
 use std::collections::HashMap;
 use std::io::Read;
@@ -14,6 +14,7 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use url::Url;
 
+use crate::authorize::Attempt;
 use crate::effects::{DOT_SIZES, Effect, Look, Tweaks};
 
 /// A JSON request's whole life: dither answers these from its database.
@@ -25,7 +26,9 @@ const CHUNK: Duration = Duration::from_secs(120);
 const FETCH_MAX: u64 = 64 << 20;
 
 /// Where the session starts and who it is: the only addresses formatted here.
+const AUTHORIZE: &str = "/authorize";
 const SESSION: &str = "/api/session";
+const SESSION_CODE: &str = "/api/session/code";
 const ME: &str = "/api/me";
 
 #[derive(Debug, thiserror::Error)]
@@ -805,7 +808,7 @@ pub fn server_url(server: &str) -> std::result::Result<Url, String> {
         "https" => {}
         "http" if local => {}
         "http" => {
-            return Err("use https: the password would cross the network in the clear".into());
+            return Err("use https: the session would cross the network in the clear".into());
         }
         other => return Err(format!("{other} isn't a web address")),
     }
@@ -918,10 +921,58 @@ impl Client {
         Self::send(req).map(drop)
     }
 
-    /// Sign in, and keep the session's token for every request after.
+    /// The page where `attempt` is approved in a browser, once the server is
+    /// known to have it: a browser would show someone a page saying nothing
+    /// is there.
+    pub fn authorize(&self, attempt: &Attempt) -> Result<Url> {
+        let mut page = self.url(AUTHORIZE)?;
+        attempt.asks(&mut page);
+        let res = self
+            .http
+            .get(page.clone())
+            .send()
+            .map_err(|e| Error::Network(e.to_string()))?;
+        match res.status().as_u16() {
+            // The page, or the way to sign in first.
+            200..=399 => Ok(page),
+            404 => Err(Error::Refused {
+                status: 404,
+                message:
+                    "this server has no app sign-in: it isn't dïther, or it is older than the app"
+                        .into(),
+                retry: false,
+            }),
+            status => Err(refusal(status, res)),
+        }
+    }
+
+    /// Sign in with the code `attempt` was answered with, and keep the
+    /// session's token for every request after.
+    pub fn redeem(&mut self, attempt: &Attempt, code: &str) -> Result<SignedIn> {
+        self.token = None;
+        let signed = self
+            .write(
+                reqwest::Method::POST,
+                SESSION_CODE,
+                &serde_json::json!({ "code": code, "verifier": attempt.verifier() }),
+            )
+            .map_err(|e| match e {
+                // Not a lapsed session: the code was too old, or spent.
+                Error::SignedOut => Error::Refused {
+                    status: 401,
+                    message: "that sign-in is over: start it again".into(),
+                    retry: false,
+                },
+                e => e,
+            })?;
+        self.signed(signed)
+    }
+
+    /// Sign in with a password, and keep the session's token for every
+    /// request after: for a program with no browser to open.
     pub fn sign_in(&mut self, username: &str, password: &str) -> Result<SignedIn> {
         self.token = None;
-        let signed: SignedIn = self
+        let signed = self
             .write(
                 reqwest::Method::POST,
                 SESSION,
@@ -943,6 +994,10 @@ impl Client {
                 },
                 e => e,
             })?;
+        self.signed(signed)
+    }
+
+    fn signed(&mut self, signed: SignedIn) -> Result<SignedIn> {
         if signed.token.is_empty() {
             return Err(Error::Answer("no token in the answer".into()));
         }
@@ -1517,6 +1572,29 @@ mod tests {
         let e = c.sign_in("someone", "secret").unwrap_err();
         assert!(e.to_string().contains("dïther 0.19"), "{e}");
         assert!(!e.retry());
+    }
+
+    #[test]
+    fn a_browser_is_opened_only_where_the_server_has_the_page() {
+        let attempt = Attempt::new(crate::authorize::APP);
+        let page = |status| {
+            let c = Client::new(&answering(status, 1), None).unwrap();
+            c.authorize(&attempt)
+        };
+        // Signed out in the browser, the page sends someone to sign in.
+        assert_eq!(page(303).unwrap().path(), "/authorize");
+        let e = page(404).unwrap_err();
+        assert!(e.to_string().contains("no app sign-in"), "{e}");
+        assert!(page(502).unwrap_err().retry());
+    }
+
+    #[test]
+    fn a_spent_code_says_to_start_again() {
+        let attempt = Attempt::new(crate::authorize::APP);
+        let mut c = Client::new(&answering(401, 1), None).unwrap();
+        let e = c.redeem(&attempt, "code").unwrap_err();
+        assert!(e.to_string().contains("start it again"), "{e}");
+        assert!(c.token().is_none());
     }
 
     #[test]

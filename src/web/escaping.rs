@@ -285,6 +285,10 @@ async fn markup_from_people_is_escaped_once_everywhere() {
         )
         .await;
     check("moving a photo", moved.status, &moved.text(), &[]);
+    // Approving the app, which names whose account it is given.
+    let approve = paths::authorize(&"a".repeat(43), "state", "dither://signed-in");
+    let (status, page) = get(&app, &approve, &owner, false).await;
+    check(paths::AUTHORIZE, status, &page, &[NAME]);
     // Joining: the page, and one refused, which names the invited account.
     let (status, page) = get(&app, paths::JOIN, "", false).await;
     check(paths::JOIN, status, &page, &[]);

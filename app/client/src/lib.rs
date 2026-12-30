@@ -4,6 +4,8 @@
 //!
 //! - [`api`]: the server's JSON (`/api` in dither's `web::api`), signed in
 //!   with a bearer token.
+//! - [`authorize`]: signing in through the browser, so the app handles no
+//!   password.
 //! - [`upload`]: files sent as the browser sends them, in chunks that resume
 //!   where the server got to, three at a time, each batch in the order picked.
 //! - [`encode`]: a video converted here before it is sent, where that is
@@ -18,6 +20,7 @@
 //! - [`config`]: the settings and the account, in the config directory.
 
 pub mod api;
+pub mod authorize;
 pub mod cache;
 pub mod changes;
 pub mod config;

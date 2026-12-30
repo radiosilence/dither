@@ -189,6 +189,7 @@ async fn serve() -> anyhow::Result<()> {
         camera_codes: koan_auth::limit::FailureLimiter::new(5),
         verifier: koan_auth::password::Verifier::new(),
         reactions: koan_auth::limit::RateLimiter::new(60, 20),
+        app_codes: web::Codes::default(),
         sign_ins: koan_auth::limit::RateLimiter::default(),
         password_changes: koan_auth::limit::FailureLimiter::new(5),
         setup,

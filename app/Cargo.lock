@@ -1351,10 +1351,12 @@ dependencies = [
 name = "dither-client"
 version = "0.34.4"
 dependencies = [
+ "base64",
  "dirs 7.0.0",
  "dither-effects",
  "fastrand",
  "figment",
+ "getrandom 0.4.4",
  "reqwest",
  "serde",
  "serde_json",

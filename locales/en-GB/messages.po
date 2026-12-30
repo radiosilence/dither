@@ -553,6 +553,10 @@ msgstr ""
 msgid "The current password is wrong."
 msgstr ""
 
+#: templates/sign/authorize.html
+msgid "The dïther app on this device will be signed in as %{username}."
+msgstr ""
+
 #: templates/_signed-in/_writer/photos/$id/view.html
 msgid "The files are kept as they came."
 msgstr ""
@@ -609,6 +613,10 @@ msgid ""
 "another."
 msgstr ""
 
+#: templates/sign/authorize.html
+msgid "This isn't a sign-in the app started. Go back to the app and try again."
+msgstr ""
+
 #: templates/public/missing.html
 msgid "This link doesn't lead to anything, or no longer does."
 msgstr ""
@@ -649,6 +657,10 @@ msgstr ""
 msgid ""
 "Unpair this camera? It can send nothing more until it is paired again. The "
 "photos it sent stay."
+msgstr ""
+
+#: templates/sign/authorize.html
+msgid "Use another account"
 msgstr ""
 
 #: templates/_signed-in/_writer/_admin/accounts/-problems.html templates/sign/problem.html
@@ -1214,8 +1226,12 @@ msgstr ""
 msgid "shared on"
 msgstr ""
 
-#: templates/sign/login.html
+#: templates/sign/authorize.html templates/sign/login.html
 msgid "sign in"
+msgstr ""
+
+#: templates/sign/authorize.html
+msgid "sign in to the app"
 msgstr ""
 
 #: templates/_signed-in/account/page.html templates/layout.html

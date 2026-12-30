@@ -38,7 +38,7 @@ fn local(next: Option<&str>) -> String {
         .map_or_else(|| Albums::at().to_string(), str::to_string)
 }
 
-fn redirect(location: &str, cookies: &[String]) -> Response {
+pub(super) fn redirect(location: &str, cookies: &[String]) -> Response {
     let mut response = (
         StatusCode::SEE_OTHER,
         [
@@ -75,7 +75,7 @@ async fn signed_in(state: &AppState, headers: &HeaderMap, secret: &str, to: &str
 
 /// A post from another site: a status alone, since words here would be
 /// outside the templates, for a request nobody meant to make.
-fn cross_site() -> Response {
+pub(super) fn cross_site() -> Response {
     StatusCode::FORBIDDEN.into_response()
 }
 
@@ -382,7 +382,11 @@ pub(super) async fn join(
     }
 }
 
-pub(super) async fn logout(State(state): State<AppState>, headers: HeaderMap) -> Response {
+pub(super) async fn logout(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Query(q): Query<Next>,
+) -> Response {
     // Another site's link or script cannot sign anyone out: browsers say
     // where a navigation came from. One that says nothing, an older browser,
     // is let through.
@@ -397,7 +401,7 @@ pub(super) async fn logout(State(state): State<AppState>, headers: HeaderMap) ->
     {
         tracing::warn!(error = %e, "ending a session failed");
     }
-    redirect(&Albums::at().to_string(), &[clear_cookie(SESSION_COOKIE)])
+    redirect(&local(q.next.as_deref()), &[clear_cookie(SESSION_COOKIE)])
 }
 
 #[cfg(test)]

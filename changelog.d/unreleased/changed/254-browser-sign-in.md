@@ -1,0 +1,1 @@
+- **The app signs in through the browser.** It opens the server's sign-in page, where password managers work, and never sees the password. On iOS its own form had the username filled in as the password. The app needs a server of this version or later to sign in; one already signed in stays so. The server no longer publishes `/.well-known/apple-app-site-association`.

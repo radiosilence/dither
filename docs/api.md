@@ -6,12 +6,26 @@ JSON over HTTP, used by the web UI's uploader and by [the app](../app/README.md)
 
 ```text
 POST   /api/session                {username, password}     → {token, expires, account}
+POST   /api/session/code           {code, verifier}         → {token, expires, account}
 POST   /api/session/renew                                   → {token, expires, account}
 DELETE /api/session                                         ends the session
 ```
 
 Send the token as `Authorization: Bearer <token>`. It lasts thirty days, and ends
 early on signing out, a new password or the account's deletion.
+
+A program that can open a browser needs no password. It makes a random `verifier` and
+`state` and opens this page, where `challenge` is the verifier's SHA-256 in unpadded
+base64url:
+
+```text
+/authorize?challenge=…&state=…&to=http://127.0.0.1:<port>/signed-in
+```
+
+Whoever approves it there, signing in first if they have to, is sent to `to` with
+`code` and the same `state`. The code is good for one try within a minute, with the
+verifier. `to` is a port of the program's own on `127.0.0.1`, or `dither://signed-in`
+for the app on a phone; no other address is accepted.
 
 In a token's last week, `renew` returns a new one; before then it returns the same
 one. The old token stays valid until it expires, so losing the response signs
