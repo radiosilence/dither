@@ -161,7 +161,7 @@
       {% include "passkey-words.html" %}
     {% endif %}
   {% else %}
-    <p class="text-meta text-muted">{{ __("These need the server to be at an https:// address.") }}</p>
+    <p class="text-meta text-muted">{{ __("These need the server to be at an https:// address with a name.") }}</p>
   {% endif %}
   {% if let Some(p) = problem %}{% if p.of_a_key() %}{% call says(p) %}{% endcall %}{% endif %}{% endif %}
 

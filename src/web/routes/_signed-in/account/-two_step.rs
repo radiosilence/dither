@@ -17,7 +17,7 @@ use askama::Template;
 use askama_datastar::Html;
 use askamastar::post;
 use axum::extract::State;
-use axum::http::{HeaderMap, StatusCode};
+use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::{Extension, Json};
 use koan_auth::second_factor::{self as factor, Factors, Purpose, SecondFactorError};
@@ -275,8 +275,10 @@ pub async fn confirm_app(
     State(state): State<AppState>,
     Extension(session): Extension<Session>,
     headers: HeaderMap,
-    ConfirmApp { code }: ConfirmApp,
+    ConfirmApp { mut code }: ConfirmApp,
 ) -> AppResult<Response> {
+    // As apps space it, which signing in takes too.
+    code.retain(|c| !c.is_whitespace() && c != '-');
     let Some(browser) = browser(&state, &session, &headers) else {
         return refused(&state, &session, false, Problem::Closed).await;
     };
@@ -341,7 +343,8 @@ pub async fn begin_key(
         &held.challenge,
         &has,
     );
-    Ok(Json(serde_json::json!({ "ticket": ticket, "options": options })).into_response())
+    let asked = Json(serde_json::json!({ "ticket": ticket, "options": options }));
+    Ok(([(header::CACHE_CONTROL, "no-store")], asked).into_response())
 }
 
 pub async fn add_key(

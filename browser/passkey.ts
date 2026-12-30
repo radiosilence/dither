@@ -82,33 +82,34 @@ function field(form: HTMLFormElement, name: string) {
 const FORBIDDEN = "refused (403)";
 
 /** A challenge, and the ticket that names it, from the address in `form`'s data. */
-async function ask<T>(url: string | undefined): Promise<{ ticket: string; options: T }> {
+async function ask<T>(url: string | undefined, signal: AbortSignal | null = null) {
   if (!url) throw new Failure("the form names nowhere to ask");
-  const answer = await fetch(url, { method: "POST", headers: { "x-dither": "1" } });
+  const answer = await fetch(url, { method: "POST", headers: { "x-dither": "1" }, signal });
   if (!answer.ok) throw new Failure(`refused (${answer.status})`);
-  return answer.json();
+  return (await answer.json()) as { ticket: string; options: T };
 }
 
-// The passkeys the page offered by itself, withdrawn when a button asks
+// What the page offers by itself as it loads, withdrawn when the button asks
 // outright: a browser has one such request at a time.
-let offered: AbortController | null = null;
+const offer = new AbortController();
+let offered: Promise<unknown> = Promise.resolve();
 
-// The button has asked, so nothing is offered any more.
-let pressed = false;
+/** Withdraws it, and waits until it has gone. Not for long: an extension's stand-in may never say. */
+function withdraw() {
+  offer.abort();
+  return Promise.race([offered, new Promise((done) => setTimeout(done, 300))]);
+}
 
 /**
  * Has a key sign the form's challenge, and sends it. The second step's form carries its challenge; the sign-in page's
- * asks for one. `quietly` offers passkeys among the username's suggestions rather than in a prompt.
+ * asks for one. With a `signal` to withdraw it by, passkeys are offered among the username's suggestions rather than in
+ * a prompt.
  */
-async function signIn(form: HTMLFormElement, quietly = false) {
-  pressed ||= !quietly;
+async function signIn(form: HTMLFormElement, signal?: AbortSignal) {
   const given = form.dataset["options"];
   const { ticket, options }: { ticket?: string; options: Request } = given
     ? { options: JSON.parse(given) }
-    : await ask<Request>(form.dataset["challenge"]);
-  if (quietly && pressed) return;
-  offered?.abort();
-  offered = quietly ? new AbortController() : null;
+    : await ask<Request>(form.dataset["challenge"], signal);
   const request: CredentialRequestOptions = {
     publicKey: {
       ...options,
@@ -116,9 +117,9 @@ async function signIn(form: HTMLFormElement, quietly = false) {
       allowCredentials: keys(options.allowCredentials),
     },
   };
-  if (offered) {
+  if (signal) {
     request.mediation = "conditional";
-    request.signal = offered.signal;
+    request.signal = signal;
   }
   const key = await navigator.credentials.get(request);
   if (!(key instanceof PublicKeyCredential)) throw new Failure("no key answered");
@@ -182,11 +183,14 @@ document.addEventListener(
     if (button?.ariaDisabled === "true") return;
     if (button) button.ariaDisabled = "true";
     say(form, "");
-    (registers ? register(form) : signIn(form))
-      .catch((e: unknown) => say(form, words(e)))
-      .finally(() => {
-        if (button) button.ariaDisabled = null;
-      });
+    const free = () => {
+      if (button) button.ariaDisabled = null;
+    };
+    // A sign-in that was sent leaves the page, so its button stays as it is.
+    (registers ? register(form).then(free) : withdraw().then(() => signIn(form))).catch((e) => {
+      say(form, words(e));
+      free();
+    });
   },
   true,
 );
@@ -196,8 +200,8 @@ document.addEventListener(
 // button is there to ask outright.
 const login = document.querySelector<HTMLFormElement>("form[data-passkey-sign-in][data-challenge]");
 if (login && typeof PublicKeyCredential !== "undefined") {
-  PublicKeyCredential.isConditionalMediationAvailable?.()
-    .then((can) => (can ? signIn(login, true) : undefined))
+  offered = Promise.resolve(PublicKeyCredential.isConditionalMediationAvailable?.())
+    .then((can) => (can ? signIn(login, offer.signal) : undefined))
     .catch(() => {});
 }
 

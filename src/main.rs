@@ -158,7 +158,9 @@ async fn serve() -> anyhow::Result<()> {
 
     let (stopping_tx, stopping) = watch::channel(false);
     if config.signing_key.generated {
-        tracing::warn!("SIGNING_KEY is unset: invites made by this run stop working when it stops");
+        tracing::warn!(
+            "SIGNING_KEY is unset: invites and authenticator apps set up in this run stop working when it stops"
+        );
     }
     // The first admin is made with a code only the server's operator sees,
     // since whoever reached an empty server first would otherwise become its

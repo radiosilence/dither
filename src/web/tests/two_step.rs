@@ -71,7 +71,9 @@ async fn set_up(app: &App, name: &str, session: &str) -> (Vec<u8>, Reply) {
     let secret = two_step.pending.expect("an app being set up");
     let typed = koan_auth::totp::base32(&secret);
     assert!(begun.text().contains(&typed[..4]), "{}", begun.text());
+    // As apps show it.
     let code = code(&secret, -1);
+    let code = format!("{} {}", &code[..3], &code[3..]);
     let on = app
         .submit(
             "/account/two-step/app/confirm",
@@ -177,7 +179,9 @@ async fn a_session_alone_changes_no_second_step() {
     }
     // Nor does the page show the app's secret, whoever loads it.
     for session in [&copied, &ann] {
-        assert!(!shown(&app.get_as("/account", session).await));
+        let page = app.get_as("/account", session).await;
+        assert!(!shown(&page));
+        assert_eq!(page.header("cache-control"), "no-store");
     }
     assert!(shown(&unlock(&app, &copied).await));
 }

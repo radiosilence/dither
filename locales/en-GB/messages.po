@@ -199,7 +199,9 @@ msgid "Cancelled, or it took too long."
 msgstr ""
 
 #: templates/_signed-in/account/page.html
-msgid "Changing it signs you out everywhere but here."
+msgid ""
+"Changing it signs you out everywhere but here. Two-step sign-in stays as it "
+"is, passkeys included."
 msgstr ""
 
 #: templates/_signed-in/_writer/cameras/page.html
@@ -383,6 +385,10 @@ msgstr ""
 
 #: templates/_signed-in/_writer/cameras/-steps.html
 msgid "It got a pairing code to show."
+msgstr ""
+
+#: templates/_signed-in/account/-two_step.html
+msgid "It has been a while. Type your password again."
 msgstr ""
 
 #: templates/_signed-in/_writer/shares/$id/-list.html
@@ -576,6 +582,13 @@ msgid ""
 "already sent stop working."
 msgstr ""
 
+#: templates/_signed-in/_writer/_admin/accounts/-list.html
+msgid ""
+"Reset this account's password? It is signed out everywhere, and links "
+"already sent stop working. Its passkeys still sign in: if someone else got "
+"into it, turn two-step sign-in off too."
+msgstr ""
+
 #: templates/_signed-in/_writer/photos/$id/view.html
 msgid "SNES"
 msgstr ""
@@ -674,7 +687,7 @@ msgstr ""
 msgid "That wasn't right. Try again."
 msgstr ""
 
-#: templates/_signed-in/account/-outcome.html
+#: templates/_signed-in/account/-outcome.html templates/_signed-in/account/-two_step.html
 msgid "The current password is wrong."
 msgstr ""
 
@@ -708,7 +721,7 @@ msgstr ""
 msgid "The server had nothing running to process it."
 msgstr ""
 
-#: templates/_signed-in/account/-outcome.html templates/sign/problem.html
+#: templates/_signed-in/account/-outcome.html templates/_signed-in/account/-two_step.html templates/sign/problem.html
 msgid "The server is busy. Try again in a moment."
 msgstr ""
 
@@ -729,7 +742,7 @@ msgid "There is an authenticator app already. Remove it first."
 msgstr ""
 
 #: templates/_signed-in/account/-two_step.html
-msgid "These need the server to be at an https:// address."
+msgid "These need the server to be at an https:// address with a name."
 msgstr ""
 
 #: templates/albums/$id/page.html
@@ -778,7 +791,7 @@ msgid ""
 "choose them with %{select}."
 msgstr ""
 
-#: templates/_signed-in/account/-outcome.html templates/sign/problem.html
+#: templates/_signed-in/account/-outcome.html templates/_signed-in/account/-two_step.html templates/sign/problem.html
 msgid "Too many tries. Wait a minute and try again."
 msgstr ""
 
@@ -963,6 +976,10 @@ msgstr ""
 msgid "change password"
 msgstr ""
 
+#: templates/_signed-in/account/-two_step.html
+msgid "change two-step sign-in"
+msgstr ""
+
 #: templates/index/page.html
 msgid "choose photos"
 msgstr ""
@@ -1003,7 +1020,7 @@ msgstr ""
 msgid "create broadcast"
 msgstr ""
 
-#: templates/_signed-in/account/page.html
+#: templates/_signed-in/account/-two_step.html templates/_signed-in/account/page.html
 msgid "current password"
 msgstr ""
 
