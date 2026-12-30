@@ -124,6 +124,7 @@ impl Problem {
 #[derive(Template)]
 #[template(path = "_signed-in/account/-two_step.html")]
 struct TwoStep {
+    username: String,
     factors: Factors,
     /// This browser has just typed the password, and may change what is here.
     open: bool,
@@ -149,6 +150,7 @@ impl TwoStep {
         let key = state.config.totp_key();
         let two_step = state.db.two_step(session.user_id, key).await?;
         Ok(Self {
+            username: session.username.clone(),
             factors: two_step.factors,
             open,
             setup: two_step.pending.filter(|_| open).map(|secret| {
