@@ -1,0 +1,1 @@
+- **Invites are logged.** Making an invite link on Accounts writes a line with whose it is and who made it, as the other actions there do.

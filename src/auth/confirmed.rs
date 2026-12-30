@@ -1,7 +1,7 @@
 //! Browsers whose person has just typed their account's password. Changing how
-//! an account signs in asks for that, so that someone who only came by a
-//! session, from an unlocked screen or a copied cookie, cannot add a way back
-//! in that outlasts it.
+//! an account signs in asks for that, so that coming by a session, from an
+//! unlocked screen or a copied cookie, is not enough to add a way back in that
+//! outlasts it. While one lasts it stands for whoever holds that session.
 //!
 //! In memory, by the hash of the session's secret: a restart asks again.
 

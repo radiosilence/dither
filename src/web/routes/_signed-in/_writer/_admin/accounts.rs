@@ -255,8 +255,16 @@ pub async fn create(
     Ok(askama_datastar::events(events))
 }
 
-pub async fn invite(State(state): State<AppState>, Invite { id }: Invite) -> AppResult<Response> {
-    Ok(answer(invited(&state, id, false).await?, None))
+pub async fn invite(
+    State(state): State<AppState>,
+    Extension(session): Extension<Session>,
+    Invite { id }: Invite,
+) -> AppResult<Response> {
+    let shown = invited(&state, id, false).await?;
+    if let Shown::Invite { username, .. } = &shown {
+        tracing::info!(%username, by = %session.username, "invite made");
+    }
+    Ok(answer(shown, None))
 }
 
 pub async fn reset(
