@@ -75,7 +75,8 @@ impl Attempt {
                 .find(|(k, _)| k == name)
                 .map(|(_, v)| v.into_owned())
         };
-        (said("state")? == self.state).then(|| said("code"))?
+        let code = said("code").filter(|code| !code.is_empty())?;
+        (said("state")? == self.state).then_some(code)
     }
 }
 
@@ -98,7 +99,9 @@ impl Loopback {
     }
 
     /// Waits for `attempt`'s answer and gives its code, or `None` once
-    /// stopped. Anything else that asks is told there is nothing here.
+    /// stopped. Anything else that asks is told there is nothing here, and a
+    /// connection that asks nothing is closed without a word, so that a browser
+    /// that opened it ahead of need asks again on another.
     pub fn code(self, attempt: &Attempt, stop: &Stop) -> Option<String> {
         let at = self.at;
         // A connection is what wakes a thread that is accepting them. Made on
@@ -117,8 +120,10 @@ impl Loopback {
                 }
                 continue;
             };
-            let code =
-                asked(&mut stream).and_then(|target| attempt.code(&format!("http://{at}{target}")));
+            let Some(target) = asked(&mut stream) else {
+                continue;
+            };
+            let code = attempt.code(&format!("http://{at}{target}"));
             let _ = stream.write_all(page(code.is_some()).as_bytes());
             if code.is_some() {
                 return code;
@@ -198,6 +203,7 @@ mod tests {
         assert_eq!(code(format!("{APP}?code=ab&state=another")), None);
         assert_eq!(code(format!("{APP}?code=ab")), None);
         assert_eq!(code(format!("{APP}?state={state}")), None);
+        assert_eq!(code(format!("{APP}?code=&state={state}")), None);
         assert_eq!(
             code(format!("dither://shared/x?code=ab&state={state}")),
             None
@@ -226,11 +232,14 @@ mod tests {
         let right = format!("{PATH}?code=abc&state={}", attempt.state);
         let waiting = std::thread::spawn(move || loopback.code(&attempt, &Stop::new()));
         // Opened ahead of need and never spoken on, as browsers do.
-        let _silent = TcpStream::connect(&at).unwrap();
+        let mut silent = TcpStream::connect(&at).unwrap();
         assert!(get(&at, "/favicon.ico").starts_with("HTTP/1.1 404"));
         assert!(get(&at, &format!("{PATH}?code=x&state=y")).starts_with("HTTP/1.1 404"));
         assert!(get(&at, &right).starts_with("HTTP/1.1 200"));
         assert_eq!(waiting.join().unwrap().as_deref(), Some("abc"));
+        let mut said = Vec::new();
+        silent.read_to_end(&mut said).unwrap();
+        assert!(said.is_empty());
     }
 
     #[test]
