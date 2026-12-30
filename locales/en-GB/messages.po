@@ -124,6 +124,10 @@ msgstr[1] ""
 msgid "Also in"
 msgstr ""
 
+#: templates/sign/authorize.html
+msgid "An app on this device asks to be signed in as %{username}."
+msgstr ""
+
 #: templates/_signed-in/_writer/photos/$id/view.html
 msgid "An edited sidecar or picture. The files here are kept."
 msgstr ""
@@ -282,6 +286,10 @@ msgstr ""
 
 #: templates/_signed-in/_writer/shares/$id/-list.html
 msgid "Every file can be downloaded as it came, raws among them."
+msgstr ""
+
+#: templates/sign/authorize.html
+msgid "Go on only if you have just chosen to sign in from the dïther app."
 msgstr ""
 
 #: templates/_signed-in/_writer/cameras/page.html
@@ -609,6 +617,10 @@ msgid ""
 "another."
 msgstr ""
 
+#: templates/sign/authorize.html
+msgid "This isn't a sign-in the app started. Go back to the app and try again."
+msgstr ""
+
 #: templates/public/missing.html
 msgid "This link doesn't lead to anything, or no longer does."
 msgstr ""
@@ -649,6 +661,10 @@ msgstr ""
 msgid ""
 "Unpair this camera? It can send nothing more until it is paired again. The "
 "photos it sent stay."
+msgstr ""
+
+#: templates/sign/authorize.html
+msgid "Use another account"
 msgstr ""
 
 #: templates/_signed-in/_writer/_admin/accounts/-problems.html templates/sign/problem.html
@@ -1214,8 +1230,12 @@ msgstr ""
 msgid "shared on"
 msgstr ""
 
-#: templates/sign/login.html
+#: templates/sign/authorize.html templates/sign/login.html
 msgid "sign in"
+msgstr ""
+
+#: templates/sign/authorize.html
+msgid "sign in to the app"
 msgstr ""
 
 #: templates/_signed-in/account/page.html templates/layout.html

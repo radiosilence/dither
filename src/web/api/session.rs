@@ -1,12 +1,14 @@
-//! Signing an app in and out. An app sends a username and password once and
-//! is given the secret a browser's cookie would hold, which it sends as a
-//! bearer token from then on (`auth::session::secret`). It is the same kind
-//! of session: thirty days, ended by signing out, a new password or the
-//! account's deletion, and counted against the same limits as the sign-in
-//! page, through the same verifier.
+//! Signing an app in and out. An app trades a code from the browser
+//! (`web::authorize`), or a username and password, for the secret a browser's
+//! cookie would hold, which it sends as a bearer token from then on
+//! (`auth::session::secret`). It is the same kind of session: thirty days,
+//! ended by signing out, a new password or the account's deletion. Either way
+//! counts against the same limits as the sign-in page, and a password goes
+//! through the same verifier.
 //!
 //! ```text
 //! POST   /api/session   {username, password} → {token, expires, account: {username, role}}
+//! POST   /api/session/code   {code, verifier} → {token, expires, account}
 //! POST   /api/session/renew                   → {token, expires, account}: the same token, or a new one in its last week
 //! DELETE /api/session                         → 204
 //! GET    /api/me                              → {account, version, public_url, links, limits}
@@ -97,6 +99,52 @@ pub async fn sign_in(
             "too many sign-ins at once: try again",
         ),
         Err(e) => AppError::Internal(e.into()).into_response(),
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Redeem {
+    code: String,
+    verifier: String,
+}
+
+/// A session for the app that was approved in a browser, for the code it was
+/// sent back with.
+pub async fn redeem(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    extensions: axum::http::Extensions,
+    Json(r): Json<Redeem>,
+) -> Response {
+    let from = crate::web::client::client_ip(&state.config, &headers, &extensions);
+    if !state.sign_ins.allow(from) {
+        return error(
+            StatusCode::TOO_MANY_REQUESTS,
+            "too many tries: wait a minute",
+        );
+    }
+    let over = || {
+        error(
+            StatusCode::UNAUTHORIZED,
+            "that sign-in is over: start it again",
+        )
+    };
+    let Some(session) = state.app_codes.redeem(&r.code, &r.verifier) else {
+        return over();
+    };
+    match state.db.open_session_as(session.clone(), SESSION_TTL).await {
+        Ok(None) => over(),
+        Ok(Some(token)) => {
+            tracing::info!(username = %session.username, "an app signed in from a browser");
+            Json(SignedIn {
+                token,
+                expires: crate::db::now() / 1000 + SESSION_TTL.as_secs() as i64,
+                account: Account::of(&session),
+            })
+            .into_response()
+        }
+        Err(e) => AppError::from(e).into_response(),
     }
 }
 

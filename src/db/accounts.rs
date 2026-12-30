@@ -95,6 +95,27 @@ impl Db {
         self.run(move |c| open_session(c, user_id, ttl)).await
     }
 
+    /// A session for the account `was` stood for, unless the account has
+    /// changed since. Asked with the write lock held: a change that was
+    /// committed first has been announced by then, and one that comes after
+    /// ends this session with the rest.
+    pub async fn open_session_as(
+        &self,
+        was: crate::auth::session::Session,
+        ttl: Duration,
+    ) -> Result<Option<String>> {
+        self.run(move |c| {
+            let tx = c.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            if was.stands().is_err() {
+                return Ok(None);
+            }
+            let secret = open_session(&tx, was.user_id, ttl)?;
+            tx.commit()?;
+            Ok(Some(secret))
+        })
+        .await
+    }
+
     pub async fn end_session(&self, secret: &str) -> Result<()> {
         let secret = secret.to_string();
         self.run(move |c| koan_auth::sessions::revoke_refresh_token(c, &secret).map(drop))

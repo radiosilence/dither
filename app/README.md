@@ -49,11 +49,19 @@ Linux needs `libxkbcommon-dev`, `libwayland-dev`, `libfontconfig-dev` and the XC
 headers. macOS needs Xcode's Metal toolchain, or only the Command Line Tools with
 `--features runtime-shaders`.
 
+## Signing in
+
+The app opens the server's `/authorize` page in the browser and is sent back a code,
+so it never sees a password, and whatever the browser signs in with works for the app:
+a password manager, or a session it already has. On a desktop the browser comes back to
+a port the app opens on `127.0.0.1` for as long as it waits. The [API](../docs/api.md#signing-in)
+has the exchange.
+
 ## Settings
 
 Read from `config.toml`, then `config.local.toml`, then
 `DITHER_APP_<SECTION>__<KEY>` environment variables. The session token is kept in
-`config.local.toml`, readable only by its user; the password is not stored.
+`config.local.toml`, readable only by its user.
 
 ## Editing photos
 
@@ -158,8 +166,9 @@ optional, and save making a certificate on each run.
   is still making it the page says so, with its progress, is read again every five
   seconds while it shows, and the file is offered once it is made. A public
   album's page has "share" for its address.
-- Saved passwords for dither.win are offered through `webcredentials:dither.win`,
-  which the server confirms at `/.well-known/apple-app-site-association`.
+- The server's sign-in page opens in the system's sheet over the app
+  (`ASWebAuthenticationSession`), which has Safari's cookies and passwords, and comes
+  back at `dither://signed-in`.
 
 A photo in a public album is reached through the album's link. One that no link reaches, as in a private album, has "make a link" on its page, for it alone. Deleting puts photos in the trash, which the web empties or gives back from; deleting an album leaves its photos in the library.
 

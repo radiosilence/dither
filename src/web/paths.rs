@@ -35,8 +35,6 @@ pub const SHARED_WASH: &str = "/w/{share}/{file}";
 pub const SHARED_FILE: &str = "/o/{share}/{file}";
 /// The kit's script that has a page's wash follow its pictures.
 pub const WASH_JS: &str = "/assets/wash.js";
-/// Apple's association file, which links the app to this site's logins.
-pub const APPLE_APP_SITE_ASSOCIATION: &str = "/.well-known/apple-app-site-association";
 
 /// An album's public page.
 pub fn shared_album(share: &str) -> String {
@@ -170,6 +168,19 @@ pub const SETUP: &str = "/setup";
 pub const JOIN: &str = "/join";
 pub const LOGOUT: &str = "/auth/logout";
 
+/// Where the app is approved from the browser.
+pub const AUTHORIZE: &str = "/authorize";
+
+pub fn authorize(challenge: &str, state: &str, to: &str) -> String {
+    let asked = [("challenge", challenge), ("state", state), ("to", to)];
+    format!("{AUTHORIZE}?{}", query(&asked))
+}
+
+/// Where to sign out so as to come back to `path`.
+pub fn logout_next(path: &str) -> String {
+    format!("{LOGOUT}?{}", query(&[("next", path)]))
+}
+
 /// Where to sign in so as to come back to `path`.
 pub fn login_next(path: &str) -> String {
     if path == "/" {
@@ -240,6 +251,7 @@ pub fn api_finish(id: &str) -> String {
 // The app's JSON (`api::session`, `api::library`, `api::changes`).
 
 pub const API_SESSION: &str = "/api/session";
+pub const API_SESSION_CODE: &str = "/api/session/code";
 pub const API_SESSION_RENEW: &str = "/api/session/renew";
 pub const API_ME: &str = "/api/me";
 pub const API_ALBUM: &str = "/api/albums/{id}";
@@ -280,7 +292,7 @@ pub fn api_photo(id: &str) -> String {
 }
 
 /// `pairs` as a query, each value encoded.
-fn query(pairs: &[(&str, &str)]) -> String {
+pub(super) fn query(pairs: &[(&str, &str)]) -> String {
     url::form_urlencoded::Serializer::new(String::new())
         .extend_pairs(pairs)
         .finish()

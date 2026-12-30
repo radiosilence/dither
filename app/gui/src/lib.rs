@@ -9,6 +9,7 @@
 pub mod album;
 pub mod albums;
 mod broadcast;
+mod browser;
 pub mod compose;
 pub mod demo;
 pub mod export;

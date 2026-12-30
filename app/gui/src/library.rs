@@ -31,6 +31,7 @@ use futures::channel::mpsc;
 use futures::stream;
 use koan_kit::app::*;
 
+use crate::browser::{self, Signed};
 use crate::export::Exporting;
 use crate::work::blocking;
 use crate::writes::Writes;
@@ -72,6 +73,8 @@ pub struct Library {
     pub session: Option<Session>,
     /// Reading the account kept from last time, or signing in.
     pub opening: bool,
+    /// The sign-in someone is asked to approve in the browser, to put it away.
+    asking: Option<Stop>,
     /// Why the last thing asked for did not happen, until put away.
     pub problem: Option<String>,
     /// Something worth saying that is not a problem: the app was updated.
@@ -140,8 +143,8 @@ pub fn library(cx: &App) -> Entity<Library> {
 
 impl Drop for Library {
     fn drop(&mut self) {
-        if let Some(feed) = &self.feed {
-            feed.stop();
+        for stop in self.feed.iter().chain(&self.asking) {
+            stop.stop();
         }
     }
 }
@@ -175,6 +178,7 @@ impl Library {
             reading: 0,
             writing: Writes::default(),
             feed: None,
+            asking: None,
             demo,
         };
         if demo {
@@ -408,14 +412,9 @@ impl Library {
         }
     }
 
-    pub fn sign_in(
-        &mut self,
-        server: String,
-        username: String,
-        password: String,
-        cx: &mut Context<Self>,
-    ) {
-        let mut client = match Client::new(&server, None) {
+    /// Signs in to `server` through the browser ([`crate::browser`]).
+    pub fn sign_in(&mut self, server: String, cx: &mut Context<Self>) {
+        let client = match Client::new(&server, None) {
             Ok(client) => client,
             Err(e) => {
                 self.problem = Some(e);
@@ -423,20 +422,30 @@ impl Library {
                 return;
             }
         };
+        let stop = Stop::new();
+        self.asking = Some(stop.clone());
         self.opening = true;
         self.problem = None;
         cx.notify();
         cx.spawn(async move |this, cx| {
-            let signed = blocking(move || {
-                let signed = client.sign_in(&username, &password)?;
-                let me = client.me()?;
-                Ok::<_, Error>((client, me, signed.account.username))
-            })
-            .await;
+            let signed = browser::sign_in(client, &stop, cx).await;
             this.update(cx, |lib, cx| {
+                // Put away while the server was being asked: what it opened
+                // is not wanted, and another may have been started since.
+                if stop.stopped() {
+                    if let Ok(Some(signed)) = signed {
+                        end_session(signed.client, cx);
+                    }
+                    return;
+                }
+                lib.asking = None;
                 lib.opening = false;
                 match signed {
-                    Some(Ok((client, me, username))) => {
+                    Ok(Some(Signed {
+                        client,
+                        me,
+                        username,
+                    })) => {
                         let account = Account {
                             server: client.server().as_str().trim_end_matches('/').to_string(),
                             username,
@@ -448,14 +457,28 @@ impl Library {
                         lib.confirmed = true;
                         lib.start(Session { client, me }, cx);
                     }
-                    Some(Err(e)) => lib.problem = Some(e.to_string()),
-                    None => lib.problem = Some("signing in failed here".into()),
+                    Ok(None) => {}
+                    Err(e) => lib.problem = Some(e),
                 }
                 cx.notify();
             })
             .ok();
         })
         .detach();
+    }
+
+    /// Whether a sign-in is waiting to be approved in the browser.
+    pub fn asking(&self) -> bool {
+        self.asking.is_some()
+    }
+
+    /// Puts away the sign-in waiting in the browser.
+    pub fn stop_signing_in(&mut self, cx: &mut Context<Self>) {
+        if let Some(asking) = self.asking.take() {
+            asking.stop();
+            self.opening = false;
+            cx.notify();
+        }
     }
 
     /// Ends the session here and on the server.
