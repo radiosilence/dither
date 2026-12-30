@@ -39,7 +39,14 @@ pub async fn sign_in(
     };
     let signed = blocking(move || {
         let signed = client.redeem(&attempt, &code)?;
-        let me = client.me()?;
+        let me = match client.me() {
+            Ok(me) => me,
+            // Nothing keeps the session, so it is not left open there.
+            Err(e) => {
+                client.sign_out().ok();
+                return Err(e);
+            }
+        };
         Ok::<_, Error>(Signed {
             client,
             me,

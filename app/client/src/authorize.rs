@@ -8,7 +8,7 @@
 
 use std::io::{self, Read, Write};
 use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
@@ -21,7 +21,7 @@ use crate::Stop;
 pub const APP: &str = "dither://signed-in";
 /// The path a desktop's app listens at.
 const PATH: &str = "/signed-in";
-/// How long a connection has to say what it wants. Browsers open some they
+/// How long a connection has to say all it wants. Browsers open some they
 /// send nothing on, and the answer may be waiting behind one.
 const PATIENCE: Duration = Duration::from_secs(1);
 /// The most of a request that is read: its headers may carry the cookies of
@@ -101,9 +101,10 @@ impl Loopback {
     /// stopped. Anything else that asks is told there is nothing here.
     pub fn code(self, attempt: &Attempt, stop: &Stop) -> Option<String> {
         let at = self.at;
-        // A connection is what wakes a thread that is accepting them.
+        // A connection is what wakes a thread that is accepting them. Made on
+        // a thread of its own, since what stops this may be the window.
         let _wake = stop.on_stop(move || {
-            let _ = TcpStream::connect(at);
+            std::thread::spawn(move || TcpStream::connect_timeout(&at, PATIENCE));
         });
         for stream in self.listener.incoming() {
             if stop.stopped() {
@@ -129,11 +130,16 @@ impl Loopback {
 
 /// What a request's first line asks for, once its head has been read.
 fn asked(stream: &mut TcpStream) -> Option<String> {
-    stream.set_read_timeout(Some(PATIENCE)).ok()?;
+    let until = Instant::now() + PATIENCE;
     stream.set_write_timeout(Some(PATIENCE)).ok()?;
     let mut head = Vec::new();
     let mut buf = [0; 4096];
     while !head.windows(4).any(|w| w == b"\r\n\r\n") {
+        let left = until.checked_duration_since(Instant::now())?;
+        // No time left would be read as no limit.
+        stream
+            .set_read_timeout(Some(left.max(Duration::from_millis(1))))
+            .ok()?;
         let n = stream.read(&mut buf).ok().filter(|n| *n > 0)?;
         head.extend_from_slice(&buf[..n]);
         if head.len() > HEAD_MAX {
@@ -225,6 +231,27 @@ mod tests {
         assert!(get(&at, &format!("{PATH}?code=x&state=y")).starts_with("HTTP/1.1 404"));
         assert!(get(&at, &right).starts_with("HTTP/1.1 200"));
         assert_eq!(waiting.join().unwrap().as_deref(), Some("abc"));
+    }
+
+    #[test]
+    fn a_connection_that_dawdles_does_not_hold_up_the_answer() {
+        let loopback = Loopback::open().unwrap();
+        let (at, attempt) = (loopback.at.to_string(), Attempt::new(loopback.to()));
+        let right = format!("{PATH}?code=abc&state={}", attempt.state);
+        let waiting = std::thread::spawn(move || loopback.code(&attempt, &Stop::new()));
+        let mut slow = TcpStream::connect(&at).unwrap();
+        let dawdling = std::thread::spawn(move || {
+            // A byte at a time, each well within the limit, until let go.
+            let mut sent = 0;
+            while slow.write_all(b"G").is_ok() && sent < 100 {
+                sent += 1;
+                std::thread::sleep(PATIENCE / 10);
+            }
+            sent
+        });
+        assert!(get(&at, &right).starts_with("HTTP/1.1 200"));
+        assert_eq!(waiting.join().unwrap().as_deref(), Some("abc"));
+        assert!(dawdling.join().unwrap() < 100);
     }
 
     #[test]

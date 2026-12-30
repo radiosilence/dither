@@ -1,16 +1,18 @@
 //! Signing the app in from the browser, at `/authorize`.
 //!
 //! The app opens this page in the device's own browser, where a password
-//! manager, a passkey and a second factor all work, and handles none of them
-//! itself. Whoever is signed in there approves it, and is sent back to the app
-//! with a code, which the app trades for a session (`api::session::redeem`).
+//! manager works, and sees no password itself. Whoever is signed in there
+//! approves it, and is sent back to the app with a code, which the app trades
+//! for a session (`api::session::redeem`).
 //!
 //! It is OAuth's authorization code grant with PKCE, for the one client there
 //! is. The app keeps a random verifier and sends only its SHA-256, so a code
 //! seen on the way back is no use without it. A code goes only where that
 //! device alone can catch it: the app's URL scheme, or a port of its own
 //! loopback address. So a link sent to someone else can sign in nothing but
-//! an app on their own device, and it asks first.
+//! an app on their own device, and it asks first. It cannot tell the app from
+//! another program there, so the page says when to go on and vouches for
+//! nothing.
 
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
@@ -74,15 +76,13 @@ impl Codes {
         Ok(code)
     }
 
-    /// The account `code` signs in, for the app that holds `verifier`. A code
-    /// is spent by asking, right or wrong, and is worth nothing once the
-    /// account has changed: a new password signs out everything it had.
+    /// The session that approved the app holding `verifier`, for the `code` it
+    /// was given. A code is spent by asking, right or wrong. The account may
+    /// have changed since (`Db::open_session_as`).
     pub fn redeem(&self, code: &str, verifier: &str) -> Option<Session> {
         let approval = self.0.lock().remove(code)?;
         let made = URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes()));
-        let holds = approval.expires > Instant::now()
-            && approval.challenge == made
-            && approval.session.stands().is_ok();
+        let holds = approval.expires > Instant::now() && approval.challenge == made;
         holds.then_some(approval.session)
     }
 }

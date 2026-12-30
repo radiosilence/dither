@@ -229,7 +229,9 @@ private final class SignIn: NSObject, ASWebAuthenticationPresentationContextProv
         session.presentationContextProvider = signIn
         signIn.session = session
         current = signIn
-        session.start()
+        if !session.start() {
+            finish(nil, "the browser couldn't be opened")
+        }
     }
 
     private static func finish(_ address: URL?, _ problem: String?) {

@@ -5,9 +5,12 @@
   {%- if let Some((username, request)) = asked %}
     <p class="m-0 text-meta text-muted">
       {{
-          __("The dïther app on this device will be signed in as %{username}.")
+          __("An app on this device asks to be signed in as %{username}.")
               .with("username", username)
       }}
+    </p>
+    <p class="m-0 text-meta text-muted">
+      {{ __("Go on only if you have just chosen to sign in from the dïther app.") }}
     </p>
     {%- let form = kit::Form::plain(crate::web::paths::AUTHORIZE) %}
     <form{{ form.attrs() }} class="grid gap-4">

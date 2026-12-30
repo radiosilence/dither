@@ -124,14 +124,18 @@ pub async fn redeem(
             "too many tries: wait a minute",
         );
     }
-    let Some(session) = state.app_codes.redeem(&r.code, &r.verifier) else {
-        return error(
+    let over = || {
+        error(
             StatusCode::UNAUTHORIZED,
             "that sign-in is over: start it again",
-        );
+        )
     };
-    match state.db.open_session(session.user_id, SESSION_TTL).await {
-        Ok(token) => {
+    let Some(session) = state.app_codes.redeem(&r.code, &r.verifier) else {
+        return over();
+    };
+    match state.db.open_session_as(session.clone(), SESSION_TTL).await {
+        Ok(None) => over(),
+        Ok(Some(token)) => {
             tracing::info!(username = %session.username, "an app signed in from a browser");
             Json(SignedIn {
                 token,
