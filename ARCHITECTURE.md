@@ -247,7 +247,8 @@ sign-in goes through `db::factors`, where the transaction that opens a session i
 one that found the password unchanged since it was checked, no second step asked for, or
 the answer to it right. An invite sets a password and does not go round the second step
 either. Between the password and the second step the sign-in is a ticket in memory
-(`web::Waiting`), good for five minutes and five answers; wrong codes are also counted
+(`web::Waiting`), good for five minutes, five answers and as long as the password stays
+the same; wrong codes are also counted
 per account, by the minute and in a row, and after a hundred in a row only a passkey or
 an admin helps. A passkey by itself has to say that it checked who is using it.
 

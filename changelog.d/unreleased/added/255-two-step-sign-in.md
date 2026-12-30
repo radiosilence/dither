@@ -1,0 +1,1 @@
+- **Two-step sign-in and passkeys.** Account sets up an authenticator app, passkeys and security keys, and recovery codes for when they are lost. A passkey also signs in without the password. An admin can turn it off for an account on Accounts, and `POST /api/session` takes a `code`.

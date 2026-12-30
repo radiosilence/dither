@@ -139,6 +139,19 @@ async fn five_wrong_codes_end_a_sign_in() {
 }
 
 #[tokio::test]
+async fn a_reset_ends_a_sign_in_waiting_for_its_second_step() {
+    let app = app().await;
+    let ann = app.session("ann").await;
+    let (secret, _) = set_up(&app, "ann", &ann).await;
+    let asked = app.send(form("/login", PASSWORD, None)).await;
+    let id = app.state.db.account_named("ann").await.unwrap().unwrap().id;
+    app.state.db.reset_password(id).await.unwrap();
+    let late = second(&app, &value(&asked, "ticket"), &code(&secret, 0)).await;
+    assert_eq!(late.status, StatusCode::UNAUTHORIZED);
+    assert_eq!(late.header("set-cookie"), "");
+}
+
+#[tokio::test]
 async fn the_api_takes_a_code_and_each_recovery_code_once() {
     let app = app().await;
     let ann = app.session("ann").await;

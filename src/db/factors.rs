@@ -51,6 +51,12 @@ pub struct Changed {
     pub secret: Option<String>,
 }
 
+/// Ties the sign-in `ticket` names to the password `user` began it with: the
+/// browser holds it beside the ticket, and it holds until the password changes.
+pub fn password_mark(ticket: &str, user: &UserRow) -> String {
+    koan_auth::secret::sha256_hex(&format!("{ticket} {}", user.password_hash))
+}
+
 fn session(tx: &Connection, user: UserRow, ttl: Duration) -> Result<SignIn> {
     let secret = open_session(tx, user.id, ttl)?;
     Ok(SignIn::Done(user, secret))
@@ -97,16 +103,20 @@ impl Db {
         .await
     }
 
-    /// Finish the sign-in `held` stands for with its second step.
+    /// Finish the sign-in `held` stands for, under the id `ticket`, with its
+    /// second step, while `mark` ([`password_mark`]) holds.
     pub async fn second_step(
         &self,
+        (ticket, mark): (&str, &str),
         held: Ticket,
         answer: Answer,
         key: [u8; 32],
         ttl: Duration,
     ) -> Result<SignIn> {
+        let (ticket, mark) = (ticket.to_string(), mark.to_string());
         self.sign(move |tx| {
-            let Some(user) = koan_auth::users::get_user_by_id(tx, held.user_id)? else {
+            let now = koan_auth::users::get_user_by_id(tx, held.user_id)?;
+            let Some(user) = now.filter(|now| password_mark(&ticket, now) == mark) else {
                 return Ok(SignIn::Changed);
             };
             let checked = match answer {
