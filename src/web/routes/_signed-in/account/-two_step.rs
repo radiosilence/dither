@@ -243,11 +243,12 @@ pub async fn open(
     headers: HeaderMap,
     Open { password }: Open,
 ) -> AppResult<Response> {
+    let Some(secret) = session_id(&headers) else {
+        return refused(&state, &session, false, Problem::Lapsed).await;
+    };
     let problem = match check_password(&state, &session, password).await? {
         Ok(hash) => {
-            state
-                .confirmed
-                .record(session_id(&headers).unwrap_or_default(), hash);
+            state.confirmed.record(secret, hash);
             let section = TwoStep::read(&state, &session, true).await?;
             return Ok(askama_datastar::events(vec![section.draw().patch().into()]));
         }

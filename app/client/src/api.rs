@@ -979,12 +979,14 @@ impl Client {
         code: Option<&str>,
     ) -> Result<SignedIn> {
         self.token = None;
+        let mut asked = serde_json::json!({ "username": username, "password": password });
+        // Left out when there is none: a server older than two-step sign-in
+        // refuses a field it does not know.
+        if let Some(code) = code {
+            asked["code"] = code.into();
+        }
         let signed = self
-            .write(
-                reqwest::Method::POST,
-                SESSION,
-                &serde_json::json!({ "username": username, "password": password, "code": code }),
-            )
+            .write(reqwest::Method::POST, SESSION, &asked)
             .map_err(|e| match e {
                 // Not a lapsed session: the password or the code was wrong,
                 // or a code is needed.
