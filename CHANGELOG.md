@@ -1,5 +1,29 @@
 # Changelog
 
+## 0.35.0
+
+### Added
+
+- **Two-step sign-in and passkeys.** Account sets up an authenticator app, passkeys and security keys, and recovery codes for when they are lost. A passkey also signs in without the password. Changing any of them asks for the password first. An admin can turn it off for an account on Accounts, and `POST /api/session` takes a `code`.
+
+### Security
+
+- **A password reset ends a sign-in under way.** One whose old password was still being checked as the account was reset was given a session afterwards.
+- **zbus 6.10.0.** Fixes RUSTSEC-2026-0740 where the Linux app uses zbus 6, as 5.19.2 does where it uses zbus 5.
+- **zvariant 5.15.2.** Fixes RUSTSEC-2026-0741.
+- **zbus 5.19.2.** Fixes RUSTSEC-2026-0740.
+
+### Changed
+
+- **The app signs in through the browser.** It opens the server's sign-in page, where password managers work, and never sees the password. On iOS its own form had the username filled in as the password. The app needs a server of this version or later to sign in; one already signed in stays so. The server no longer publishes `/.well-known/apple-app-site-association`.
+- **Invites are logged.** Making an invite link on Accounts writes a line with whose it is and who made it, as the other actions there do.
+
+### Internal
+
+- **An issue is open while `main` is failing.** `main-red.yml` opens it when CI/CD fails there and closes it when it passes.
+- **Cargo dependencies updated.** `libc`, `smallvec`.
+- **Cargo dependencies updated.** `askamastar`, `dirs`, `koan-auth`, `oxc`, `quick_cache`, `rusqlite`, `rustix`, `tokio-tungstenite`, `toml_edit`. `koan-auth` 0.88 adds its two-step sign-in tables on first start, after which an earlier release refuses the database.
+
 ## 0.34.4
 
 ### Security

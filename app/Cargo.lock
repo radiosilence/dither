@@ -1349,7 +1349,7 @@ dependencies = [
 
 [[package]]
 name = "dither-client"
-version = "0.34.4"
+version = "0.35.0"
 dependencies = [
  "base64",
  "dirs 7.0.0",
@@ -1377,7 +1377,7 @@ dependencies = [
 
 [[package]]
 name = "dither-gui"
-version = "0.34.4"
+version = "0.35.0"
 dependencies = [
  "dither-client",
  "futures",
