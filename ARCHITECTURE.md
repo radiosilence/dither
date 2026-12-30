@@ -237,9 +237,25 @@ The app signs in through the browser (`web::authorize`): OAuth's authorization c
 grant with PKCE, for one client that needs no registering. The page always asks before
 it answers, since any program on the device can open it, and it answers only to that
 device: the app's URL scheme, or a loopback port. A code is kept in memory for a minute
-beside the session that approved it, so one from an account whose password has since
-changed is worth nothing. The app handles no password, so a password manager works as
-it does on the web, and what the sign-in page asks for can change without the app.
+beside the browser's session it was approved from, and the app's is opened only while
+that one lasts, in the same transaction. The app handles no password, so a password
+manager works as it does on the web, and what the sign-in page asks for can change
+without the app.
+
+What an account has beside its password is koan-auth's `second_factor`, and every
+sign-in goes through `db::factors`, where the transaction that opens a session is the
+one that found the password unchanged since it was checked, no second step asked for, or
+the answer to it right. An invite sets a password and does not go round the second step
+either. Between the password and the second step the sign-in is a ticket in memory
+(`web::Waiting`), good for five minutes and five answers; wrong codes are also counted
+per account, by the minute and in a row, and after a hundred in a row only a passkey or
+an admin helps. A passkey by itself has to say that it checked who is using it.
+
+Adding the first second step ends every session of the account, since a password alone
+opened them, and removing the last ends them too. The browser that did it is given a new
+one in the same transaction. The secrets of authenticator apps are sealed under a key made
+from `SIGNING_KEY`, so a copy of the database does not hold them; recovery codes are kept
+as digests.
 
 Sessions are opaque ids, stored hashed, in `__Host-` cookies for thirty days; the
 account's role is read on every request. Sign-in allows an address ten tries a
@@ -311,6 +327,7 @@ src/web/layers.rs           counting, preview logging, marked writes, hardening,
 src/web/client.rs           the host asked for, the client's address, link preview fetchers
 src/web/layout.rs           what every page's layout needs, and the templates' helpers
 src/web/sign.rs             signing in, setting up and joining
+src/web/sign/second.rs      the second step of signing in, and passkeys
 src/web/authorize.rs        signing the app in from the browser
 src/web/files.rs            every photo's copies and files, for its library and for a share
 src/web/public/             the public pages, and a video as the player draws it
@@ -499,7 +516,7 @@ not changed. Templates word them in `match`es and macros.
 A page's own changes find their elements by themselves. What an action or a
 sheet answers with is morphed by the id of its top-level element, declared once
 in its template: `viewer-body` for the viewer, `outcome` for Account and
-Accounts, and `accounts`.
+Accounts, `two-step` for Account's second step, and `accounts`.
 
 Dialogs carry ids the buttons that open and close them name (`viewer`,
 `mover`). The sheet of albums is a `kit::Sheet::loads`. As a button opens it, the
@@ -538,6 +555,11 @@ place, so it holds no element of a page: it listens on the document, observes
 answers as it acts. Every
 word it shows is the layout's `<template id="copy">`.
 
+`browser/passkey.ts` has the browser make a passkey or security key, or sign with one,
+on Account and the sign-in pages. A password manager's extension may answer in the
+browser's place with an object that lacks its methods, so it reads the fields itself.
+Its words are `passkey-words.html`.
+
 ### The guard
 
 `web::escaping` builds the real router against the test fixture
@@ -545,8 +567,8 @@ word it shows is the layout's `<template id="copy">`.
 text (a title, a description, a caption, an upload's name, the camera and lens its file
 names, a username), and requests every page whole, in place and sent again, every region
 a page reads, the answers to the actions that draw what a person wrote (making an
-account, setting the cover, sharing or moving a photo), the public pages, joining, and a
-refused sign-in. The set-up page, which a server with accounts never shows,
+account, setting the cover, sharing or moving a photo), the public pages, joining, a
+refused sign-in, and the second step of one. The set-up page, which a server with accounts never shows,
 is checked drawn from its template (`sign::tests`). `askama_datastar::escaping::Guard`,
 told the hostile texts and the templates directory, finds markup of the
 templates' own escaped (a fragment spliced in as text), text escaped twice,

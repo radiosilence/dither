@@ -5,14 +5,19 @@ JSON over HTTP, used by the web UI's uploader and by [the app](../app/README.md)
 ## Signing in
 
 ```text
-POST   /api/session                {username, password}     → {token, expires, account}
-POST   /api/session/code           {code, verifier}         → {token, expires, account}
-POST   /api/session/renew                                   → {token, expires, account}
-DELETE /api/session                                         ends the session
+POST   /api/session                {username, password, code?} → {token, expires, account}
+POST   /api/session/code           {code, verifier}            → {token, expires, account}
+POST   /api/session/renew                                      → {token, expires, account}
+DELETE /api/session                                            ends the session
 ```
 
 Send the token as `Authorization: Bearer <token>`. It lasts thirty days, and ends
-early on signing out, a new password or the account's deletion.
+early on signing out, a new password, two-step sign-in being turned on or off, or the
+account's deletion.
+
+An account with two-step sign-in needs a `code` with its password, from its
+authenticator app or a recovery code. Without one the answer is 401 with
+`"second_factor": true`. Passkeys and security keys sign in only through the browser.
 
 A program that can open a browser needs no password. It makes a random `verifier` and
 `state` and opens this page, where `challenge` is the verifier's SHA-256 in unpadded

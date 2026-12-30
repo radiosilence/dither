@@ -37,13 +37,15 @@
             .attr("spellcheck", "false")
             .required()
     %}
-    {%- if *totp %}
+    {%- if totp %}
       {{
-          kit::Field::new(__("code from your authenticator app"), input.autofocus())
+          kit::Field::new(__("code from your authenticator app"), input.clone().autofocus())
               .hint(__("A recovery code works here too."))
       }}
     {%- else %}
-      {{ kit::Field::new(__("recovery code"), input).hint(__("If you have lost your key.")) }}
+      {{
+          kit::Field::new(__("recovery code"), input.clone()).hint(__("If you have lost your key."))
+      }}
     {%- endif %}
     {%- if keys.is_some() %}
       {{ form.submit(kit::Button::standard(__("continue"))) }}

@@ -41,9 +41,10 @@ pub async fn sign_in(
         let signed = client.redeem(&attempt, &code)?;
         let me = match client.me() {
             Ok(me) => me,
-            // Nothing keeps the session, so it is not left open there.
+            // Nothing keeps the session, so it is not left open there. Not
+            // waited for: the server may be what stopped answering.
             Err(e) => {
-                client.sign_out().ok();
+                std::thread::spawn(move || client.sign_out().ok());
                 return Err(e);
             }
         };
