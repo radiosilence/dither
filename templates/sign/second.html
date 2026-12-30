@@ -1,7 +1,7 @@
 {% extends "sign/layout.html" %}
 {#- A sign-in's second step, its password right: a key, a code from an authenticator app, or a recovery code. -#}
 {% block title %}{{ __("sign in") }} · dïther{% endblock %}
-{% block script %}{% if keys.is_some() %}<script type="module" src="{{ passkey_js_url() }}"></script>{% endif %}{% endblock %}
+{% block script %}<script type="module" src="{{ passkey_js_url() }}"></script>{% endblock %}
 {% block main %}
   <h1 class="m-0">{{ __("sign in") }}</h1>
   <p class="m-0 text-meta text-muted">
@@ -26,7 +26,7 @@
     </form>
     {% include "passkey-words.html" %}
   {%- endif %}
-  {%- let form = kit::Form::plain(crate::web::paths::LOGIN_SECOND) %}
+  {%- let form = kit::Form::plain(crate::web::paths::LOGIN_SECOND).data("once", "") %}
   <form{{ form.attrs() }} class="grid gap-4">
     {{ kit::Input::hidden("ticket", ticket) }}
     {{ kit::Input::hidden("next", next) }}
@@ -53,5 +53,5 @@
       {{ form.submit(kit::Button::primary(__("continue"))) }}
     {%- endif %}
   </form>
-  <p class="m-0 text-fine text-muted"><a href="{{ crate::web::paths::LOGIN }}">{{ __("Use another account") }}</a></p>
+  <p class="m-0 text-fine text-muted"><a href="{{ crate::web::paths::login_next(next) }}">{{ __("Use another account") }}</a></p>
 {% endblock %}

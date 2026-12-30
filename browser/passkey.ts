@@ -7,6 +7,9 @@
 // fields, and not always the methods that would write them out.
 //
 // Listeners sit on the document, so a form patched in later works too.
+//
+// It also sends a code's form (`data-once`) once: a code is spent by the first
+// of two clicks, and the second would be answered that the sign-in is over.
 
 const decode = (text: string) =>
   Uint8Array.from(atob(text.replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0));
@@ -76,6 +79,8 @@ function field(form: HTMLFormElement, name: string) {
   return input;
 }
 
+const FORBIDDEN = "refused (403)";
+
 /** A challenge, and the ticket that names it, from the address in `form`'s data. */
 async function ask<T>(url: string | undefined): Promise<{ ticket: string; options: T }> {
   if (!url) throw new Failure("the form names nowhere to ask");
@@ -88,19 +93,20 @@ async function ask<T>(url: string | undefined): Promise<{ ticket: string; option
 // outright: a browser has one such request at a time.
 let offered: AbortController | null = null;
 
+// The button has asked, so nothing is offered any more.
+let pressed = false;
+
 /**
  * Has a key sign the form's challenge, and sends it. The second step's form carries its challenge; the sign-in page's
  * asks for one. `quietly` offers passkeys among the username's suggestions rather than in a prompt.
  */
 async function signIn(form: HTMLFormElement, quietly = false) {
-  let options: Request;
-  if (form.dataset["options"]) {
-    options = JSON.parse(form.dataset["options"]);
-  } else {
-    const asked = await ask<Request>(form.dataset["challenge"]);
-    field(form, "ticket").value = asked.ticket;
-    options = asked.options;
-  }
+  pressed ||= !quietly;
+  const given = form.dataset["options"];
+  const { ticket, options }: { ticket?: string; options: Request } = given
+    ? { options: JSON.parse(given) }
+    : await ask<Request>(form.dataset["challenge"]);
+  if (quietly && pressed) return;
   offered?.abort();
   offered = quietly ? new AbortController() : null;
   const request: CredentialRequestOptions = {
@@ -117,6 +123,7 @@ async function signIn(form: HTMLFormElement, quietly = false) {
   const key = await navigator.credentials.get(request);
   if (!(key instanceof PublicKeyCredential)) throw new Failure("no key answered");
   const response = key.response as AuthenticatorAssertionResponse;
+  if (ticket) field(form, "ticket").value = ticket;
   field(form, "assertion").value = JSON.stringify({
     id: encode(key.rawId),
     clientDataJson: encode(response.clientDataJSON),
@@ -129,7 +136,13 @@ async function signIn(form: HTMLFormElement, quietly = false) {
 
 /** Has the browser make a key, and sends it with the form it was named in, whose answer draws the section again. */
 async function register(form: HTMLFormElement) {
-  const { ticket, options } = await ask<Creation>(form.dataset["begin"]);
+  const asked = await ask<Creation>(form.dataset["begin"]).catch((e: unknown) => {
+    // The password was typed too long ago, which the form's own answer says.
+    if (e instanceof Failure && e.message === FORBIDDEN) return null;
+    throw e;
+  });
+  if (!asked) return void form.dispatchEvent(new CustomEvent("dither-key"));
+  const { ticket, options } = asked;
   const key = await navigator.credentials.create({
     publicKey: {
       ...options,
@@ -148,11 +161,19 @@ async function register(form: HTMLFormElement) {
   form.dispatchEvent(new CustomEvent("dither-key"));
 }
 
+let sent = -Infinity;
+
 document.addEventListener(
   "submit",
   (event) => {
     const form = event.target;
     if (!(form instanceof HTMLFormElement)) return;
+    if ("once" in form.dataset) {
+      // For a while and not for good: the request may be stopped, or fail.
+      if (event.timeStamp - sent < 5000) event.preventDefault();
+      else sent = event.timeStamp;
+      return;
+    }
     const registers = "passkeyRegister" in form.dataset;
     if (!registers && !("passkeySignIn" in form.dataset)) return;
     event.preventDefault();

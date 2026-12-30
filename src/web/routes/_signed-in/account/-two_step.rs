@@ -3,6 +3,11 @@
 //! `koan_auth::second_factor`'s, and what each change does to the account's
 //! sessions is `db::factors`'.
 //!
+//! The section can be changed only once the password has been typed in it, which
+//! `auth::confirmed` remembers of the browser for a while: a session alone may
+//! be one somebody came by. The page as it loads never shows it open, so what
+//! an authenticator app is set up with is only ever in the answer to an action.
+//!
 //! Every action answers with the section as it then stands. A key is added in
 //! two requests, with the browser asking the person for it in between: the
 //! page's script (`browser/passkey.ts`) fetches a challenge, and sends what the
@@ -21,12 +26,18 @@ use koan_kit_web as kit;
 
 use crate::auth::cookie::session_id;
 use crate::auth::session::{SESSION_TTL, Session};
-use crate::db::Changed;
+use crate::db::{Browser, Changed};
 use crate::error::{AppError, AppResult};
 use crate::i18n::Words;
 use crate::web::AppState;
 use crate::web::layout::Draw;
-use crate::web::routes::_signed_in::account::keep_signed_in;
+use crate::web::routes::_signed_in::account::{Outcome, check_password, keep_signed_in};
+
+/// Typing the password, which every change below asks for.
+#[post("/account/two-step/open")]
+pub struct Open {
+    password: String,
+}
 
 /// Setting up an authenticator app, or starting that again.
 #[post("/account/two-step/app")]
@@ -74,6 +85,11 @@ enum Problem {
     KeyRefused,
     BadName,
     TooSlow,
+    WrongPassword,
+    TooManyPasswords,
+    Busy,
+    /// The password was typed too long ago, or never.
+    Closed,
     /// The session ended meanwhile.
     Lapsed,
 }
@@ -109,6 +125,8 @@ impl Problem {
 #[template(path = "_signed-in/account/-two_step.html")]
 struct TwoStep {
     factors: Factors,
+    /// This browser has just typed the password, and may change what is here.
+    open: bool,
     setup: Option<Setup>,
     /// Browsers allow keys at this server's address.
     keys_allowed: bool,
@@ -127,12 +145,13 @@ struct Setup {
 crate::i18n::translated!(TwoStep);
 
 impl TwoStep {
-    async fn read(state: &AppState, session: &Session) -> AppResult<Self> {
+    async fn read(state: &AppState, session: &Session, open: bool) -> AppResult<Self> {
         let key = state.config.totp_key();
         let two_step = state.db.two_step(session.user_id, key).await?;
         Ok(Self {
             factors: two_step.factors,
-            setup: two_step.pending.map(|secret| {
+            open,
+            setup: two_step.pending.filter(|_| open).map(|secret| {
                 // Named for the server, to be told from another's in the app.
                 let host = state.config.app_host();
                 let uri = koan_auth::totp::key_uri(
@@ -163,7 +182,17 @@ impl TwoStep {
 
 /// The section, for the page.
 pub async fn section(state: &AppState, session: &Session) -> AppResult<Html> {
-    Ok(TwoStep::read(state, session).await?.draw())
+    Ok(TwoStep::read(state, session, false).await?.draw())
+}
+
+/// The browser asking, if it has just typed the password.
+fn browser(state: &AppState, session: &Session, headers: &HeaderMap) -> Option<Browser> {
+    let secret = session_id(headers)?;
+    Some(Browser {
+        id: session.user_id,
+        secret: secret.to_string(),
+        password_hash: state.confirmed.password(secret)?,
+    })
 }
 
 /// The answer to a change: the section, and the new session's cookie when the
@@ -171,31 +200,61 @@ pub async fn section(state: &AppState, session: &Session) -> AppResult<Html> {
 async fn answer(
     state: &AppState,
     session: &Session,
+    browser: &Browser,
     changed: Result<Option<Changed>, SecondFactorError>,
 ) -> AppResult<Response> {
-    let (changed, problem) = match changed {
-        Ok(Some(changed)) => (changed, None),
-        Ok(None) => (Changed::default(), Some(Problem::Lapsed)),
-        Err(e) => (Changed::default(), Some(Problem::of(e)?)),
+    let (open, changed, problem) = match changed {
+        Ok(Some(changed)) => (true, changed, None),
+        Ok(None) => (false, Changed::default(), Some(Problem::Lapsed)),
+        Err(e) => (true, Changed::default(), Some(Problem::of(e)?)),
     };
     let section = TwoStep {
         codes: changed.codes.unwrap_or_default(),
         problem,
-        ..TwoStep::read(state, session).await?
+        ..TwoStep::read(state, session, open).await?
     };
     let mut response = askama_datastar::events(vec![section.draw().patch().into()]);
     if let Some(secret) = changed.secret {
+        state.confirmed.moved(&browser.secret, &secret);
         keep_signed_in(&mut response, &secret)?;
     }
     Ok(response)
 }
 
-async fn refused(state: &AppState, session: &Session, problem: Problem) -> AppResult<Response> {
+/// The section with why nothing was changed, `open` or asking for the password.
+async fn refused(
+    state: &AppState,
+    session: &Session,
+    open: bool,
+    problem: Problem,
+) -> AppResult<Response> {
     let section = TwoStep {
         problem: Some(problem),
-        ..TwoStep::read(state, session).await?
+        ..TwoStep::read(state, session, open).await?
     };
     Ok(askama_datastar::events(vec![section.draw().patch().into()]))
+}
+
+pub async fn open(
+    State(state): State<AppState>,
+    Extension(session): Extension<Session>,
+    headers: HeaderMap,
+    Open { password }: Open,
+) -> AppResult<Response> {
+    let problem = match check_password(&state, &session, password).await? {
+        Ok(hash) => {
+            state
+                .confirmed
+                .record(session_id(&headers).unwrap_or_default(), hash);
+            let section = TwoStep::read(&state, &session, true).await?;
+            return Ok(askama_datastar::events(vec![section.draw().patch().into()]));
+        }
+        Err(Outcome::TooMany) => Problem::TooManyPasswords,
+        Err(Outcome::Busy) => Problem::Busy,
+        Err(Outcome::Lapsed) => Problem::Lapsed,
+        Err(_) => Problem::WrongPassword,
+    };
+    refused(&state, &session, false, problem).await
 }
 
 pub async fn begin_app(
@@ -204,10 +263,12 @@ pub async fn begin_app(
     headers: HeaderMap,
     _: BeginApp,
 ) -> AppResult<Response> {
-    let (id, secret) = (session.user_id, session_id(&headers).unwrap_or_default());
+    let Some(browser) = browser(&state, &session, &headers) else {
+        return refused(&state, &session, false, Problem::Closed).await;
+    };
     let key = state.config.totp_key();
-    let begun = state.db.begin_totp(id, secret, key, SESSION_TTL).await;
-    answer(&state, &session, begun).await
+    let begun = state.db.begin_totp(browser.clone(), key, SESSION_TTL).await;
+    answer(&state, &session, &browser, begun).await
 }
 
 pub async fn confirm_app(
@@ -216,14 +277,16 @@ pub async fn confirm_app(
     headers: HeaderMap,
     ConfirmApp { code }: ConfirmApp,
 ) -> AppResult<Response> {
+    let Some(browser) = browser(&state, &session, &headers) else {
+        return refused(&state, &session, false, Problem::Closed).await;
+    };
     if state.verifier.codes_spent(&session.username) {
-        return refused(&state, &session, Problem::TooMany).await;
+        return refused(&state, &session, true, Problem::TooMany).await;
     }
-    let (id, secret) = (session.user_id, session_id(&headers).unwrap_or_default());
     let key = state.config.totp_key();
     let confirmed = state
         .db
-        .confirm_totp(id, secret, key, code, SESSION_TTL)
+        .confirm_totp(browser.clone(), key, code, SESSION_TTL)
         .await;
     match &confirmed {
         Ok(Some(_)) => {
@@ -232,7 +295,7 @@ pub async fn confirm_app(
         Err(SecondFactorError::WrongCode) => state.verifier.code_failed(&session.username),
         _ => {}
     }
-    answer(&state, &session, confirmed).await
+    answer(&state, &session, &browser, confirmed).await
 }
 
 pub async fn remove_app(
@@ -241,18 +304,26 @@ pub async fn remove_app(
     headers: HeaderMap,
     _: RemoveApp,
 ) -> AppResult<Response> {
-    let (id, secret) = (session.user_id, session_id(&headers).unwrap_or_default());
-    let removed = state.db.remove_totp(id, secret, SESSION_TTL).await;
-    tracing::info!(username = %session.username, "authenticator app removed");
-    answer(&state, &session, removed).await
+    let Some(browser) = browser(&state, &session, &headers) else {
+        return refused(&state, &session, false, Problem::Closed).await;
+    };
+    let removed = state.db.remove_totp(browser.clone(), SESSION_TTL).await;
+    if let Ok(Some(Changed { removed: true, .. })) = removed {
+        tracing::info!(username = %session.username, "authenticator app removed");
+    }
+    answer(&state, &session, &browser, removed).await
 }
 
 /// A ticket that holds the challenge, and what the browser is asked for.
 pub async fn begin_key(
     State(state): State<AppState>,
     Extension(session): Extension<Session>,
+    headers: HeaderMap,
     _: BeginKey,
 ) -> AppResult<Response> {
+    if browser(&state, &session, &headers).is_none() {
+        return Ok(StatusCode::FORBIDDEN.into_response());
+    }
     let Some(rp) = state.config.relying_party() else {
         return Ok(StatusCode::NOT_FOUND.into_response());
     };
@@ -279,30 +350,31 @@ pub async fn add_key(
     headers: HeaderMap,
     new: AddKey,
 ) -> AppResult<Response> {
-    let id = session.user_id;
+    let Some(browser) = browser(&state, &session, &headers) else {
+        return refused(&state, &session, false, Problem::Closed).await;
+    };
     let held = state.waiting.keys.take(&new.ticket, Purpose::Register);
-    let held = held.filter(|t| t.user_id == id);
+    let held = held.filter(|t| t.user_id == session.user_id);
     let (Some(held), Some(rp)) = (held, state.config.relying_party()) else {
-        return refused(&state, &session, Problem::TooSlow).await;
+        return refused(&state, &session, true, Problem::TooSlow).await;
     };
     let Some(name) = factor::key_name(&new.name) else {
-        return refused(&state, &session, Problem::BadName).await;
+        return refused(&state, &session, true, Problem::BadName).await;
     };
     let made = serde_json::from_str(&new.registration)
         .ok()
         .and_then(|made| webauthn::register(&rp, &held.challenge, &made).ok());
     let Some(credential) = made else {
-        return refused(&state, &session, Problem::KeyRefused).await;
+        return refused(&state, &session, true, Problem::KeyRefused).await;
     };
-    let secret = session_id(&headers).unwrap_or_default();
     let added = state
         .db
-        .add_key(id, secret, name, credential, SESSION_TTL)
+        .add_key(browser.clone(), name, credential, SESSION_TTL)
         .await;
     if let Ok(Some(_)) = added {
         tracing::info!(username = %session.username, "passkey or security key added");
     }
-    answer(&state, &session, added).await
+    answer(&state, &session, &browser, added).await
 }
 
 pub async fn remove_key(
@@ -311,10 +383,14 @@ pub async fn remove_key(
     headers: HeaderMap,
     RemoveKey { id: key }: RemoveKey,
 ) -> AppResult<Response> {
-    let (id, secret) = (session.user_id, session_id(&headers).unwrap_or_default());
-    let removed = state.db.remove_key(id, secret, key, SESSION_TTL).await;
-    tracing::info!(username = %session.username, key, "passkey or security key removed");
-    answer(&state, &session, removed).await
+    let Some(browser) = browser(&state, &session, &headers) else {
+        return refused(&state, &session, false, Problem::Closed).await;
+    };
+    let removed = state.db.remove_key(browser.clone(), key, SESSION_TTL).await;
+    if let Ok(Some(Changed { removed: true, .. })) = removed {
+        tracing::info!(username = %session.username, key, "passkey or security key removed");
+    }
+    answer(&state, &session, &browser, removed).await
 }
 
 pub async fn new_codes(
@@ -323,7 +399,12 @@ pub async fn new_codes(
     headers: HeaderMap,
     _: NewCodes,
 ) -> AppResult<Response> {
-    let (id, secret) = (session.user_id, session_id(&headers).unwrap_or_default());
-    let made = state.db.new_recovery_codes(id, secret, SESSION_TTL).await;
-    answer(&state, &session, made).await
+    let Some(browser) = browser(&state, &session, &headers) else {
+        return refused(&state, &session, false, Problem::Closed).await;
+    };
+    let made = state
+        .db
+        .new_recovery_codes(browser.clone(), SESSION_TTL)
+        .await;
+    answer(&state, &session, &browser, made).await
 }

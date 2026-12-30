@@ -193,6 +193,7 @@ async fn serve() -> anyhow::Result<()> {
         sign_ins: koan_auth::limit::RateLimiter::default(),
         waiting: web::Waiting::default(),
         passkey_challenges: koan_auth::limit::RateLimiter::new(60, 30),
+        confirmed: auth::confirmed::Confirmed::new(auth::confirmed::LASTS),
         password_changes: koan_auth::limit::FailureLimiter::new(5),
         setup,
         db: db.clone(),

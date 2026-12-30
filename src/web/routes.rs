@@ -171,6 +171,7 @@ pub fn router(state: &__root::Context) -> ::axum::Router<__root::Context> {
             .handle(_signed_in::account::_two_step::add_key)              // POST /account/two-step/keys
             .handle(_signed_in::account::_two_step::begin_key)            // POST /account/two-step/keys/begin
             .handle(_signed_in::account::_two_step::remove_key)           // POST /account/two-step/keys/{id}/remove
+            .handle(_signed_in::account::_two_step::open)                 // POST /account/two-step/open
             .merge(_signed_in::_writer::layer(::axum::Router::new()
                 .handle(_signed_in::_writer::albums::create)              // POST /albums
                 .handle(_signed_in::_writer::albums::id::cover_chosen)    // POST /albums/{id}/cover

@@ -969,20 +969,31 @@ impl Client {
     }
 
     /// Sign in with a password, and keep the session's token for every
-    /// request after: for a program with no browser to open.
-    pub fn sign_in(&mut self, username: &str, password: &str) -> Result<SignedIn> {
+    /// request after: for a program with no browser to open. An account with
+    /// two-step sign-in needs a `code` too, from its authenticator app or a
+    /// recovery code.
+    pub fn sign_in(
+        &mut self,
+        username: &str,
+        password: &str,
+        code: Option<&str>,
+    ) -> Result<SignedIn> {
         self.token = None;
         let signed = self
             .write(
                 reqwest::Method::POST,
                 SESSION,
-                &serde_json::json!({ "username": username, "password": password }),
+                &serde_json::json!({ "username": username, "password": password, "code": code }),
             )
             .map_err(|e| match e {
-                // Not a lapsed session: the password was wrong.
+                // Not a lapsed session: the password or the code was wrong,
+                // or a code is needed.
                 Error::SignedOut => Error::Refused {
                     status: 401,
-                    message: "wrong username or password".into(),
+                    message: match code {
+                        Some(_) => "wrong username, password or code".into(),
+                        None => "wrong username or password, or the account needs a code too".into(),
+                    },
                     retry: false,
                 },
                 // No session route at all: not dither, or one older than its
@@ -1569,7 +1580,7 @@ mod tests {
     #[test]
     fn signing_in_where_there_is_no_app_api_says_so() {
         let mut c = Client::new(&answering(404, 1), None).unwrap();
-        let e = c.sign_in("someone", "secret").unwrap_err();
+        let e = c.sign_in("someone", "secret", None).unwrap_err();
         assert!(e.to_string().contains("dïther 0.19"), "{e}");
         assert!(!e.retry());
     }

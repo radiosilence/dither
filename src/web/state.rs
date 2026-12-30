@@ -23,8 +23,10 @@ pub struct Inner {
     pub waiting: super::Waiting,
     /// Challenges asked for by the sign-in page, per address.
     pub passkey_challenges: koan_auth::limit::RateLimiter,
-    /// Tries at changing a password, per account, whatever their outcome:
-    /// each is two argon2 runs, one under the write lock.
+    /// Browsers that have just typed their account's password on Account.
+    pub confirmed: crate::auth::confirmed::Confirmed,
+    /// Times the current password was typed on Account, per account, whatever
+    /// the outcome: changing it is two argon2 runs, one under the write lock.
     pub password_changes: koan_auth::limit::FailureLimiter<i64>,
     /// The code `/setup` asks for, logged at start while there is no
     /// account; `None` once there was one then.

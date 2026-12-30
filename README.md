@@ -253,7 +253,8 @@ expires after a week. Each account has a library of its own, which nobody else c
 see. A read-only account can change nothing but how it signs in.
 
 Resetting a password signs the account out everywhere and cancels earlier invite
-links. Deleting an account deletes its library.
+links. It leaves two-step sign-in alone, so the account's passkeys still sign in: for an
+account someone else got into, turn that off too. Deleting an account deletes its library.
 
 ### Two-step sign-in
 
@@ -261,12 +262,14 @@ Account sets up what signing in asks for beside the password: a code from an
 authenticator app, a passkey or a security key. A passkey that checks who is using it,
 by face, fingerprint or PIN, also signs in by itself, without the password. Passkeys
 and security keys need `APP_URL` to be an `https://` address with a name, or
-`localhost`, and stop working if that name changes.
+`localhost`, and stop working if that name changes. Changing any of this asks for the
+password first.
 
 Adding the first one signs the account out everywhere else, and shows ten recovery
 codes, each of which signs in once in place of a code or a key. Someone who has lost
-all of them asks an admin, who turns two-step sign-in off on Accounts. Cameras stay
-paired: a camera's key only lets files in.
+all of them asks an admin, who turns two-step sign-in off on Accounts. An only admin has
+nobody to ask, so should keep the codes somewhere safe, or make a second admin. Cameras
+stay paired: a camera's key only lets files in.
 
 ## Security
 

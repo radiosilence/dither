@@ -348,7 +348,13 @@ async fn markup_from_people_is_escaped_once_everywhere() {
         sign_count: 0,
     };
     let named = HOSTILE.to_string();
-    let added = db.add_key(who, &owner, named, key, Duration::from_secs(60));
+    let account = db.account_named(NAME).await.unwrap().unwrap();
+    let browser = crate::db::Browser {
+        id: who,
+        secret: owner,
+        password_hash: account.password_hash,
+    };
+    let added = db.add_key(browser, named, key, Duration::from_secs(60));
     let owner = added.await.unwrap().unwrap().secret.unwrap();
     let (status, page) = get(&app, &account_page, &owner, false).await;
     check("Account, with a key", status, &page, &[NAME, HOSTILE]);

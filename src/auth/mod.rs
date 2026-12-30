@@ -8,6 +8,7 @@
 //! no account; everyone else is invited by an admin, and chooses their own
 //! password from the invite.
 
+pub mod confirmed;
 pub mod cookie;
 pub mod extract;
 pub mod session;

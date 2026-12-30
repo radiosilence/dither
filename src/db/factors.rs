@@ -41,9 +41,22 @@ pub struct TwoStep {
     pub pending: Option<Vec<u8>>,
 }
 
+/// The browser a change to an account's second step is made from.
+#[derive(Clone)]
+pub struct Browser {
+    /// The account it is signed in to.
+    pub id: i64,
+    /// Its session's.
+    pub secret: String,
+    /// The hash of the password its person has just typed.
+    pub password_hash: String,
+}
+
 /// What a change to an account's second step gives the browser that made it.
 #[derive(Debug, Default)]
 pub struct Changed {
+    /// Whether a step that was in use is gone.
+    pub removed: bool,
     /// Recovery codes just made, to show once.
     pub codes: Option<Vec<String>>,
     /// The new session's secret, when the change ended the one it was made
@@ -181,48 +194,50 @@ impl Db {
             .await
     }
 
-    /// Change the second step of the account `id`, from the browser whose
-    /// session `secret` is. `None` if that session has ended meanwhile, as a
-    /// reset ends it.
+    /// Change the second step of the account `browser` is signed in to. `None`
+    /// if its session has ended, or the password it typed is no longer the
+    /// account's.
     ///
     /// The first factor added ends the account's sessions, which a password
     /// alone opened, and so does the last one removed. This browser's is
     /// opened again in the same transaction.
     async fn change_factors<F>(
         &self,
-        id: i64,
-        secret: &str,
+        browser: Browser,
         ttl: Duration,
         f: F,
     ) -> std::result::Result<Option<Changed>, SecondFactorError>
     where
-        F: FnOnce(&Connection) -> std::result::Result<Option<Vec<String>>, SecondFactorError>
+        F: FnOnce(&Connection, i64) -> std::result::Result<Changed, SecondFactorError>
             + Send
             + 'static,
     {
-        let secret = secret.to_string();
         self.run(move |c| {
             let tx = c.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            let Browser {
+                id,
+                secret,
+                password_hash,
+            } = browser;
             let holds = |tx: &Connection| {
-                Ok::<_, rusqlite::Error>(
-                    koan_auth::sessions::holder(tx, &secret)?.is_some_and(|h| h.id == id),
-                )
+                let holder = koan_auth::sessions::holder(tx, &secret)?;
+                let same = |h: UserRow| h.id == id && h.password_hash == password_hash;
+                Ok::<_, rusqlite::Error>(holder.is_some_and(same))
             };
             if !holds(&tx)? {
                 return Ok(Ok(None));
             }
-            let codes = match f(&tx) {
-                Ok(codes) => codes,
+            let mut changed = match f(&tx, id) {
+                Ok(changed) => changed,
                 Err(e) => return Ok(Err(e)),
             };
-            let secret = match holds(&tx)? {
-                true => None,
-                false => Some(open_session(&tx, id, ttl)?),
-            };
+            if !holds(&tx)? {
+                changed.secret = Some(open_session(&tx, id, ttl)?);
+            }
             tx.commit()?;
             // Announced again now that it can be read (`account_write`).
             koan_auth::changes::account_changed(id);
-            Ok(Ok(Some(Changed { codes, secret })))
+            Ok(Ok(Some(changed)))
         })
         .await?
     }
@@ -230,14 +245,13 @@ impl Db {
     /// Start setting up an authenticator app, or start again.
     pub async fn begin_totp(
         &self,
-        id: i64,
-        secret: &str,
+        browser: Browser,
         key: [u8; 32],
         ttl: Duration,
     ) -> std::result::Result<Option<Changed>, SecondFactorError> {
-        self.change_factors(id, secret, ttl, move |tx| {
+        self.change_factors(browser, ttl, move |tx, id| {
             factor::begin_totp(tx, &key, id)?;
-            Ok(None)
+            Ok(Changed::default())
         })
         .await
     }
@@ -245,55 +259,64 @@ impl Db {
     /// Turn the authenticator app on, with a code from it.
     pub async fn confirm_totp(
         &self,
-        id: i64,
-        secret: &str,
+        browser: Browser,
         key: [u8; 32],
         code: String,
         ttl: Duration,
     ) -> std::result::Result<Option<Changed>, SecondFactorError> {
-        self.change_factors(id, secret, ttl, move |tx| {
-            Ok(factor::confirm_totp(tx, &key, id, &code)?.recovery_codes)
+        self.change_factors(browser, ttl, move |tx, id| {
+            Ok(Changed {
+                codes: factor::confirm_totp(tx, &key, id, &code)?.recovery_codes,
+                ..Changed::default()
+            })
         })
         .await
     }
 
+    /// Remove the authenticator app, or the one being set up.
     pub async fn remove_totp(
         &self,
-        id: i64,
-        secret: &str,
+        browser: Browser,
         ttl: Duration,
     ) -> std::result::Result<Option<Changed>, SecondFactorError> {
-        self.change_factors(id, secret, ttl, move |tx| {
+        self.change_factors(browser, ttl, move |tx, id| {
+            let removed = factor::factors(tx, id)?.totp;
             factor::remove_totp(tx, id)?;
-            Ok(None)
+            Ok(Changed {
+                removed,
+                ..Changed::default()
+            })
         })
         .await
     }
 
     pub async fn add_key(
         &self,
-        id: i64,
-        secret: &str,
+        browser: Browser,
         name: String,
         credential: NewCredential,
         ttl: Duration,
     ) -> std::result::Result<Option<Changed>, SecondFactorError> {
-        self.change_factors(id, secret, ttl, move |tx| {
-            Ok(factor::add_key(tx, id, &name, &credential)?.recovery_codes)
+        self.change_factors(browser, ttl, move |tx, id| {
+            Ok(Changed {
+                codes: factor::add_key(tx, id, &name, &credential)?.recovery_codes,
+                ..Changed::default()
+            })
         })
         .await
     }
 
     pub async fn remove_key(
         &self,
-        id: i64,
-        secret: &str,
+        browser: Browser,
         key: i64,
         ttl: Duration,
     ) -> std::result::Result<Option<Changed>, SecondFactorError> {
-        self.change_factors(id, secret, ttl, move |tx| {
-            factor::remove_key(tx, id, key)?;
-            Ok(None)
+        self.change_factors(browser, ttl, move |tx, id| {
+            Ok(Changed {
+                removed: factor::remove_key(tx, id, key)?,
+                ..Changed::default()
+            })
         })
         .await
     }
@@ -302,14 +325,17 @@ impl Db {
     /// no second step, which has no use for them.
     pub async fn new_recovery_codes(
         &self,
-        id: i64,
-        secret: &str,
+        browser: Browser,
         ttl: Duration,
     ) -> std::result::Result<Option<Changed>, SecondFactorError> {
-        self.change_factors(id, secret, ttl, move |tx| {
-            factor::enabled(tx, id)?
+        self.change_factors(browser, ttl, move |tx, id| {
+            let codes = factor::enabled(tx, id)?
                 .then(|| factor::replace_recovery_codes(tx, id))
-                .transpose()
+                .transpose()?;
+            Ok(Changed {
+                codes,
+                ..Changed::default()
+            })
         })
         .await
     }
@@ -361,17 +387,28 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_second_step_is_changed_only_from_a_session_that_lasts() {
+    async fn a_second_step_is_changed_only_from_a_browser_that_typed_the_password() {
         let db = Db::temp().await;
-        let (ann, bob) = (
-            db.account_named("ann").await.unwrap().unwrap().id,
-            db.account_named("bob").await.unwrap().unwrap().id,
-        );
-        let theirs = db.open_session(bob, DAY).await.unwrap();
-        for secret in ["", "ended", &theirs] {
-            let begun = db.begin_totp(ann, secret, KEY, DAY).await.unwrap();
-            assert!(begun.is_none(), "{secret:?}");
+        let ann = db.account_named("ann").await.unwrap().unwrap();
+        let bob = db.account_named("bob").await.unwrap().unwrap();
+        let hers = db.open_session(ann.id, DAY).await.unwrap();
+        let his = db.open_session(bob.id, DAY).await.unwrap();
+        let begin = async |secret: &str, password_hash: &str| {
+            let browser = Browser {
+                id: ann.id,
+                secret: secret.into(),
+                password_hash: password_hash.into(),
+            };
+            let begun = db.begin_totp(browser, KEY, DAY).await.unwrap();
+            let pending = db.two_step(ann.id, KEY).await.unwrap().pending;
+            assert_eq!(begun.is_some(), pending.is_some());
+            begun.is_some()
+        };
+        for secret in ["", "ended", &his] {
+            assert!(!begin(secret, &ann.password_hash).await, "{secret:?}");
         }
-        assert!(db.two_step(ann, KEY).await.unwrap().pending.is_none());
+        assert!(!begin(&hers, "").await);
+        assert!(!begin(&hers, "the hash of a password since changed").await);
+        assert!(begin(&hers, &ann.password_hash).await);
     }
 }

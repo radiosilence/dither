@@ -47,7 +47,7 @@ pub struct AccountPage {
 
 /// How a change of password went. Each is said in the template's words.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Outcome {
+pub enum Outcome {
     Nothing,
     Changed,
     Wrong,
@@ -121,6 +121,36 @@ pub fn keep_signed_in(response: &mut Response, secret: &str) -> AppResult<()> {
     Ok(())
 }
 
+/// Checks `current` against the password of the account `session` is of, and
+/// gives the hash it was checked against, for what follows to compare.
+///
+/// Every try counts, on a budget of this page's own: a budget shared with
+/// sign-in would let someone failing to sign in as this account stop its owner
+/// changing how it signs in.
+pub async fn check_password(
+    state: &AppState,
+    session: &Session,
+    current: String,
+) -> AppResult<std::result::Result<String, Outcome>> {
+    if state.password_changes.exhausted(&session.user_id) {
+        return Ok(Err(Outcome::TooMany));
+    }
+    state.password_changes.record(session.user_id);
+    let user = state.db.account_named(&session.username).await?;
+    let hash = user.as_ref().map(|u| u.password_hash.clone());
+    let checking = state.clone();
+    let name = session.username.clone();
+    let checked =
+        tokio::task::spawn_blocking(move || checking.verifier.verify(&name, &current, user))
+            .await
+            .map_err(|e| AppError::Internal(e.into()))?;
+    Ok(match checked {
+        Ok(_) => hash.ok_or(Outcome::Lapsed),
+        Err(Refused::Wrong) => Err(Outcome::Wrong),
+        Err(Refused::Busy) => Err(Outcome::Busy),
+    })
+}
+
 pub async fn change_password(
     State(state): State<AppState>,
     Extension(session): Extension<Session>,
@@ -133,31 +163,12 @@ pub async fn change_password(
     if koan_auth::accounts::valid_password(&new.password).is_err() {
         return answer(Outcome::Short, None);
     }
-    // Every try counts, on a budget of this page's own: each costs two argon2
-    // runs, and a budget shared with sign-in would let someone failing to
-    // sign in as this account stop its owner changing the password.
-    if state.password_changes.exhausted(&session.user_id) {
-        return answer(Outcome::TooMany, None);
-    }
-    state.password_changes.record(session.user_id);
     let Some(secret) = session_id(&headers).map(str::to_string) else {
         return answer(Outcome::Lapsed, None);
     };
-    let user = state.db.account_named(&session.username).await?;
-    let checked_hash = user.as_ref().map(|u| u.password_hash.clone());
-    let checking = state.clone();
-    let (name, current) = (session.username.clone(), new.current);
-    let checked =
-        tokio::task::spawn_blocking(move || checking.verifier.verify(&name, &current, user))
-            .await
-            .map_err(|e| AppError::Internal(e.into()))?;
-    match checked {
-        Ok(_) => {}
-        Err(Refused::Wrong) => return answer(Outcome::Wrong, None),
-        Err(Refused::Busy) => return answer(Outcome::Busy, None),
-    }
-    let Some(checked_hash) = checked_hash else {
-        return answer(Outcome::Lapsed, None);
+    let checked_hash = match check_password(&state, &session, new.current).await? {
+        Ok(hash) => hash,
+        Err(outcome) => return answer(outcome, None),
     };
     match state
         .db

@@ -50,9 +50,17 @@ fn recovery_codes(reply: &Reply) -> Vec<String> {
         .collect()
 }
 
+/// The password typed on Account, in the browser `session` is of.
+async fn unlock(app: &App, session: &str) -> Reply {
+    let typed = [("password", "a test password")];
+    let open = "/account/two-step/open";
+    app.submit(open, &typed, Some(session)).await
+}
+
 /// `name`'s authenticator app set up from the browser `session` is of: its
 /// secret, and the answer that turned it on.
 async fn set_up(app: &App, name: &str, session: &str) -> (Vec<u8>, Reply) {
+    unlock(app, session).await;
     let begun = app
         .submit("/account/two-step/app", &[], Some(session))
         .await;
@@ -121,6 +129,57 @@ async fn a_code_is_asked_for_once_an_app_is_set_up() {
     assert!(app.state.db.holder(&opened(&off)).await.unwrap().is_some());
     let signed = app.send(form("/login", PASSWORD, None)).await;
     assert_eq!(signed.status, StatusCode::SEE_OTHER);
+}
+
+#[tokio::test]
+async fn a_session_alone_changes_no_second_step() {
+    let app = app_with_passkeys().await;
+    let ann = app.session("ann").await;
+    let mut key = Key::new(1, true);
+    let ann = opened(&add(&app, &mut key, "my phone", &ann).await);
+    app.submit("/account/two-step/app", &[], Some(&ann)).await;
+    let id = app.state.db.account_named("ann").await.unwrap().unwrap().id;
+    let totp = app.state.config.totp_key();
+    let stands = async || {
+        let two_step = app.state.db.two_step(id, totp).await.unwrap();
+        (two_step.factors, two_step.pending.expect("an app"))
+    };
+    let (factors, secret) = stands().await;
+    let shown = |reply: &Reply| {
+        let typed = koan_auth::totp::base32(&secret);
+        reply.text().contains(&typed[..4])
+    };
+
+    // One that somebody came by, in another browser.
+    let copied = app.session("ann").await;
+    let begun = app
+        .submit("/account/two-step/keys/begin", &[], Some(&copied))
+        .await;
+    assert_eq!(begun.status, StatusCode::FORBIDDEN);
+    let remove = format!("/account/two-step/keys/{}/remove", factors.keys[0].id);
+    let code = code(&secret, 0);
+    let new = [("name", "theirs"), ("ticket", ""), ("registration", "")];
+    for (path, fields) in [
+        ("/account/two-step/app", &[][..]),
+        ("/account/two-step/app/confirm", &[("code", code.as_str())]),
+        ("/account/two-step/app/remove", &[]),
+        ("/account/two-step/keys", &new),
+        (&remove, &[]),
+        ("/account/two-step/codes", &[]),
+        ("/account/two-step/open", &[("password", "a guess")]),
+    ] {
+        let refused = app.submit(path, fields, Some(&copied)).await;
+        let text = refused.text();
+        assert!(text.contains("/account/two-step/open"), "{path}: {text}");
+        assert!(!shown(&refused), "{path}: {text}");
+        assert!(recovery_codes(&refused).is_empty(), "{path}: {text}");
+        assert_eq!(stands().await, (factors.clone(), secret.clone()), "{path}");
+    }
+    // Nor does the page show the app's secret, whoever loads it.
+    for session in [&copied, &ann] {
+        assert!(!shown(&app.get_as("/account", session).await));
+    }
+    assert!(shown(&unlock(&app, &copied).await));
 }
 
 #[tokio::test]
@@ -357,6 +416,7 @@ const ORIGIN: &str = "https://app.test";
 
 /// `key` added to the account `session` is of.
 async fn add(app: &App, key: &mut Key, name: &str, session: &str) -> Reply {
+    unlock(app, session).await;
     let begun = app
         .submit("/account/two-step/keys/begin", &[], Some(session))
         .await;
@@ -415,6 +475,7 @@ async fn a_passkey_signs_in_by_itself() {
     };
     let remove = format!("/account/two-step/keys/{}/remove", keys().await[0].id);
     let bob = app.session("bob").await;
+    unlock(&app, &bob).await;
     app.submit(&remove, &[], Some(&bob)).await;
     assert_eq!(keys().await.len(), 1);
     app.submit(&remove, &[], Some(&ann)).await;

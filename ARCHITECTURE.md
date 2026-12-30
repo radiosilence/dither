@@ -248,9 +248,16 @@ one that found the password unchanged since it was checked, no second step asked
 the answer to it right. An invite sets a password and does not go round the second step
 either. Between the password and the second step the sign-in is a ticket in memory
 (`web::Waiting`), good for five minutes, five answers and as long as the password stays
-the same; wrong codes are also counted
-per account, by the minute and in a row, and after a hundred in a row only a passkey or
-an admin helps. A passkey by itself has to say that it checked who is using it.
+the same; wrong codes are also counted per account, by the minute and in a row, and
+after a hundred in a row only a passkey or an admin helps. A passkey by itself has to
+say that it checked who is using it.
+
+Account changes none of this for a session alone, which somebody may have come by from
+an unlocked screen: a passkey of theirs would outlast the session, and a new password
+too. The password is typed first, `auth::confirmed` remembers that of the browser for ten
+minutes, and the transaction that makes the change compares the account's password with
+the one that was typed. The secret of an app being set up is in the answers to those
+actions and never on the page as it loads.
 
 Adding the first second step ends every session of the account, since a password alone
 opened them, and removing the last ends them too. The browser that did it is given a new
