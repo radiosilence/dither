@@ -1,0 +1,1 @@
+- **Cargo dependencies updated.** `askamastar`, `koan-auth`, `koan-kit-web`, `mimalloc`, `thiserror`.
