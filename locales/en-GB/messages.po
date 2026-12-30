@@ -124,6 +124,10 @@ msgstr[1] ""
 msgid "Also in"
 msgstr ""
 
+#: templates/sign/authorize.html
+msgid "An app on this device asks to be signed in as %{username}."
+msgstr ""
+
 #: templates/_signed-in/_writer/photos/$id/view.html
 msgid "An edited sidecar or picture. The files here are kept."
 msgstr ""
@@ -282,6 +286,10 @@ msgstr ""
 
 #: templates/_signed-in/_writer/shares/$id/-list.html
 msgid "Every file can be downloaded as it came, raws among them."
+msgstr ""
+
+#: templates/sign/authorize.html
+msgid "Go on only if you have just chosen to sign in from the dïther app."
 msgstr ""
 
 #: templates/_signed-in/_writer/cameras/page.html
@@ -551,10 +559,6 @@ msgstr ""
 
 #: templates/_signed-in/account/-outcome.html
 msgid "The current password is wrong."
-msgstr ""
-
-#: templates/sign/authorize.html
-msgid "The dïther app on this device will be signed in as %{username}."
 msgstr ""
 
 #: templates/_signed-in/_writer/photos/$id/view.html
