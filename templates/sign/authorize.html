@@ -4,7 +4,10 @@
   <h1 class="m-0">{{ __("sign in to the app") }}</h1>
   {%- if let Some((username, request)) = asked %}
     <p class="m-0 text-meta text-muted">
-      {{ __("The dïther app on this device will be signed in as %{username}.").with("username", username) }}
+      {{
+          __("The dïther app on this device will be signed in as %{username}.")
+              .with("username", username)
+      }}
     </p>
     {%- let form = kit::Form::plain(crate::web::paths::AUTHORIZE) %}
     <form{{ form.attrs() }} class="grid gap-4">
@@ -15,6 +18,11 @@
     </form>
     <p class="m-0 text-fine text-muted"><a href="{{ elsewhere }}">{{ __("Use another account") }}</a></p>
   {%- else %}
-    {{ kit::Notice::bad(__("This isn't a sign-in the app started. Go back to the app and try again.")).class("m-0") }}
+    {{
+        kit::Notice::bad(__(
+            "This isn't a sign-in the app started. Go back to the app and try again.",
+        ))
+        .class("m-0")
+    }}
   {%- endif %}
 {% endblock %}
