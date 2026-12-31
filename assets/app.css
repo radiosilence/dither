@@ -477,13 +477,13 @@
     background-color: var(--hover);
   }
 
-  :is(button, .button, input:is([type="submit"], [type="button"], [type="reset"])):disabled {
+  :is(button, .button, input:is([type="submit"], [type="button"], [type="reset"])):is(:disabled, [aria-disabled="true"]) {
     cursor: default;
     opacity: .4;
   }
 
   @media (hover: hover) {
-    :is(button, .button, input:is([type="submit"], [type="button"], [type="reset"])):disabled:hover {
+    :is(button, .button, input:is([type="submit"], [type="button"], [type="reset"])):is(:disabled, [aria-disabled="true"]):hover {
       background-color: #0000;
     }
   }
@@ -679,7 +679,7 @@
       transition-timing-function: var(--ease-in-out);
     }
 
-    :is(a, button, .button, input, select, textarea):is(:hover, :active, :focus, :disabled), input:checked, input:checked:before {
+    :is(a, button, .button, input, select, textarea):is(:hover, :active, :focus, :disabled, [aria-disabled="true"]), input:checked, input:checked:before {
       transition-duration: 0s;
     }
   }
@@ -926,12 +926,12 @@
   }
 
   @media (hover: hover) {
-    .over:disabled:hover {
+    .over:is(:disabled, [aria-disabled="true"]):hover {
       background-color: var(--bg);
     }
 
     @supports (color: color-mix(in lab, red, red)) {
-      .over:disabled:hover {
+      .over:is(:disabled, [aria-disabled="true"]):hover {
         background-color: color-mix(in oklab, var(--bg) 60%, transparent);
       }
     }
@@ -2077,14 +2077,14 @@
     }
   }
 
-  @media (hover: hover) {
-    .choices > li > :is(button, .button, a, .check):disabled:hover {
-      background-color: #0000;
-    }
-  }
-
   .choices > li > :is(button, .button, a, .check)[aria-current] {
     color: var(--brand);
+  }
+
+  @media (hover: hover) {
+    .choices > li > :is(button, .button, a, .check):is(:disabled, [aria-disabled="true"]):hover {
+      background-color: #0000;
+    }
   }
 
   @media (pointer: coarse) {

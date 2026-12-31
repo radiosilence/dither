@@ -281,7 +281,7 @@ function paintSelection() {
   moved?.dispatchEvent(new Event("change", { bubbles: true }));
   const n = selected.size;
   // The cover is one photo. Hidden otherwise: the kit's button keeps its own
-  // `disabled`, for while its request runs.
+  // `aria-disabled`, for while its request runs.
   const cover = $<HTMLButtonElement>("[data-cover]");
   if (cover && cover.hidden !== (n !== 1)) cover.hidden = n !== 1;
   // The sheet of albums reads its body from the address of the photos
