@@ -17,6 +17,7 @@ pub fn files(cx: &mut App, then: impl FnOnce(Files, &mut App) + 'static) {
         files: true,
         directories: false,
         multiple: true,
+        starting_directory: None,
         prompt: Some("upload".into()),
     });
     cx.spawn(async move |cx| {

@@ -53,6 +53,7 @@ pub fn choose(photos: Vec<Photo>, cx: &mut App) {
         files: false,
         directories: true,
         multiple: false,
+        starting_directory: None,
         prompt: Some("export here".into()),
     });
     cx.spawn(async move |cx| {
