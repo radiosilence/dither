@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.35.1
+
+### Internal
+
+- **Cargo dependencies updated.** `askamastar`, `koan-auth`, `koan-kit`, `koan-kit-web`, `mimalloc`, `thiserror`. With `koan-kit-web` 0.34 a button pressed with the keyboard keeps the focus while its request runs, where the focus went to the top of the page.
+
 ## 0.35.0
 
 ### Added
